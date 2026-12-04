@@ -6,6 +6,7 @@ import postgres from 'postgres';
 import {connect,setTestDatabase,type Database} from '../lib/db';
 import {hashPassword} from '../lib/auth';
 import {effectiveCaps,type Member} from '../lib/permissions';
+import type {PortalRole} from '../lib/portal-auth';
 
 export const ADMIN_URL=process.env.TEST_DATABASE_URL||'postgres://postgres@127.0.0.1:55432/postgres';
 process.env.DEFAULT_PASSWORD='Primeiro@2026';
@@ -39,3 +40,18 @@ export async function seedOperation(database:Database){
  await database.run("INSERT INTO operators(id,name,badge,active) VALUES('op1','Operador Um','',1)");
 }
 export const key=()=>crypto.randomUUID();
+
+/** Cliente do portal: org `cliente`, o gestor que a cadastrou e o registro em portal_clients (aprovado por padrão). */
+export async function addPortalClient(database:Database,opts:{status?:'em_analise'|'aprovado'|'suspenso';name?:string}={}){
+ const n=++counter,orgId=crypto.randomUUID(),t=new Date().toISOString(),status=opts.status||'aprovado';
+ const manager=await addMember(database,'manager');
+ await database.run("INSERT INTO requester_orgs(id,name,acronym,category,color,created_at,updated_at) VALUES(?,?,?,'cliente','#112233',?,?)",orgId,opts.name||`Cliente ${n}`,`CL${n}`,t,t);
+ await database.run('INSERT INTO portal_clients(org_id,status,created_at,created_by,created_by_name,approved_at,approved_by,approved_by_name) VALUES(?,?,?,?,?,?,?,?)',orgId,status,t,manager.id,manager.name,status==='aprovado'?t:null,status==='aprovado'?manager.id:null,status==='aprovado'?manager.name:null);
+ return {orgId,memberId:manager.id};
+}
+/** Usuário do portal com senha definida (password:null = convite ainda não aceito). */
+export async function addPortalUser(database:Database,orgId:string,opts:{role?:PortalRole;email?:string;password?:string|null;mfa?:'email'|'totp'}={}){
+ const id=crypto.randomUUID(),mail=opts.email||`usuario${++counter}@cliente.com`,password=opts.password===undefined?'Barco2026x':opts.password;
+ await database.run('INSERT INTO portal_users(id,org_id,name,email,role,password_hash,mfa_method,created_at,password_changed_at) VALUES(?,?,?,?,?,?,?,?,?)',id,orgId,'Pessoa '+mail.split('@')[0],mail,opts.role||'solicitante',password===null?null:await hashPassword(password),opts.mfa||'email',new Date().toISOString(),password===null?null:new Date().toISOString());
+ return {id,email:mail,password:password??''};
+}
