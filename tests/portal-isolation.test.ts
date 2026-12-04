@@ -9,9 +9,9 @@ import {GET,POST} from '../app/api/portal/v1/[...path]/route';
 import type {Database} from '../lib/db';
 
 // Isolamento: acesso a dado de outro cliente devolve 404, nunca 403 e nunca o dado.
-// Toda rota nova do portal obriga a atualizar as contagens abaixo e, com isso, a pensar no isolamento dela.
-const GET_ROUTES=8;   // me, home, vessels, vessel, vessel-document, projects, notifications, terms
-const POST_ROUTES=6;  // vessels/save, vessel-documents/remove, notifications/read, terms/accept, account/password, account/mfa
+// Toda rota nova do portal obriga a atualizar as listas abaixo e, com isso, a pensar no isolamento dela.
+const GET_ROUTES=['home','me','notifications','projects','terms','vessel','vessel-document','vessels'];
+const POST_ROUTES=['account/mfa','account/password','notifications/read','terms/accept','vessel-documents/remove','vessels/save'];
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database;
 const sent:{to:string;subject:string;body:string}[]=[];
@@ -63,8 +63,16 @@ async function setup(){
  await db.run('INSERT INTO client_projects(id,org_id,name,cost_center,client_ref,active,created_at) VALUES(?,?,?,?,?,1,?)',projectId,ca.orgId,projectName,'CC-ALFA-9','REF-ALFA-9',new Date().toISOString());
  const noticeId=crypto.randomUUID(),noticeTitle='Aviso Reservado do Alfa';
  await db.run('INSERT INTO portal_notifications(id,user_id,kind,title,body,link,created_at) VALUES(?,?,?,?,?,?,?)',noticeId,A.id,'info',noticeTitle,'Corpo reservado do aviso','',new Date().toISOString());
+ // Dados de B: as listas e as contagens de B têm de ser exatamente as dele (não passam por estarem vazias).
+ const {id:bVesselId}=await saveVessel(db,cb.orgId,{name:'Beta Navio Proprio',imo:'9176187',loa:80,beam:15,draft:5},actor(B.id),null);
+ const soon=new Date(Date.now()+5*86400000).toISOString().slice(0,10);
+ const {id:bDocId}=await saveVesselDocument(db,cb.orgId,bVesselId,{docType:'Certificado de B',number:'B-1',validUntil:soon,fileName:'beta.pdf'},PDF,actor(B.id),null);
+ const bProjectId=crypto.randomUUID();
+ await db.run('INSERT INTO client_projects(id,org_id,name,active,created_at) VALUES(?,?,?,1,?)',bProjectId,cb.orgId,'Projeto Beta',new Date().toISOString());
+ const bNoticeId=crypto.randomUUID();
+ await db.run('INSERT INTO portal_notifications(id,user_id,kind,title,body,link,created_at) VALUES(?,?,?,?,?,?,?)',bNoticeId,B.id,'info','Aviso do Beta','Corpo do Beta','',new Date().toISOString());
  const a={orgId:ca.orgId,user:A,vesselId,docId,projectId,noticeId};
- const b={orgId:cb.orgId,user:B};
+ const b={orgId:cb.orgId,user:B,vesselId:bVesselId,docId:bDocId,projectId:bProjectId,noticeId:bNoticeId};
  const secrets=[ca.orgId,A.id,A.email,vesselId,docId,projectId,noticeId,vesselName,imo,'227123456','Agência Sigilosa','ARQ-SIGILO-77','sigilo-alfa.pdf',projectName,'CC-ALFA-9','REF-ALFA-9',noticeTitle,'Armadora Alfa Zeta'];
  return {a,b,secrets};
 }
@@ -95,6 +103,17 @@ test('cada rota de leitura do portal: B nunca vê dado de A',async()=>{
   // Cabeçalhos também não carregam nome de arquivo de A.
   assert.ok(!(r.headers.get('Content-Disposition')||'').includes('sigilo-alfa'),`${route}: Content-Disposition vazou`);
  }
+ // B enxerga exatamente o que é dele: listas e contagens do início.
+ const ids=async(route:string)=>((await (await get(route,w.b.user.token)).json()) as {id:string}[]).map(x=>x.id);
+ assert.deepEqual(await ids('vessels'),[w.b.vesselId]);
+ assert.deepEqual(await ids('projects'),[w.b.projectId]);
+ assert.deepEqual(await ids('notifications'),[w.b.noticeId]);
+ const vb=await (await get(`vessel?id=${w.b.vesselId}`,w.b.user.token)).json() as {documents:{id:string}[]};
+ assert.deepEqual(vb.documents.map(d=>d.id),[w.b.docId]);
+ const home=await (await get('home',w.b.user.token)).json() as {vessels:number;projects:number;unread:number;documentsDue:{vesselName:string;docType:string}[]};
+ assert.deepEqual({vessels:home.vessels,projects:home.projects,unread:home.unread},{vessels:1,projects:1,unread:1});
+ assert.deepEqual(home.documentsDue.map(d=>[d.vesselName,d.docType]),[['Beta Navio Proprio','Certificado de B']]);
+ assert.equal((await get(`vessel-document?id=${w.b.docId}`,w.b.user.token)).status,200);
  // O dono ainda enxerga o próprio dado (o teste não passa por estar tudo vazio).
  const own=await (await get(`vessel?id=${w.a.vesselId}`,w.a.user.token)).text();
  assert.ok(own.includes('Zephyr Maximus Carrier'));
@@ -123,12 +142,12 @@ test('cada rota de escrita do portal: B não altera dado de A',async()=>{
  assert.equal(up.status,404,`upload em embarcação de A deve ser 404 (veio ${up.status})`);
  assert.deepEqual(await snapshotA(w),before);
  assert.equal(Number((await db.first('SELECT count(*)::int n FROM vessel_documents WHERE vessel_id=?',w.a.vesselId))!.n),1);
- // Nada novo apareceu para B.
- assert.equal(Number((await db.first('SELECT count(*)::int n FROM vessels WHERE org_id=?',w.b.orgId))!.n),0);
- assert.equal(Number((await db.first('SELECT count(*)::int n FROM vessel_documents d JOIN vessels v ON v.id=d.vessel_id WHERE v.org_id=?',w.b.orgId))!.n),0);
+ // Nada novo apareceu para B: só a embarcação e o documento dele.
+ assert.deepEqual((await db.all('SELECT id FROM vessels WHERE org_id=?',w.b.orgId)).map(r=>r.id),[w.b.vesselId]);
+ assert.deepEqual((await db.all('SELECT d.id FROM vessel_documents d JOIN vessels v ON v.id=d.vessel_id WHERE v.org_id=?',w.b.orgId)).map(r=>r.id),[w.b.docId]);
 });
 
 test('rotas novas entram no teste',()=>{
- assert.equal(Object.keys(PORTAL_GET).length,GET_ROUTES,'rota de leitura nova: cubra o isolamento dela e atualize GET_ROUTES');
- assert.equal(Object.keys(PORTAL_POST).length,POST_ROUTES,'rota de escrita nova: cubra o isolamento dela e atualize POST_ROUTES');
+ assert.deepEqual(Object.keys(PORTAL_GET).sort(),GET_ROUTES,'rota de leitura nova: cubra o isolamento dela e atualize GET_ROUTES');
+ assert.deepEqual(Object.keys(PORTAL_POST).sort(),POST_ROUTES,'rota de escrita nova: cubra o isolamento dela e atualize POST_ROUTES');
 });
