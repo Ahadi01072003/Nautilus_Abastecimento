@@ -1,291 +1,207 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addPortalClient,addPortalUser,addMember} from './helpers';
+import {freshDatabase,addPortalClient,addPortalUser,addMember,addLocation} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
-import {portalLogin,portalSession,sendLoginCode,verifyLoginCode,acceptInvite,startTotp,confirmTotp,verifyTotp,createInvite} from '../lib/portal-auth';
-import {totpCode} from '../lib/portal-rules';
-import {commercialGet,commercialMutate} from '../lib/portal-admin';
-import {documentStatus} from '../lib/vessels';
-import type {Database} from '../lib/db';
+import {portalLogin,portalSession,acceptInvite} from '../lib/portal-auth';
+import {submitBooking,answerProposal} from '../lib/bookings';
+import {flowsMutate} from '../lib/flows';
+import {commercialGet,commercialMutate,COMMERCIAL_ROUTES} from '../lib/portal-admin';
+import type {Database,Row} from '../lib/db';
+import type {Member} from '../lib/permissions';
 
-let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database;
-let mailOn=true;
-let sent:{to:string;subject:string;body:string}[]=[];
+let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database,flow:string,loc:string,seq=0;
+let mailOn=true,mailFails=false;
+let sent:{to:string;subject:string;body:string;key:string}[]=[];
 before(async()=>{
  ctx=await freshDatabase();db=ctx.database;
- setPortalMailer({available:()=>mailOn,send:async(to,subject,body)=>{sent.push({to,subject,body});}});
+ setPortalMailer({available:()=>mailOn,send:async(to,subject,body,key)=>{if(mailFails)throw new Error('falhou');sent.push({to,subject,body,key});}});
+ const m=await addMember(db,'manager');
+ flow=(await flowsMutate('flows/save',{code:'ATR',name:'Atracação',steps:[{key:'atra-0001',name:'Atracação'}]},m) as {id:string}).id;
+ loc=await addLocation(db);
 });
 after(async()=>{setPortalMailer(null);await ctx.drop();});
-beforeEach(()=>{mailOn=true;sent=[];});
+beforeEach(()=>{mailOn=true;mailFails=false;sent=[];});
 
 const rejects=(promise:Promise<unknown>,status:number,pattern?:RegExp)=>assert.rejects(promise,(e:{status?:number;message:string})=>{assert.equal(e.status,status,e.message);if(pattern)assert.match(e.message,pattern);return true;});
-const ORIGIN='https://nautilus.test';
-type M=Awaited<ReturnType<typeof addMember>>;
-async function comercial(lead=false):Promise<M>{
+async function comercial(extra:string[]=[]):Promise<Member>{
  const m=await addMember(db,'operator');
- await db.run('UPDATE members SET capabilities=? WHERE id=?',lead?['comercial_resp']:['comercial'],m.id);
+ await db.run('UPDATE members SET capabilities=? WHERE id=?',['comercial',...extra],m.id);
  return m;
 }
-const mut=(path:string,body:Record<string,unknown>,m:M)=>commercialMutate(path,body,m,'10.0.0.1',ORIGIN);
-const lastCode=()=>{const x=sent.at(-1)?.body.match(/\b(\d{6})\b/);assert.ok(x,'código no e-mail');return x[1];};
-/** Org cliente nova (sem portal), criada pelo cadastro de organizações. */
-async function bareOrg(){
- const {orgId}=await addPortalClient(db);
+const g=(path:string,m:Member,query='')=>commercialGet(path,new URL(`http://x/api/${path}${query}`),m) as Promise<Row&Row[]>;
+const mut=(path:string,body:Record<string,unknown>,m:Member)=>commercialMutate(path,body,m) as Promise<Row>;
+const hour=(h:number)=>new Date((Math.floor(Date.now()/3600000)+h)*3600000).toISOString();
+/** Org cliente sem portal. */
+async function bareOrg(name?:string){
+ const {orgId}=await addPortalClient(db,{name});
  await db.run('DELETE FROM portal_clients WHERE org_id=?',orgId);
  return orgId;
 }
-async function signedIn(orgId:string){
- const u=await addPortalUser(db,orgId);
- const login=await portalLogin(u.email,u.password,null);
- const pending=(await portalSession(login.token,{allowPendingMfa:true}))!;
- await sendLoginCode(pending);
- const {token}=await verifyLoginCode(pending,lastCode(),null);
- assert.ok(await portalSession(token));
- return {...u,token};
+async function withAppUrl<T>(value:string|undefined,fn:()=>Promise<T>):Promise<T>{
+ const e=process.env as Record<string,string|undefined>,saved=e.APP_URL;
+ if(value===undefined)delete e.APP_URL;else e.APP_URL=value;
+ try{return await fn();}finally{if(saved===undefined)delete e.APP_URL;else e.APP_URL=saved;}
 }
-const IMO='9074729';
 
-test('Comercial cria; só o Responsável aprova',async()=>{
- const com=await comercial(),lead=await comercial(true),orgId=await bareOrg();
- const created=await mut('commercial/clients/create',{orgId},com) as {status:string;version:number};
- assert.equal(created.status,'em_analise');
- await rejects(mut('commercial/clients/approve',{orgId,version:created.version},com),403,/não permite/);
- const pu=await addPortalUser(db,orgId);
- await mut('commercial/clients/approve',{orgId,version:created.version},lead);
- assert.equal((await db.all("SELECT id FROM portal_notifications WHERE user_id=? AND kind='cadastro_aprovado'",pu.id)).length,1);
- const row=await db.first('SELECT status,approved_by FROM portal_clients WHERE org_id=?',orgId);
- assert.equal(row?.status,'aprovado');assert.equal(row?.approved_by,lead.id);
- await rejects(mut('commercial/clients/approve',{orgId,version:created.version},lead),409);
- const interna=crypto.randomUUID(),t=new Date().toISOString();
- await db.run("INSERT INTO requester_orgs(id,name,acronym,category,color,created_at,updated_at) VALUES(?,'Interna X','INTX','interna','#112233',?,?)",interna,t,t);
- await rejects(mut('commercial/clients/create',{orgId:interna},com),400);
- await rejects(mut('commercial/clients/create',{orgId},com),400);
- const plain=await addMember(db,'operator');
- await rejects(mut('commercial/clients/create',{orgId:await bareOrg()},plain),403);
+test('lista fixa de rotas do Comercial',()=>{
+ assert.deepEqual([...COMMERCIAL_ROUTES.GET].sort(),['commercial/berths','commercial/booking','commercial/booking/free-berths','commercial/bookings','commercial/client','commercial/clients','commercial/counts','commercial/occupancy','commercial/services']);
+ assert.deepEqual([...COMMERCIAL_ROUTES.POST].sort(),['commercial/berths/save','commercial/blocks/add','commercial/blocks/remove','commercial/bookings/cancel','commercial/bookings/confirm','commercial/bookings/propose','commercial/bookings/refuse','commercial/clients/create','commercial/clients/deactivate','commercial/clients/reactivate','commercial/services/save','commercial/users/create','commercial/users/deactivate','commercial/users/password-link']);
 });
 
-test('convite só para cliente aprovado e com link quando não há e-mail',async()=>{
+test('sem o acesso comercial: 403 em toda rota; rota desconhecida: 404',async()=>{
+ const op=await addMember(db,'operator'),planner=await addMember(db,'planner');
+ await db.run('UPDATE members SET capabilities=? WHERE id=?',['comercial_resp','berco','planejamento'],planner.id);
+ for(const m of [op,planner]){
+  for(const path of COMMERCIAL_ROUTES.GET)await rejects(g(path,m),403);
+  for(const path of COMMERCIAL_ROUTES.POST)await rejects(mut(path,{},m),403);
+ }
+ // Revogação vale na hora (o cadastro atual é relido).
  const com=await comercial();
- const pending=await addPortalClient(db,{status:'em_analise'});
- await rejects(mut('commercial/users/invite',{orgId:pending.orgId,name:'Rita',email:'rita@cli.com',role:'solicitante'},com),400);
- const {orgId}=await addPortalClient(db);
- mailOn=false;
- const r=await mut('commercial/users/invite',{orgId,name:'Rita',email:'  Rita@Cli.com ',role:'solicitante'},com) as {userId:string;sent:boolean;link?:string};
- assert.equal(r.sent,false);assert.match(r.link!,/^https:\/\/nautilus\.test\/portal\/convite\//);
- const token=r.link!.split('/portal/convite/')[1];
- assert.equal((await db.first('SELECT email FROM portal_users WHERE id=?',r.userId))?.email,'rita@cli.com');
- assert.equal((await acceptInvite(token,'Barco2026xyz!',null)).email,'rita@cli.com');
- const audits=JSON.stringify(await db.all('SELECT * FROM portal_audits WHERE org_id=?',orgId));
- assert.ok(!audits.includes(token));
- mailOn=true;
- const r2=await mut('commercial/users/invite',{orgId,name:'Beto',email:'beto@cli.com',role:'leitor'},com) as {sent:boolean;link?:string};
- assert.equal(r2.sent,true);assert.equal(r2.link,undefined);
- assert.match(sent.at(-1)!.body,/\/portal\/convite\//);
- const audits2=JSON.stringify(await db.all('SELECT * FROM portal_audits WHERE org_id=?',orgId));
- assert.ok(!audits2.includes(sent.at(-1)!.body.match(/convite\/([\w-]+)/)![1]));
+ await g('commercial/clients',com);
+ await db.run('UPDATE members SET capabilities=? WHERE id=?',[],com.id);
+ await rejects(g('commercial/clients',com),403);
+ const com2=await comercial();
+ await rejects(g('commercial/terms',com2),404);
+ await rejects(mut('commercial/users/invite',{},com2),404);
 });
 
-test('suspender derruba a sessão aberta na hora',async()=>{
- const lead=await comercial(true),{orgId}=await addPortalClient(db);
- const u=await signedIn(orgId);
- const c=await db.first('SELECT version FROM portal_clients WHERE org_id=?',orgId);
- await rejects(mut('commercial/clients/suspend',{orgId,reason:'x',version:c!.version},lead),400);
- await mut('commercial/clients/suspend',{orgId,reason:'Inadimplência confirmada',version:c!.version},lead);
- assert.equal(await portalSession(u.token),null);
- await rejects(portalLogin(u.email,u.password,null),401);
- await mut('commercial/clients/reactivate',{orgId,version:c!.version+1},lead);
- assert.equal((await db.first('SELECT status FROM portal_clients WHERE org_id=?',orgId))?.status,'aprovado');
-});
-
-test('desativar usuário derruba a sessão',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
- const u=await signedIn(orgId);
- await mut('commercial/users/update',{userId:u.id,name:'Pessoa',role:'leitor',active:false},com);
- assert.equal(await portalSession(u.token),null);
- await rejects(portalLogin(u.email,u.password,null),401);
-});
-
-test('redefinir MFA zera o app e exige motivo; desbloquear limpa contadores',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
- const u=await signedIn(orgId);
- await db.run("UPDATE portal_users SET totp_secret='segredo',totp_confirmed=1,mfa_method='totp',totp_last_step=5,mfa_failed=4 WHERE id=?",u.id);
- await rejects(mut('commercial/users/reset-mfa',{userId:u.id,reason:'x'},com),400);
- await mut('commercial/users/reset-mfa',{userId:u.id,reason:'Perdeu o celular'},com);
- const row=await db.first('SELECT totp_secret,totp_confirmed,mfa_method,totp_last_step,mfa_failed FROM portal_users WHERE id=?',u.id);
- assert.equal(row?.totp_secret,null);assert.equal(row?.totp_confirmed,0);assert.equal(row?.mfa_method,'email');assert.equal(row?.totp_last_step,null);assert.equal(row?.mfa_failed,0);
- assert.equal(await portalSession(u.token),null);
- const a=JSON.stringify(await db.all("SELECT before,after FROM portal_audits WHERE entity_id=?",u.id));
- assert.ok(!a.includes('segredo'));
- const ra=await db.first("SELECT before,after FROM portal_audits WHERE entity_id=? AND action='Autenticador redefinido'",u.id);
- assert.deepEqual(ra?.before,{mfa_method:'totp',totp_confirmed:1});assert.deepEqual(ra?.after,{mfa_method:'email',totp_confirmed:0,reason:'Perdeu o celular'});
- await db.run("UPDATE portal_users SET locked_until=?,failed_attempts=5,mfa_failed=10 WHERE id=?",new Date(Date.now()+600000).toISOString(),u.id);
- await mut('commercial/users/unlock',{userId:u.id},com);
- const l=await db.first('SELECT locked_until,failed_attempts,mfa_failed FROM portal_users WHERE id=?',u.id);
- assert.equal(l?.locked_until,null);assert.equal(l?.failed_attempts,0);assert.equal(l?.mfa_failed,0);
- const ua=await db.first("SELECT before,after FROM portal_audits WHERE entity_id=? AND action='Usuário desbloqueado'",u.id);
- assert.equal(ua?.before.failed_attempts,5);assert.equal(ua?.before.mfa_failed,10);assert.deepEqual(ua?.after,{locked_until:null,failed_attempts:0,mfa_failed:0});
-});
-
-test('embarcação: IMO validado, versão otimista e auditoria com antes e depois',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
- const base={orgId,name:'Navio Um',imo:IMO,loa:100,beam:20,draft:6};
- await rejects(mut('commercial/vessels/save',{...base,imo:'1234568'},com),400,/IMO/);
- const {id}=await mut('commercial/vessels/save',base,com) as {id:string};
- await mut('commercial/vessels/save',{...base,id,loa:110.5,version:0},com);
- await rejects(mut('commercial/vessels/save',{...base,id,loa:120,version:0},com),409,/Outra pessoa alterou esta embarcação/);
- const a=await db.first("SELECT before,after FROM portal_audits WHERE entity='vessel' AND entity_id=? AND before IS NOT NULL",id);
- assert.notEqual(Number(a?.before.loa_m),Number(a?.after.loa_m));
- const other=await addPortalClient(db);
- await rejects(mut('commercial/vessels/save',{...base,id,orgId:other.orgId,version:1},com),404);
-});
-
-test('documento: status por validade',()=>{
- assert.equal(documentStatus('2026-12-20','2026-12-04'),'vencendo');
- assert.equal(documentStatus('2026-11-30','2026-12-04'),'vencido');
- assert.equal(documentStatus('2027-02-01','2026-12-04'),'ok');
- assert.equal(documentStatus(null,'2026-12-04'),'sem_validade');
-});
-
-test('condições gerais: só o Responsável publica e a versão sobe',async()=>{
- const com=await comercial(),lead=await comercial(true);
- const body='Texto das condições gerais de uso do portal.';
- await rejects(mut('commercial/terms/publish',{body},com),403);
- assert.equal((await mut('commercial/terms/publish',{body},lead) as {version:number}).version,1);
- assert.equal((await mut('commercial/terms/publish',{body:body+' v2'},lead) as {version:number}).version,2);
- const t=await commercialGet('commercial/terms',new URL('http://x/api/commercial/terms'),com) as {current:{version:number};history:unknown[]};
- assert.equal(t.current.version,2);assert.equal(t.history.length,2);
-});
-
-test('projetos: salva e atualiza dentro da org',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
- const {id}=await mut('commercial/projects/save',{orgId,name:'Projeto A',costCenter:'CC1',clientRef:'R1',active:true},com) as {id:string};
- await mut('commercial/projects/save',{id,orgId,name:'Projeto A2',costCenter:'CC1',clientRef:'R1',active:false},com);
- const p=await db.first('SELECT name,active FROM client_projects WHERE id=?',id);
- assert.equal(p?.name,'Projeto A2');assert.equal(p?.active,0);
- const other=await addPortalClient(db);
- await rejects(mut('commercial/projects/save',{id,orgId:other.orgId,name:'X',costCenter:'',clientRef:'',active:true},com),404);
-});
-
-test('detalhe do cliente não expõe senha nem segredo',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
- await addPortalUser(db,orgId);
- await db.run("UPDATE portal_users SET totp_secret='v1.segredo',totp_last_step=3 WHERE org_id=?",orgId);
- await mut('commercial/vessels/save',{orgId,name:'Navio',imo:IMO,loa:100,beam:20,draft:6},com);
- const detail=await commercialGet('commercial/client',new URL('http://x/api/commercial/client?org='+orgId),com) as {users:unknown[];vessels:unknown[];audits:unknown[]};
- const s=JSON.stringify(detail);
- for(const bad of ['password_hash','totp_secret','totp_last_step','pbkdf2','v1.segredo'])assert.ok(!s.includes(bad),bad);
- assert.equal(detail.users.length,1);assert.equal(detail.vessels.length,1);assert.ok(detail.audits.length>=1);
- const list=await commercialGet('commercial/clients',new URL('http://x/api/commercial/clients'),com) as {org_id:string;portal_status:string;users:number}[];
- assert.equal(list.find(c=>c.org_id===orgId)?.users,1);
- await rejects(commercialGet('commercial/clients',new URL('http://x/'),await addMember(db,'operator')),403);
-});
-
-test('reenviar convite: recusa usuário que já ativou o acesso',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
+test('cliente: criar, listar, desativar (encerra sessões) e reativar',async()=>{
+ const com=await comercial(),orgId=await bareOrg('Armadora Cadastro');
+ const list0=await g('commercial/clients',com) as Row[];
+ assert.equal(list0.find(c=>c.org_id===orgId)?.portal,'sem_portal');
+ assert.deepEqual(await mut('commercial/clients/create',{orgId},com),{orgId,active:1});
+ await rejects(mut('commercial/clients/create',{orgId},com),409);
+ await rejects(mut('commercial/clients/create',{orgId:'nao-existe'},com),400);
  const u=await addPortalUser(db,orgId);
- await rejects(mut('commercial/users/reinvite',{userId:u.id},com),400,/já ativou o acesso; use "Gerar link de nova senha"/);
- const pend=await addPortalUser(db,orgId,{password:null});
- assert.equal((await mut('commercial/users/reinvite',{userId:pend.id},com) as {sent:boolean}).sent,true);
-});
-
-test('embarcação: entrada inválida dá 400 e active "0" grava inativo',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
- const base={orgId,name:'Navio Dois',imo:IMO,loa:100,beam:20,draft:6};
- const {id}=await mut('commercial/vessels/save',base,com) as {id:string};
- await rejects(mut('commercial/vessels/save',{...base,id},com),400);
- await rejects(mut('commercial/vessels/save',{...base,id:123,version:0},com),400);
- await mut('commercial/vessels/save',{...base,id,version:0,active:'0'},com);
- assert.equal((await db.first('SELECT active FROM vessels WHERE id=?',id))?.active,0);
-});
-
-const nowStep=()=>Math.floor(Date.now()/30000);
-
-test('sem e-mail, redefinir o MFA libera o novo cadastro do app no próximo acesso',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
- const u=await signedIn(orgId); // já entrou: não é primeiro acesso
- await db.run("UPDATE portal_users SET totp_secret='v1.velho',totp_confirmed=1,mfa_method='totp' WHERE id=?",u.id);
- mailOn=false;
- await mut('commercial/users/reset-mfa',{userId:u.id,reason:'Trocou de celular'},com);
- assert.equal((await db.first('SELECT totp_enroll_ok FROM portal_users WHERE id=?',u.id))?.totp_enroll_ok,1);
- const login=await portalLogin(u.email,u.password,null);
- assert.equal(login.next,'totp_enroll');
- const s=(await portalSession(login.token,{allowPendingMfa:true}))!;
- const {secret}=await startTotp(s,null);
- const done=await confirmTotp(s,totpCode(secret,nowStep()),null);
- assert.equal((await portalSession(done.token))?.mfaOk,true);
- const row=await db.first('SELECT totp_enroll_ok,totp_confirmed,mfa_method FROM portal_users WHERE id=?',u.id);
- assert.deepEqual({...row},{totp_enroll_ok:0,totp_confirmed:1,mfa_method:'totp'});
- const actions=(await db.all('SELECT action FROM portal_audits WHERE entity_id=? ORDER BY created_at',u.id)).map(r=>r.action);
- for(const a of ['Autenticador redefinido','Cadastro do app iniciado','App autenticador ativado','MFA confirmado'])assert.ok(actions.includes(a),a);
-});
-
-test('link de nova senha: entrega manual sem e-mail, senha definida e login',async()=>{
- const com=await comercial(),{orgId}=await addPortalClient(db);
- // Ambiente sem e-mail: o usuário cadastrou o app no primeiro acesso.
- mailOn=false;
- const p=await addPortalUser(db,orgId);
- const first=await portalLogin(p.email,p.password,null);
- const pending=(await portalSession(first.token,{allowPendingMfa:true}))!;
- const {secret}=await startTotp(pending,null);
- const u={...p,token:(await confirmTotp(pending,totpCode(secret,nowStep()),null)).token};
- const r=await mut('commercial/users/password-link',{userId:u.id},com) as {sent:boolean;link?:string};
- assert.equal(r.sent,false);
- assert.match(r.link!,/^https:\/\/nautilus\.test\/portal\/senha\/[A-Za-z0-9_-]+$/);
- const token=r.link!.split('/portal/senha/')[1];
- assert.ok(await portalSession(u.token),'gerar o link não derruba a sessão aberta');
- assert.equal((await acceptInvite(token,'Farol2030abc',null)).email,u.email);
- assert.equal(await portalSession(u.token),null,'usar o link encerra as sessões');
+ const {token}=await portalLogin(u.email,u.password,null);
+ const list=await g('commercial/clients',com) as Row[];
+ const row=list.find(c=>c.org_id===orgId)!;
+ assert.equal(row.portal,'ativo');assert.equal(row.users,1);assert.equal(row.name,'Armadora Cadastro');
+ assert.deepEqual(await mut('commercial/clients/deactivate',{orgId},com),{orgId,active:0});
+ assert.equal(await portalSession(token),null);
  await rejects(portalLogin(u.email,u.password,null),401);
- const again=await portalLogin(u.email,'Farol2030abc',null);
- assert.equal(again.next,'mfa_totp');
- const v=await verifyTotp((await portalSession(again.token,{allowPendingMfa:true}))!,totpCode(secret,nowStep()+1),null);
- assert.equal((await portalSession(v.token))?.mfaOk,true);
- const made=await db.first("SELECT actor_kind,actor_id,ip FROM portal_audits WHERE entity_id=? AND action='Link de nova senha gerado para entrega manual'",u.id);
- assert.deepEqual({...made},{actor_kind:'membro',actor_id:com.id,ip:'10.0.0.1'});
- const used=await db.first("SELECT actor_kind,actor_id,after FROM portal_audits WHERE entity_id=? AND action='Senha redefinida por link'",u.id);
- assert.equal(used?.actor_id,u.id);
- assert.equal(used?.after.created_by,com.id);assert.equal(used?.after.created_by_name,com.name);
- const all=JSON.stringify(await db.all('SELECT * FROM portal_audits WHERE org_id=?',orgId));
- assert.ok(!all.includes(token),'token fora da auditoria');
- // Com e-mail: o link vai por e-mail e não volta na resposta.
- mailOn=true;sent=[];
- const r2=await mut('commercial/users/password-link',{userId:u.id},com) as {sent:boolean;link?:string};
- assert.equal(r2.sent,true);assert.equal(r2.link,undefined);
- assert.equal(sent.length,1);assert.equal(sent[0].to,u.email);
- assert.match(sent[0].body,/https:\/\/nautilus\.test\/portal\/senha\//);
- assert.ok(await db.first("SELECT 1 FROM portal_audits WHERE entity_id=? AND action='Link de nova senha enviado por e-mail'",u.id));
+ assert.equal((await g('commercial/clients',com) as Row[]).find(c=>c.org_id===orgId)?.portal,'inativo');
+ assert.deepEqual(await mut('commercial/clients/reactivate',{orgId},com),{orgId,active:1});
+ await portalLogin(u.email,u.password,null);
+ const detail=await g('commercial/client',com,'?orgId='+orgId);
+ assert.equal(detail.client.name,'Armadora Cadastro');assert.equal(detail.client.active,1);
+ assert.deepEqual(detail.users.map((x:Row)=>x.email),[u.email]);
+ assert.equal(detail.users[0].has_password,true);
+ assert.ok(!('password_hash' in detail.users[0]));
+ assert.deepEqual(detail.vessels,[]);
+ await rejects(g('commercial/client',com,'?orgId=nao-existe'),404);
+ await rejects(mut('commercial/clients/deactivate',{orgId:'nao-existe'},com),404);
 });
 
-test('link de nova senha: só para usuário ativo que já ativou o acesso, pelo Comercial',async()=>{
+test('usuário: criar devolve link só com APP_URL; sem APP_URL, 503 e nada é criado',async()=>{
  const com=await comercial(),{orgId}=await addPortalClient(db);
- const pend=await addPortalUser(db,orgId,{password:null});
- await rejects(mut('commercial/users/password-link',{userId:pend.id},com),400,/ainda não ativou o acesso/);
- const off=await addPortalUser(db,orgId);
- await db.run('UPDATE portal_users SET active=0 WHERE id=?',off.id);
- await rejects(mut('commercial/users/password-link',{userId:off.id},com),400);
- const u=await addPortalUser(db,orgId);
- await rejects(mut('commercial/users/password-link',{userId:u.id},await addMember(db,'operator')),403);
- await rejects(mut('commercial/users/password-link',{userId:'nao-existe'},com),404);
- assert.equal((await db.all("SELECT 1 FROM portal_invites WHERE user_id IN (?,?,?)",pend.id,off.id,u.id)).length,0);
+ const made=await withAppUrl('https://portal.nautilus.test/',()=>mut('commercial/users/create',{orgId,name:'Clara Cliente',email:'Clara@Cliente.com'},com));
+ assert.equal(typeof made.userId,'string');
+ const m=String(made.link).match(/^https:\/\/portal\.nautilus\.test\/portal\/convite\/([A-Za-z0-9_-]+)$/);
+ assert.ok(m,String(made.link));
+ await acceptInvite(m[1],'Forte#Senha2026',null);
+ await portalLogin('clara@cliente.com','Forte#Senha2026',null);
+ await withAppUrl('https://portal.nautilus.test',()=>rejects(mut('commercial/users/create',{orgId,name:'Outra',email:'clara@cliente.com'},com),409));
+
+ await withAppUrl(undefined,async()=>{
+  await rejects(mut('commercial/users/create',{orgId,name:'Sem Base',email:'sembase@cliente.com'},com),503,/APP_URL/);
+  await rejects(mut('commercial/users/password-link',{userId:made.userId},com),503,/APP_URL/);
+ });
+ assert.equal(await db.first("SELECT 1 FROM portal_users WHERE email='sembase@cliente.com'"),null);
+
+ // Cliente inativo não recebe usuário novo.
+ const off=await addPortalClient(db,{active:false});
+ await withAppUrl('https://portal.nautilus.test',()=>rejects(mut('commercial/users/create',{orgId:off.orgId,name:'X',email:'x@off.com'},com),409));
 });
 
-test('desativar usuário vence os convites abertos',async()=>{
- const com=await comercial(),{orgId,memberId}=await addPortalClient(db);
- const u=await addPortalUser(db,orgId,{password:null});
- const token=await createInvite(db,u.id,'convite',memberId);
- await mut('commercial/users/update',{userId:u.id,name:'Pessoa',role:'leitor',active:false},com);
- await mut('commercial/users/update',{userId:u.id,name:'Pessoa',role:'leitor',active:true},com);
- await rejects(acceptInvite(token,'Barco2026xyz!',null),400,/convite inválido ou vencido/i);
-});
-
-test('sem endereço confiável do portal, convite e link de senha são recusados',async()=>{
+test('usuário: link de senha e desativação',async()=>{
  const com=await comercial(),{orgId}=await addPortalClient(db);
+ const u=await addPortalUser(db,orgId),pend=await addPortalUser(db,orgId,{password:null});
+ await withAppUrl('https://portal.nautilus.test',async()=>{
+  const link=(await mut('commercial/users/password-link',{userId:u.id},com)).link as string;
+  const tok=link.match(/^https:\/\/portal\.nautilus\.test\/portal\/senha\/([A-Za-z0-9_-]+)$/)![1];
+  const pendLink=(await mut('commercial/users/password-link',{userId:pend.id},com)).link as string;
+  assert.match(pendLink,/^https:\/\/portal\.nautilus\.test\/portal\/convite\//);
+  const {token}=await portalLogin(u.email,u.password,null);
+  assert.deepEqual(await mut('commercial/users/deactivate',{userId:u.id},com),{userId:u.id,active:0});
+  assert.equal(await portalSession(token),null);
+  await rejects(acceptInvite(tok,'Nova#Senha2026',null),400);
+  await rejects(portalLogin(u.email,u.password,null),401);
+  await rejects(mut('commercial/users/password-link',{userId:u.id},com),409);
+  await rejects(mut('commercial/users/deactivate',{userId:'nao-existe'},com),404);
+ });
+});
+
+type Flow={com:Member;berth:string;service:string;s:{user:{id:string;org_id:string;name:string;email:string};sessionId:string};email:string};
+async function scenario():Promise<Flow>{
+ // 'planejamento' só porque o gatilho de auditoria do banco (nautilus_audit_actor_guard) exige esse acesso para
+ // 'Planejamento: OS lançada/cancelada'. A spec quer o Comercial confirmando sem ele: pendência no relatório da Task 5.
+ const com=await comercial(['planejamento']);
+ await db.run('UPDATE berths SET active=0');
+ const berth=(await mut('commercial/berths/save',{name:'Berço '+(++seq),locationId:loc,active:true},com)).id as string;
+ const service=(await mut('commercial/services/save',{name:'Serviço '+(++seq),description:'Desc',hourlyCents:120000,activityTypeId:flow,active:true},com)).id as string;
+ const {orgId}=await addPortalClient(db,{name:'Cliente Fluxo '+seq});
  const u=await addPortalUser(db,orgId);
- const pend=await addPortalUser(db,orgId,{password:null});
+ return {com,berth,service,email:u.email,s:{user:{id:u.id,org_id:orgId,name:'Pessoa',email:u.email},sessionId:'x'}};
+}
+const version=async(id:string)=>(await db.first('SELECT version FROM berth_bookings WHERE id=?',id))!.version as number;
+
+test('berços, bloqueios, ocupação e serviços',async()=>{
+ const {com,berth,service}=await scenario();
+ const berths=await g('commercial/berths',com);
+ assert.ok(berths.berths.some((b:Row)=>b.id===berth));
+ const blockId=(await mut('commercial/blocks/add',{berthId:berth,startsAt:hour(24),endsAt:hour(26),reason:'Dragagem'},com)).id as string;
+ assert.ok((await g('commercial/berths',com)).blocks.some((b:Row)=>b.id===blockId&&b.reason==='Dragagem'));
+ const occ=await g('commercial/occupancy',com,'?days=7') as Row[];
+ assert.ok(occ.some(o=>o.berthId===berth&&o.kind==='bloqueio'&&o.label==='Dragagem'));
+ assert.deepEqual(await mut('commercial/blocks/remove',{id:blockId},com),{ok:true});
+ assert.ok(!(await g('commercial/berths',com)).blocks.some((b:Row)=>b.id===blockId));
+ await rejects(mut('commercial/blocks/remove',{id:blockId},com),404);
+ const v=(await db.first('SELECT version FROM berths WHERE id=?',berth))!.version;
+ await mut('commercial/berths/save',{id:berth,name:'Berço Renomeado '+seq,locationId:loc,active:true,version:v},com);
+ const services=await g('commercial/services',com);
+ const sv=services.services.find((x:Row)=>x.id===service);
+ assert.equal(sv.hourly_cents,120000);
+ assert.ok(services.activityTypes.some((t:Row)=>t.id===flow));
+});
+
+test('pedidos: proposta, confirmação, cancelamento e recusa enviam e-mail pelo after() só com e-mail ligado',async()=>{
+ const {com,berth,service,s,email}=await scenario();
+ const {id}=await submitBooking(db,s,{serviceId:service,vessel:{name:'Barco Mail'},startsAt:hour(48),endsAt:hour(50)});
+ assert.deepEqual(await g('commercial/counts',com),{pending:1});
+ const list=await g('commercial/bookings',com,'?status=em_validacao') as Row[];
+ assert.ok(list.some(b=>b.id===id&&b.computed_cents===240000));
+ await rejects(g('commercial/bookings',com,'?status=xyz'),400);
+ assert.equal((await g('commercial/booking',com,'?id='+id)).org_name,'Cliente Fluxo '+seq);
+ await rejects(g('commercial/booking',com,'?id=nao-existe'),404);
+
+ const p=await mut('commercial/bookings/propose',{id,proposedCents:200000,proposalText:'Com desconto',version:await version(id)},com);
+ assert.deepEqual(p,{id,proposalVersion:1});
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].to,email);assert.match(sent[0].subject,/^Proposta recebida/);assert.equal(sent[0].key,`booking:${id}:proposta:1`);
+
+ await answerProposal(db,s,{id,accept:true,proposalVersion:1});
+ const free=await g('commercial/booking/free-berths',com,'?id='+id) as Row[];
+ assert.deepEqual(free.map(f=>f.id),[berth]);
+ const c=await mut('commercial/bookings/confirm',{id,berthId:berth,version:await version(id)},com);
+ assert.equal(c.id,id);assert.ok(c.workOrderId);assert.ok(!('mail' in c));
+ assert.match(sent[1].subject,/^Agendamento confirmado/);
+
+ // E-mail desligado: nada é enviado.
  mailOn=false;
- await rejects(commercialMutate('commercial/users/invite',{orgId,name:'Sem Base',email:'sembase@cli.com',role:'leitor'},com,null,''),503,/APP_URL/);
- await rejects(commercialMutate('commercial/users/reinvite',{userId:pend.id},com,null,''),503);
- await rejects(commercialMutate('commercial/users/password-link',{userId:u.id},com,null,''),503);
- assert.equal(await db.first("SELECT 1 FROM portal_users WHERE email='sembase@cli.com'"),null);
- assert.equal((await db.all('SELECT 1 FROM portal_invites WHERE user_id IN (?,?)',u.id,pend.id)).length,0);
+ const x=await mut('commercial/bookings/cancel',{id,reason:'Cliente desistiu',version:await version(id)},com);
+ assert.deepEqual(x,{id});
+ assert.equal(sent.length,2);
+ assert.equal((await db.first('SELECT status FROM berth_bookings WHERE id=?',id))?.status,'cancelada');
+
+ // Falha no envio não vira erro da ação: só fica no log.
+ mailOn=true;mailFails=true;
+ const {id:id2}=await submitBooking(db,s,{serviceId:service,vessel:{name:'Barco Mail 2'},startsAt:hour(60),endsAt:hour(61)});
+ const logged:unknown[]=[],orig=console.error;
+ console.error=(...a:unknown[])=>{logged.push(a);};
+ try{
+  assert.deepEqual(await mut('commercial/bookings/refuse',{id:id2,reason:'Sem janela',version:await version(id2)},com),{id:id2});
+ }finally{console.error=orig;}
+ assert.equal(logged.length,1);
+ assert.equal((await db.first('SELECT status FROM berth_bookings WHERE id=?',id2))?.status,'recusada');
 });

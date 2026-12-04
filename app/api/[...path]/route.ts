@@ -24,11 +24,10 @@ import {opsBoard,opsDashboard} from '@/lib/board';
 import {orderWorkbook} from '@/lib/reports';
 import {tvData} from '@/lib/tv';
 import {commercialGet,commercialMutate} from '@/lib/portal-admin';
-import {trustedOrigin} from '@/lib/portal';
 import {AppError} from '@/lib/domain';
 import {db,env} from '@/lib/db';
 import {json,error} from '@/lib/api-error';
-import {boundedJSON,sameOrigin,rateLimit,bearerMatches,clientKey,ipOf} from '@/lib/security';
+import {boundedJSON,sameOrigin,rateLimit,bearerMatches,clientKey} from '@/lib/security';
 import {SESSION_COOKIE,SESSION_MAX_MS,sessionMember,login,destroySession,changeOwnPassword} from '@/lib/auth';
 import {flushNotifications} from '@/lib/notifications';
 export const dynamic='force-dynamic';
@@ -137,8 +136,8 @@ export async function POST(req:Request){try{
  // Fluxos e checklists levam várias etapas/perguntas por envio.
  // Empréstimo, assinatura e devolução levam as duas assinaturas feitas na tela (até 400 KB cada).
  const body=await boundedJSON(req,path==='flows/save'||path==='registry/checklists'||path==='planning/save'||path==='maint/plan'?262144:path==='tools/loans/issue'||path==='tools/loans/sign'||path==='tools/loans/return'?900000:undefined);
- // Links do portal só com base confiável (APP_URL, sem barra final; em produção sem ele, convites e links são recusados).
- if(path.startsWith('commercial/'))return json(await commercialMutate(path,body,member,ipOf(req),trustedOrigin(req)||''));
+ // Links do portal só com APP_URL (sem ele, usuários e links são recusados). E-mails ao cliente saem por after().
+ if(path.startsWith('commercial/'))return json(await commercialMutate(path,body,member));
  if(path.startsWith('registry/'))return json(await registryMutate(path,body,member));
  if(path.startsWith('flows/'))return json(await flowsMutate(path,body,member));
  if(path.startsWith('maint/'))return json(await maintenanceMutate(path,body,member));

@@ -1,21 +1,29 @@
 openapi: 3.1.0
 info:
-  title: Nautilus · API do portal do cliente
-  version: 1.0.0
+  title: Nautilus · API do portal do cliente e do Comercial
+  version: 2.0.0
   description: |
-    API usada só pelas telas do portal (`app/portal/**`). Escrita à mão e mantida junto com
-    `app/api/portal/v1/[...path]/route.ts` e `lib/portal.ts`.
+    API das telas do portal (`app/portal/**`) e das telas do Comercial que cuidam dele. Escrita à mão e mantida
+    junto com `app/api/portal/v1/[...path]/route.ts`, `lib/portal.ts` (portal) e `lib/portal-admin.ts` (Comercial).
 
+    Portal (`/api/portal/v1`):
     - Sessão própria no cookie `nautilus_portal` (HttpOnly, SameSite=Lax, Path=/; Secure em https).
       O token só vai no `Set-Cookie`, nunca no corpo. A sessão da área interna não vale aqui.
     - Todo POST exige o cabeçalho `Origin` do próprio site; sem ele, 403.
-    - A organização vem sempre da sessão. `orgId` no corpo é ignorado. Id de outra organização responde 404.
-    - Sem sessão: 401 `AUTH_REQUIRED`. Sessão sem MFA confirmado: 401 `MFA_REQUIRED`
-      (só as rotas `auth/mfa/*`, `auth/totp/*` e `auth/logout` aceitam essa sessão).
+    - O cliente vem sempre da sessão. `orgId` e `userId` no corpo são ignorados. Recurso de outro cliente responde 404.
+    - Sem sessão: 401 `AUTH_REQUIRED`. Caminho fora da lista: 404.
     - Limites por minuto: público 10 por endereço (`portal_login`), mais 3 por e-mail na recuperação de senha
-      (`portal_reset`); MFA 10 por sessão (exceto `auth/logout`); leitura 120 e escrita 60 por usuário. Acima disso, 429.
-    - Nenhuma resposta traz preço ou valor.
-    - Respostas com `Cache-Control: no-store`.
+      (`portal_reset`); leitura 120 e escrita 60 por usuário. Acima disso, 429.
+    - 5 senhas erradas bloqueiam o usuário por 15 minutos (423).
+    - O cliente nunca vê preço antes da proposta. A agenda só devolve livre/ocupado por hora.
+    - Links de senha só com `APP_URL` do servidor, nunca com o Host da requisição.
+
+    Comercial (`/api/commercial/*`, na API interna):
+    - Sessão da área interna. Todo POST exige `Origin` do próprio site.
+    - Toda rota exige o acesso `comercial`, conferido no cadastro atual a cada requisição; sem ele, 403.
+    - E-mails ao cliente (proposta, confirmação, recusa, cancelamento) saem depois da resposta e só com o e-mail ligado.
+
+    Respostas com `Cache-Control: no-store`. Erros: `{error, code?}` com mensagem curta em português.
 servers:
   - url: /api/portal/v1
 security:
@@ -23,6 +31,7 @@ security:
 tags:
   - name: Acesso
   - name: Portal
+  - name: Comercial
 paths:
   /auth/login:
     post:
@@ -41,77 +50,31 @@ paths:
                 password: {type: string}
       responses:
         '200':
-          description: Sessão criada, pendente de MFA. O cookie vem no Set-Cookie, com Max-Age de 12 h.
+          description: Sessão criada. O cookie vem no Set-Cookie, com Max-Age de 12 h (expira com 30 min sem uso).
           headers:
             Set-Cookie:
               schema: {type: string}
               example: nautilus_portal=...; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200; Secure
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [next]
-                properties:
-                  next: {type: string, enum: [mfa_email, mfa_totp, totp_enroll]}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Ok'}}}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
-        '409':
-          description: Sem envio de e-mail e o usuário fora do primeiro acesso (fale com o Comercial).
-          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
-        '423':
-          description: Acesso bloqueado por 15 minutos.
-          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '423': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/Error'}
-  /auth/invite:
-    get:
+  /auth/logout:
+    post:
       tags: [Acesso]
-      summary: Dados do convite ou do link de nova senha
+      summary: Sair (apaga a sessão e o cookie)
       security: []
-      parameters:
-        - {name: token, in: query, required: true, schema: {type: string}}
       responses:
         '200':
-          description: Convite aberto.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  name: {type: string}
-                  email: {type: string}
-                  orgName: {type: string}
-                  purpose: {type: string, enum: [convite, senha]}
-        '400': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
-  /auth/invite/accept:
-    post:
-      tags: [Acesso]
-      summary: Aceitar o convite definindo a senha
-      security: []
-      requestBody: {$ref: '#/components/requestBodies/TokenPassword'}
-      responses:
-        '200': {$ref: '#/components/responses/Email'}
-        '400': {$ref: '#/components/responses/Error'}
+          description: Sessão apagada; o cookie volta com Max-Age=0.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Ok'}}}
         '403': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
-  /auth/password/reset:
-    post:
-      tags: [Acesso]
-      summary: Definir nova senha pelo link recebido por e-mail
-      security: []
-      requestBody: {$ref: '#/components/requestBodies/TokenPassword'}
-      responses:
-        '200': {$ref: '#/components/responses/Email'}
-        '400': {$ref: '#/components/responses/Error'}
-        '403': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
   /auth/password/forgot:
     post:
       tags: [Acesso]
-      summary: Pedir o link de nova senha
-      description: |
-        A resposta é a mesma, exista o e-mail ou não. O envio acontece depois da resposta. O link usa só
-        `APP_URL`; em produção sem `APP_URL`, responde 503 (o Host da requisição nunca vira link).
+      summary: Pedir link de nova senha por e-mail
+      description: A resposta é a mesma, exista o e-mail ou não. O envio sai depois da resposta.
       security: []
       requestBody:
         required: true
@@ -123,377 +86,226 @@ paths:
               properties:
                 email: {type: string}
       responses:
-        '200': {$ref: '#/components/responses/Ok'}
+        '200': {description: Pedido recebido., content: {application/json: {schema: {$ref: '#/components/schemas/Ok'}}}}
         '400': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '409':
-          description: Envio de e-mail indisponível no ambiente.
+          description: E-mail desligado no ambiente; o cliente pede um link ao Comercial.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '429': {$ref: '#/components/responses/Error'}
         '503':
-          description: Recuperação de senha indisponível (APP_URL ausente em produção).
+          description: Servidor sem APP_URL.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
-  /auth/mfa/send:
-    post:
+  /invite:
+    get:
       tags: [Acesso]
-      summary: Enviar o código de acesso por e-mail
-      description: Aceita sessão pendente de MFA.
+      summary: Dados do convite ou do link de senha
+      security: []
+      parameters:
+        - {name: token, in: query, required: true, schema: {type: string}}
       responses:
         '200':
-          description: Código enviado.
+          description: Link válido.
           content:
             application/json:
               schema:
                 type: object
+                required: [name, email, orgName, purpose]
                 properties:
-                  sentTo: {type: string, description: E-mail mascarado}
-        '401': {$ref: '#/components/responses/Error'}
-        '409': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
-  /auth/mfa/verify:
-    post:
-      tags: [Acesso]
-      summary: Confirmar o código recebido por e-mail
-      description: MFA confirmado troca o token da sessão; o novo vem só no Set-Cookie (Max-Age de 12 h) e o anterior deixa de valer.
-      requestBody: {$ref: '#/components/requestBodies/Code'}
-      responses:
-        '200': {$ref: '#/components/responses/Ok'}
+                  name: {type: string}
+                  email: {type: string}
+                  orgName: {type: string}
+                  purpose: {type: string, enum: [convite, senha]}
         '400': {$ref: '#/components/responses/Error'}
-        '401': {$ref: '#/components/responses/Error'}
-        '423': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/Error'}
-  /auth/totp/start:
+  /auth/invite/accept:
     post:
       tags: [Acesso]
-      summary: Gerar o segredo e o QR code do app autenticador
-      description: |
-        No primeiro acesso sem e-mail (sessão pendente), ou depois de o Comercial redefinir o MFA, sem corpo.
-        Com o MFA já confirmado, exige a senha atual em `{password}`; senha errada ou ausente responde 400 e conta
-        para o bloqueio: no 5º erro, 423 e todas as sessões do usuário são encerradas.
+      summary: Definir a senha pelo convite ou link de senha
+      description: Encerra as sessões abertas do usuário. O link vale uma vez.
+      security: []
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [token, password]
               properties:
-                password: {type: string, description: Obrigatória com o MFA já confirmado}
+                token: {type: string}
+                password: {type: string}
       responses:
         '200':
-          description: Segredo para cadastro no app.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  secret: {type: string}
-                  uri: {type: string}
-                  qrSvg: {type: string}
+          description: Senha definida.
+          content: {application/json: {schema: {type: object, required: [email], properties: {email: {type: string}}}}}
         '400': {$ref: '#/components/responses/Error'}
-        '401': {$ref: '#/components/responses/Error'}
-        '409': {$ref: '#/components/responses/Error'}
-        '415': {$ref: '#/components/responses/Error'}
-        '423': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
-  /auth/totp/confirm:
-    post:
-      tags: [Acesso]
-      summary: Ativar o app autenticador com o primeiro código
-      description: MFA confirmado troca o token da sessão; o novo vem só no Set-Cookie (Max-Age de 12 h) e o anterior deixa de valer.
-      requestBody: {$ref: '#/components/requestBodies/Code'}
-      responses:
-        '200': {$ref: '#/components/responses/Ok'}
-        '400': {$ref: '#/components/responses/Error'}
-        '401': {$ref: '#/components/responses/Error'}
-        '409': {$ref: '#/components/responses/Error'}
-        '423': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
-  /auth/totp/verify:
-    post:
-      tags: [Acesso]
-      summary: Confirmar o acesso com o código do app
-      description: MFA confirmado troca o token da sessão; o novo vem só no Set-Cookie (Max-Age de 12 h) e o anterior deixa de valer.
-      requestBody: {$ref: '#/components/requestBodies/Code'}
-      responses:
-        '200': {$ref: '#/components/responses/Ok'}
-        '400': {$ref: '#/components/responses/Error'}
-        '401': {$ref: '#/components/responses/Error'}
-        '409': {$ref: '#/components/responses/Error'}
-        '423': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
-  /auth/logout:
-    post:
-      tags: [Acesso]
-      summary: Sair
-      description: Encerra a sessão, apaga o cookie (Max-Age=0) e registra o logout na auditoria. Sem limite de requisições.
-      responses:
-        '200': {$ref: '#/components/responses/Ok'}
         '403': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
   /me:
     get:
       tags: [Portal]
       summary: Usuário e cliente da sessão
       responses:
         '200':
-          description: Usuário e cliente.
+          description: OK.
           content:
             application/json:
               schema:
                 type: object
+                required: [user, org]
                 properties:
-                  user:
-                    type: object
-                    properties:
-                      name: {type: string}
-                      email: {type: string}
-                      role: {$ref: '#/components/schemas/Role'}
-                      mfaMethod: {type: string, enum: [email, totp]}
-                  client:
-                    type: object
-                    properties:
-                      name: {type: string}
-                      acronym: {type: string}
-                      status: {type: string, enum: [aprovado]}
-                      termsAccepted: {type: boolean, description: Aceitou a versão vigente}
-                      termsVersion: {type: [integer, 'null'], description: Versão aceita pelo cliente}
+                  user: {type: object, required: [name, email], properties: {name: {type: string}, email: {type: string}}}
+                  org: {type: object, required: [name], properties: {name: {type: string}}}
         '401': {$ref: '#/components/responses/Error'}
-  /home:
+  /services:
     get:
       tags: [Portal]
-      summary: Resumo do Início
+      summary: Serviços ativos (sem preço)
       responses:
         '200':
-          description: Documentos vencendo ou vencidos das embarcações ativas e contagens.
+          description: OK.
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  documentsDue:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        vesselName: {type: string}
-                        docType: {type: string}
-                        validUntil: {type: string, format: date}
-                        status: {type: string, enum: [vencendo, vencido]}
-                  unread: {type: integer}
-                  vessels: {type: integer, description: Embarcações ativas}
-                  projects: {type: integer, description: Projetos ativos}
+                type: array
+                items:
+                  type: object
+                  required: [id, name, description]
+                  properties:
+                    id: {type: string}
+                    name: {type: string}
+                    description: {type: string}
         '401': {$ref: '#/components/responses/Error'}
   /vessels:
     get:
       tags: [Portal]
-      summary: Embarcações do cliente, com os documentos ativos
+      summary: Embarcações ativas do cliente da sessão
       responses:
         '200':
-          description: Lista.
+          description: OK.
           content:
             application/json:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/Vessel'}
         '401': {$ref: '#/components/responses/Error'}
-  /vessel:
+  /availability:
     get:
       tags: [Portal]
-      summary: Uma embarcação
+      summary: Agenda livre/ocupado por hora (America/Sao_Paulo)
+      description: |
+        Verde (`true`) quando pelo menos um berço ativo está livre na hora. Hora passada e fora do horizonte de
+        90 dias são `false`. Nunca traz cliente, serviço, berço ou pedido.
       parameters:
-        - {name: id, in: query, required: true, schema: {type: string}}
+        - {name: from, in: query, required: false, description: 'AAAA-MM-DD; padrão: hoje em São Paulo.', schema: {type: string, format: date}}
+        - {name: days, in: query, required: false, description: 'De 1 a 31; padrão 14.', schema: {type: integer, minimum: 1, maximum: 31}}
       responses:
         '200':
-          description: Embarcação.
-          content: {application/json: {schema: {$ref: '#/components/schemas/Vessel'}}}
-        '401': {$ref: '#/components/responses/Error'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /vessel-document:
-    get:
-      tags: [Portal]
-      summary: Baixar o arquivo de um documento
-      description: Cada download fica na auditoria (quem, quando e IP), sem o conteúdo.
-      parameters:
-        - {name: id, in: query, required: true, schema: {type: string}}
-      responses:
-        '200':
-          description: Arquivo, com Content-Disposition attachment.
-          content:
-            application/pdf: {schema: {type: string, format: binary}}
-            image/jpeg: {schema: {type: string, format: binary}}
-            image/png: {schema: {type: string, format: binary}}
-        '401': {$ref: '#/components/responses/Error'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /projects:
-    get:
-      tags: [Portal]
-      summary: Projetos ativos do cliente
-      responses:
-        '200':
-          description: Lista.
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id: {type: string}
-                    name: {type: string}
-                    cost_center: {type: string}
-                    client_ref: {type: string}
-        '401': {$ref: '#/components/responses/Error'}
-  /notifications:
-    get:
-      tags: [Portal]
-      summary: Os 50 avisos mais recentes do usuário
-      responses:
-        '200':
-          description: Lista.
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id: {type: string}
-                    kind: {type: string}
-                    title: {type: string}
-                    body: {type: string}
-                    link: {type: string}
-                    created_at: {type: string}
-                    read: {type: boolean}
-        '401': {$ref: '#/components/responses/Error'}
-  /terms:
-    get:
-      tags: [Portal]
-      summary: Condições gerais vigentes
-      responses:
-        '200':
-          description: Versão vigente e se o cliente já a aceitou.
+          description: OK.
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
+                required: [from, days]
                 properties:
-                  version: {type: [integer, 'null']}
-                  body: {type: string}
-                  accepted: {type: boolean}
+                  from: {type: string, format: date}
+                  days:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [date, free]
+                      properties:
+                        date: {type: string, format: date}
+                        free: {type: array, minItems: 24, maxItems: 24, items: {type: boolean}, description: '00h a 23h.'}
+        '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
-  /vessels/save:
+  /bookings:
+    get:
+      tags: [Portal]
+      summary: Pedidos do cliente da sessão
+      description: Sem o preço calculado nem a nota interna. `proposed_cents` e `proposal_text` só depois da proposta.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/MyBooking'}
+        '401': {$ref: '#/components/responses/Error'}
+  /bookings/submit:
     post:
       tags: [Portal]
-      summary: Cadastrar ou alterar embarcação
-      description: Solicitante e Aprovador. Para cadastrar, omita `id`. Para alterar, envie `id` e `version` (inteiro).
+      summary: Enviar um pedido
+      description: |
+        Período em hora cheia, a partir da próxima hora e em até 90 dias. Toda hora do período precisa estar verde.
+        Informe `vesselId` (embarcação do próprio cliente; de outro cliente → 404) ou `vessel` (cadastra uma nova).
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [name, imo, loa, beam, draft]
+              required: [serviceId, startsAt, endsAt]
               properties:
-                id: {type: string}
-                version: {type: integer}
-                name: {type: string}
-                imo: {type: string, description: 7 dígitos com dígito verificador}
-                mmsi: {type: string}
-                flag: {type: string}
-                loa: {type: number}
-                beam: {type: number}
-                draft: {type: number}
-                vesselType: {type: string}
-                agency: {type: string}
-                active: {type: boolean}
+                serviceId: {type: string}
+                vesselId: {type: string}
+                vessel:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string, maxLength: 120}
+                    imo: {type: string, pattern: '^\d{7}$'}
+                    flag: {type: string, maxLength: 60}
+                    notes: {type: string, maxLength: 500}
+                startsAt: {type: string, format: date-time}
+                endsAt: {type: string, format: date-time}
+                notes: {type: string, maxLength: 500}
       responses:
-        '200': {$ref: '#/components/responses/Id'}
+        '200':
+          description: Pedido em análise, com o número de OS reservado.
+          content:
+            application/json:
+              schema: {type: object, required: [id, osNumber], properties: {id: {type: string}, osNumber: {type: integer}}}
         '400': {$ref: '#/components/responses/Error'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/Error'}
-  /vessel-documents/upload:
-    post:
-      tags: [Portal]
-      summary: Enviar documento da embarcação
-      description: Solicitante e Aprovador. Corpo binário de até 4 MB; o tipo (PDF, JPG ou PNG) é conferido pelo conteúdo.
-      parameters:
-        - {name: vesselId, in: query, required: true, schema: {type: string}}
-        - {name: docType, in: query, required: true, schema: {type: string}}
-        - {name: number, in: query, schema: {type: string}}
-        - {name: validUntil, in: query, schema: {type: string, format: date}}
-        - {name: fileName, in: query, required: true, schema: {type: string}}
-      requestBody:
-        required: true
-        content:
-          application/octet-stream:
-            schema: {type: string, format: binary}
-      responses:
-        '200': {$ref: '#/components/responses/Id'}
-        '400': {$ref: '#/components/responses/Error'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '413':
-          description: Arquivo acima de 4 MB.
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409':
+          description: Há horários indisponíveis no período ou embarcação repetida.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
-  /vessel-documents/remove:
+  /bookings/answer:
     post:
       tags: [Portal]
-      summary: Remover documento da embarcação
-      description: Solicitante e Aprovador.
-      requestBody: {$ref: '#/components/requestBodies/Id'}
-      responses:
-        '200': {$ref: '#/components/responses/Ok'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /notifications/read:
-    post:
-      tags: [Portal]
-      summary: Marcar aviso como lido
-      description: Todos os perfis. Envie `id` para um aviso ou `all:true` para todos.
+      summary: Aceitar ou recusar a proposta
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              required: [id, accept, proposalVersion]
               properties:
                 id: {type: string}
-                all: {type: boolean}
+                accept: {type: boolean}
+                proposalVersion: {type: integer}
+                reason: {type: string, maxLength: 500, description: 'Motivo opcional da recusa.'}
       responses:
-        '200': {$ref: '#/components/responses/Ok'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /terms/accept:
-    post:
-      tags: [Portal]
-      summary: Aceitar as condições gerais vigentes
-      description: Só o Aprovador. `version` deve ser a vigente.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [version]
-              properties:
-                version: {type: integer}
-      responses:
-        '200':
-          description: Aceite gravado.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  version: {type: integer}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '409': {$ref: '#/components/responses/Error'}
+        '200': {description: Resposta registrada., content: {application/json: {schema: {$ref: '#/components/schemas/Ok'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409':
+          description: Proposta mudou ou já foi respondida.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /account/password:
     post:
       tags: [Portal]
       summary: Trocar a senha
-      description: |
-        Todos os perfis. Encerra as outras sessões do usuário. Senha atual errada responde 400 e conta para o
-        bloqueio (o mesmo do login); no 5º erro, 423 e todas as sessões do usuário são encerradas.
+      description: Senha atual errada conta para o bloqueio; no bloqueio, todas as sessões são encerradas (423).
       requestBody:
         required: true
         content:
@@ -505,147 +317,509 @@ paths:
                 currentPassword: {type: string}
                 newPassword: {type: string}
       responses:
-        '200': {$ref: '#/components/responses/Ok'}
+        '200': {description: Senha trocada; as outras sessões são encerradas., content: {application/json: {schema: {$ref: '#/components/schemas/Ok'}}}}
         '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '423': {$ref: '#/components/responses/Error'}
-  /account/mfa:
+
+  # ------------------------------------------------------------------ Comercial (API interna)
+  /commercial/clients:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Empresas clientes e a situação do portal de cada uma
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    org_id: {type: string}
+                    name: {type: string}
+                    acronym: {type: string}
+                    portal: {type: string, enum: [sem_portal, ativo, inativo]}
+                    users: {type: integer}
+        '403': {$ref: '#/components/responses/Error'}
+  /commercial/client:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Cliente do portal com usuários e embarcações
+      parameters:
+        - {name: orgId, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client: {type: object, properties: {org_id: {type: string}, name: {type: string}, acronym: {type: string}, active: {type: integer}, created_at: {type: string}, created_by_name: {type: string}}}
+                  users:
+                    type: array
+                    items: {type: object, properties: {id: {type: string}, name: {type: string}, email: {type: string}, active: {type: integer}, has_password: {type: boolean}, locked_until: {type: [string, 'null']}, created_at: {type: string}, last_login_at: {type: [string, 'null']}}}
+                  vessels: {type: array, items: {$ref: '#/components/schemas/Vessel'}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /commercial/clients/create:
     post:
-      tags: [Portal]
-      summary: Escolher o método de MFA
-      description: |
-        Todos os perfis. O app é ativado por `auth/totp/start` e `auth/totp/confirm`; `method:'totp'` sem
-        o app ativo responde 409. Voltar ao e-mail pede a senha atual, desliga o app e exige envio de e-mail no ambiente.
-        Senha errada conta para o bloqueio (423 no 5º erro, com as sessões encerradas).
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Abrir o portal para uma empresa cliente já cadastrada (fica ativo)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [orgId], properties: {orgId: {type: string}}}}}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/ClientState'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /commercial/clients/deactivate:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Desativar o cliente (encerra as sessões dos usuários)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [orgId], properties: {orgId: {type: string}}}}}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/ClientState'}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /commercial/clients/reactivate:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Reativar o cliente
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [orgId], properties: {orgId: {type: string}}}}}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/ClientState'}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /commercial/users/create:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Criar usuário e devolver o link de definição de senha (7 dias, uma vez)
+      description: O link usa só `APP_URL`. Sem `APP_URL`, 503 e o usuário não é criado.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [method]
+              required: [orgId, name, email]
               properties:
-                method: {type: string, enum: [email, totp]}
-                password: {type: string}
+                orgId: {type: string}
+                name: {type: string, maxLength: 120}
+                email: {type: string}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/UserLink'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /commercial/users/deactivate:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Desativar usuário (encerra as sessões e vence os links abertos)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [userId], properties: {userId: {type: string}}}}}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {type: object, properties: {userId: {type: string}, active: {type: integer, const: 0}}}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /commercial/users/password-link:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Gerar link novo de senha
+      description: Nova senha (1 hora) para quem já definiu a senha; convite (7 dias) para quem ainda não. Só com `APP_URL`.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [userId], properties: {userId: {type: string}}}}}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/UserLink'}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /commercial/berths:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Berços e bloqueios vigentes
       responses:
         '200':
-          description: Método em uso.
+          description: OK.
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  mfaMethod: {type: string, enum: [email, totp]}
+                  berths: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, location_id: {type: string}, active: {type: integer}, position: {type: integer}, version: {type: integer}}}}
+                  blocks: {type: array, items: {type: object, properties: {id: {type: string}, berth_id: {type: string}, starts_at: {type: string, format: date-time}, ends_at: {type: string, format: date-time}, reason: {type: string}, created_by_name: {type: string}}}}
+        '403': {$ref: '#/components/responses/Error'}
+  /commercial/berths/save:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Cadastrar ou alterar berço (sem id cria; com id exige version)
+      description: Desativar com agendamento confirmado futuro responde 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, locationId, active]
+              properties:
+                id: {type: string}
+                name: {type: string, maxLength: 120}
+                locationId: {type: string}
+                active: {type: boolean}
+                position: {type: integer}
+                version: {type: integer}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/Id'}}}}
         '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /commercial/blocks/add:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Bloquear um período do berço (hora cheia)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [berthId, startsAt, endsAt]
+              properties:
+                berthId: {type: string}
+                startsAt: {type: string, format: date-time}
+                endsAt: {type: string, format: date-time}
+                reason: {type: string, maxLength: 200}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/Id'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: O período se sobrepõe a um agendamento ou bloqueio., content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /commercial/blocks/remove:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Remover bloqueio
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [id], properties: {id: {type: string}}}}}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/Ok'}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /commercial/occupancy:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Ocupação dos berços (quem ocupa cada período)
+      parameters:
+        - {name: from, in: query, required: false, description: 'AAAA-MM-DD; padrão: hoje em São Paulo.', schema: {type: string, format: date}}
+        - {name: days, in: query, required: false, description: 'De 1 a 31; padrão 14.', schema: {type: integer}}
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    berthId: {type: string}
+                    berthName: {type: string}
+                    startsAt: {type: string, format: date-time}
+                    endsAt: {type: string, format: date-time}
+                    kind: {type: string, enum: [pedido, bloqueio]}
+                    label: {type: string, description: '"OS 1234 · Cliente" ou o motivo do bloqueio.'}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /commercial/services:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Serviços (ativos e inativos) e tipos de atividade ativos
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  services: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, description: {type: string}, hourly_cents: {type: integer}, activity_type_id: {type: string}, active: {type: integer}, version: {type: integer}}}}
+                  activityTypes: {type: array, items: {type: object, properties: {id: {type: string}, code: {type: string}, name: {type: string}}}}
+        '403': {$ref: '#/components/responses/Error'}
+  /commercial/services/save:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Cadastrar ou alterar serviço (sem id cria; com id exige version)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, hourlyCents, activityTypeId, active]
+              properties:
+                id: {type: string}
+                name: {type: string, maxLength: 120}
+                description: {type: string, maxLength: 500}
+                hourlyCents: {type: integer, minimum: 0}
+                activityTypeId: {type: string}
+                active: {type: boolean}
+                version: {type: integer}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/Id'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /commercial/bookings:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Pedidos do portal (com preço calculado)
+      parameters:
+        - {name: status, in: query, required: false, schema: {$ref: '#/components/schemas/BookingStatus'}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Booking'}}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+  /commercial/booking:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Detalhe do pedido
+      parameters:
+        - {name: id, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/Booking'}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /commercial/booking/free-berths:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Berços ativos livres no período do pedido
+      parameters:
+        - {name: id, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}}}}}}}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /commercial/counts:
+    get:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Pedidos esperando ação (em validação e aceitos)
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {type: object, properties: {pending: {type: integer}}}}}}
+        '403': {$ref: '#/components/responses/Error'}
+  /commercial/bookings/propose:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Enviar ou revisar a proposta (em validação ou proposta enviada)
+      description: Com o e-mail ligado, o cliente recebe "Proposta recebida" depois da resposta.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, proposedCents, version]
+              properties:
+                id: {type: string}
+                proposedCents: {type: integer, minimum: 0}
+                proposalText: {type: string, maxLength: 1000}
+                internalNote: {type: string, maxLength: 1000}
+                version: {type: integer}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {type: object, properties: {id: {type: string}, proposalVersion: {type: integer}}}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /commercial/bookings/refuse:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Recusar pedido em validação
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReasonVersion'}}}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/Id'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /commercial/bookings/confirm:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Confirmar pedido aceito no berço escolhido e lançar a OS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, berthId, version]
+              properties:
+                id: {type: string}
+                berthId: {type: string}
+                version: {type: integer}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {type: object, properties: {id: {type: string}, workOrderId: {type: string}, number: {type: integer}}}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'Berço ocupado no período, nenhum berço livre, berço inativo, horário já passou ou pedido mudou.', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /commercial/bookings/cancel:
+    post:
+      tags: [Comercial]
+      servers: [{url: /api}]
+      security: [{internalCookie: []}]
+      summary: Cancelar pedido com proposta, aceito ou confirmado (confirmado só com a OS programada)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReasonVersion'}}}}
+      responses:
+        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/Id'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
-    portalCookie:
-      type: apiKey
-      in: cookie
-      name: nautilus_portal
+    portalCookie: {type: apiKey, in: cookie, name: nautilus_portal}
+    internalCookie: {type: apiKey, in: cookie, name: nautilus_session, description: Sessão da área interna.}
+  responses:
+    Error:
+      description: Erro com mensagem curta em português.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   schemas:
-    Role:
-      type: string
-      enum: [solicitante, aprovador, financeiro, leitor]
     Error:
       type: object
       required: [error]
       properties:
         error: {type: string}
-        code: {type: string, enum: [AUTH_REQUIRED, MFA_REQUIRED]}
+        code: {type: string, enum: [AUTH_REQUIRED, FORBIDDEN]}
+    Ok:
+      type: object
+      required: [ok]
+      properties: {ok: {type: boolean, const: true}}
+    Id:
+      type: object
+      required: [id]
+      properties: {id: {type: string}}
+    ClientState:
+      type: object
+      properties: {orgId: {type: string}, active: {type: integer, enum: [0, 1]}}
+    UserLink:
+      type: object
+      required: [userId, link]
+      properties:
+        userId: {type: string}
+        link: {type: string, description: 'APP_URL + /portal/convite/{token} ou /portal/senha/{token}.'}
+    ReasonVersion:
+      type: object
+      required: [id, reason, version]
+      properties:
+        id: {type: string}
+        reason: {type: string, maxLength: 500}
+        version: {type: integer}
     Vessel:
       type: object
       properties:
         id: {type: string}
-        org_id: {type: string}
         name: {type: string}
-        imo: {type: string}
-        mmsi: {type: [string, 'null']}
+        imo: {type: [string, 'null']}
         flag: {type: string}
-        loa_m: {type: number}
-        beam_m: {type: number}
-        draft_m: {type: number}
-        vessel_type: {type: string}
-        agency: {type: string}
-        active: {type: integer, enum: [0, 1]}
-        created_at: {type: string}
-        updated_at: {type: string}
+        notes: {type: string}
         version: {type: integer}
-        documents:
-          type: array
-          items:
-            type: object
-            properties:
-              id: {type: string}
-              vessel_id: {type: string}
-              doc_type: {type: string}
-              number: {type: string}
-              valid_until: {type: [string, 'null'], format: date}
-              file_name: {type: [string, 'null']}
-              content_type: {type: [string, 'null']}
-              size_bytes: {type: [integer, 'null']}
-              created_at: {type: string}
-              status: {type: string, enum: [sem_validade, ok, vencendo, vencido]}
-  requestBodies:
-    Code:
-      required: true
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [code]
-            properties:
-              code: {type: string, pattern: '^\d{6}$'}
-    TokenPassword:
-      required: true
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [token, password]
-            properties:
-              token: {type: string}
-              password: {type: string}
-    Id:
-      required: true
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [id]
-            properties:
-              id: {type: string}
-  responses:
-    Ok:
-      description: Feito.
-      content:
-        application/json:
-          schema:
-            type: object
-            properties:
-              ok: {type: boolean, const: true}
-    Id:
-      description: Registro gravado.
-      content:
-        application/json:
-          schema:
-            type: object
-            properties:
-              id: {type: string}
-    Email:
-      description: Senha definida.
-      content:
-        application/json:
-          schema:
-            type: object
-            properties:
-              email: {type: string}
-    Error:
-      description: Erro com mensagem para o usuário.
-      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
-    Forbidden:
-      description: "403 'Seu perfil no portal não permite esta ação.'"
-      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
-    NotFound:
-      description: "404 'Não encontrado.' (também para id de outra organização)"
-      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    BookingStatus:
+      type: string
+      enum: [em_validacao, proposta_enviada, aceita, confirmada, recusada, recusada_cliente, cancelada]
+    MyBooking:
+      type: object
+      properties:
+        id: {type: string}
+        os_number: {type: integer}
+        status: {$ref: '#/components/schemas/BookingStatus'}
+        status_label: {type: string, enum: [Em análise, Proposta recebida, Aguardando confirmação, Confirmado, Recusado, Recusado por você, Cancelado]}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+        hours: {type: integer}
+        notes: {type: string}
+        service_name: {type: string}
+        vessel_name: {type: string}
+        proposal_version: {type: integer}
+        proposed_cents: {type: [integer, 'null']}
+        proposal_text: {type: string}
+        refuse_reason: {type: string}
+        client_reason: {type: string}
+        cancel_reason: {type: string}
+        created_at: {type: string}
+    Booking:
+      type: object
+      description: Linha completa do pedido para o Comercial, com cliente, serviço, embarcação, berço e OS.
+      properties:
+        id: {type: string}
+        os_number: {type: integer}
+        status: {$ref: '#/components/schemas/BookingStatus'}
+        org_name: {type: string}
+        user_name: {type: string}
+        user_email: {type: string}
+        service_name: {type: string}
+        vessel_name: {type: string}
+        vessel_imo: {type: [string, 'null']}
+        vessel_flag: {type: string}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+        hours: {type: integer}
+        hourly_cents: {type: integer}
+        computed_cents: {type: integer}
+        proposed_cents: {type: [integer, 'null']}
+        proposal_text: {type: string}
+        internal_note: {type: string}
+        proposal_version: {type: integer}
+        berth_id: {type: [string, 'null']}
+        berth_name: {type: [string, 'null']}
+        work_order_id: {type: [string, 'null']}
+        work_order_number: {type: [integer, 'null']}
+        work_order_status: {type: [string, 'null']}
+        version: {type: integer}
