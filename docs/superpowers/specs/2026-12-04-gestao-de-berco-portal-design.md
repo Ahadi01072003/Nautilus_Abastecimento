@@ -16,8 +16,8 @@ por e-mail e planilha, dois clientes podem disputar a mesma janela e o preço é
 
 O módulo liga as pontas que o Nautilus já tem (cadastros, OS, fluxo de etapas, apontamentos,
 equipamentos, manutenção) a um **portal comercial para o cliente**. O fluxo é: solicitação → reserva
-provisória do berço → orçamento prévio → proposta oficial → aceite → OS → escala → Boletim de Medição
-(BM) assinado → pré-fatura.
+provisória do berço → orçamento prévio → proposta oficial → aceite → rascunho no Planejamento → OS
+lançada → escala → Boletim de Medição (BM) assinado → pré-fatura.
 
 ## 2. Objetivos, não objetivos e antiobjetivos
 
@@ -35,6 +35,8 @@ provisória do berço → orçamento prévio → proposta oficial → aceite →
 - WhatsApp, AIS, sugestão automática de janela, otimização de berços, emissão de NF, Porto Sem Papel, DUV e ISPS (PDF).
 - Integração direta com ERP: a pré-fatura sai em Excel/CSV (usuário).
 - Pagamento online (PDF).
+- Cálculo de impostos (usuário): os valores são líquidos e a nota fiscal destaca os impostos.
+- Escala de equipes e operadores pelo portal (decisão do construtor). A equipe continua sendo escolhida no Planejamento, como hoje.
 
 **Antiobjetivos (seria falha mesmo funcionando)**
 - O portal mostrar preço antes da proposta oficial, ou mostrar o nome ou o motivo de outro cliente na agenda.
@@ -48,7 +50,7 @@ provisória do berço → orçamento prévio → proposta oficial → aceite →
 | Tema | Decisão |
 |---|---|
 | Onde fica o portal | Dentro do Nautilus, em `/portal`, com visual comercial próprio e login separado do cliente. Lovable e HyperFrames não são usados: o Lovable geraria um app hospedado fora, e o HyperFrames só produz vídeo |
-| App de campo | Sem app offline. A linha do tempo e as execuções ficam na OS criada no aceite |
+| App de campo | Sem app offline. A linha do tempo e as execuções ficam na OS lançada a partir do aceite |
 | Cliente sem contrato | Tabela padrão. O que não estiver nela vai para o Balcão |
 | Entrega | Fase por fase (M1 → M4), cada uma validada no site de teste |
 | MFA | Código por e-mail por padrão, com app autenticador (TOTP) opcional. O Comercial pode redefinir o MFA |
@@ -60,6 +62,9 @@ provisória do berço → orçamento prévio → proposta oficial → aceite →
 | Notificações | E-mail e aviso no portal. Sem WhatsApp |
 | Visual | Azul-marinho com um único acento. Usa o logotipo OceanPact que já está no Nautilus |
 | Ordem | A linha do tempo da OS veio primeiro (entregue). Agora o M1 marítimo |
+| Base de construção | Em cima do `teste`, que tem o planejamento pausado (reservas de equipamento por dia). Para o módulo ir à produção, o planejamento precisa ser concluído e publicado antes |
+| OS no aceite | O aceite confirma o berço e congela os preços na hora, e abre um **rascunho de planejamento** já preenchido. O planejador ajusta as etapas e lança a OS, pelas regras de hoje |
+| Impostos | Valores sem impostos. Proposta e BM trazem o aviso "Impostos conforme a legislação, destacados na nota fiscal". Nenhum cálculo fiscal no sistema |
 
 ## 4. Abordagens consideradas
 
@@ -81,15 +86,20 @@ provisória do berço → orçamento prévio → proposta oficial → aceite →
 - **Área interna:** dois módulos novos no menu do Nautilus.
   - **Comercial:** fila de solicitações, orçamentos, propostas, contratos, tabelas, cláusulas, clientes do portal e BM.
   - **Berço:** agenda (Gantt) dos berços, cadastro de berços e bloqueios.
-  - A execução continua em **Operação › Apontamentos**, na OS criada no aceite, com a faixa de eventos da escala.
+  - O **Planejamento** recebe o rascunho gerado no aceite, marcado com a origem (proposta e cliente), e lança a OS.
+  - A execução continua em **Operação › Apontamentos**, nessa OS, com a faixa de eventos da escala.
 - **Serviços (`lib/`):** `portal-auth.ts` (login, MFA, convite), `portal.ts` (API do portal com filtro
   por cliente), `berths.ts` (berços, bloqueios, disponibilidade), `bookings.ts` (reservas e
   vencimento), `pricing.ts` (motor de cálculo, função pura), `commercial.ts` (solicitação, orçamento,
   proposta, aceite), `contracts.ts`, `port-call.ts` (eventos da escala e extras), `bulletins.ts` (BM,
   contestação, pré-fatura) e `esign.ts` (assinatura interna atrás de uma interface `Signer`).
-- **Banco:** migrações aditivas a partir de **0036**. O `main` vai até 0033; o `teste` tem 0034 e 0035
-  do planejamento pausado. Horários em `timestamptz`, porque a exclusão por intervalo exige isso.
-  Extensão `btree_gist` para as restrições de exclusão.
+- **Banco:** migrações aditivas a partir de **0036**, escritas sobre o `teste` (usuário).
+  - O `teste` tem 0029, 0030, 0034 e 0035 do planejamento pausado e não tem 0031 a 0033 (Avaliações).
+  - O `main` tem 0031 a 0033 e não tem as do planejamento.
+  - Por isso, as migrações do módulo não podem depender de 0031 a 0033. Para ir à produção, as do
+    planejamento entram antes das do módulo.
+  - Horários em `timestamptz`, porque a exclusão por intervalo exige isso.
+  - Extensão `btree_gist` para as restrições de exclusão.
 - **Documento da API:** `docs/api/portal-v1.yaml` (OpenAPI 3.1), escrito à mão e mantido junto com
   as rotas (decisão do construtor, pedido do PDF [PN]).
 
@@ -121,9 +131,18 @@ A agência marítima não tem login: o cliente atualiza o ETA (decisão do const
 
 ## 7. Modelo de dados (resumo por fase)
 
-Todas as tabelas novas trazem `created_at` e `created_by`/`created_by_name` e passam pela auditoria
-existente (`audits`, com valor anterior e novo em preço, reserva, evento e boletim). Todo dado do
-cliente carrega `org_id` (`requester_orgs`, categoria `cliente`).
+Todas as tabelas novas trazem `created_at` e `created_by`/`created_by_name`. Todo dado do cliente
+carrega `org_id` (`requester_orgs`, categoria `cliente`).
+
+**Auditoria:** a tabela `audits` existente não serve. Ela só aceita autor que seja membro interno
+(trava da 0031 na produção) e guarda só um texto. O módulo usa uma tabela própria, `portal_audits`
+(decisão do construtor). Cada linha guarda:
+- autor: membro interno, usuário do portal ou `sistema` (vencimento automático);
+- entidade, id e ação;
+- valor anterior e valor novo, em jsonb, para preço, reserva, evento da escala e boletim;
+- IP e hora.
+
+A tabela só recebe linhas novas: nada é alterado nem apagado.
 
 **M1**
 - `portal_clients` (1:1 com `requester_orgs`): status do cadastro (`em_analise`, `aprovado`,
@@ -138,11 +157,15 @@ cliente carrega `org_id` (`requester_orgs`, categoria `cliente`).
 - `vessels`: org, nome, IMO (validado pelo dígito), MMSI, bandeira, LOA, boca e calado em metros (numeric), tipo e agência (texto).
 - `vessel_documents`: tipo, número, validade e arquivo. A validade é conferida contra a janela pedida.
 - `portal_notifications`: aviso no portal (lido/não lido). O e-mail usa o `lib/resend.ts` existente.
+- `portal_audits`: trilha descrita acima.
 
 **M2**
 - `berths`: nome, comprimento útil, calado máximo, boca máxima (opcional, L13), equipamentos fixos, utilidades e status.
+  - Cada berço aponta para um local em `locations`, criado junto com ele. A OS e o rascunho exigem um
+    local, e é assim que o berço chega ao Planejamento (decisão do construtor).
 - `berth_blocks`: berço, período (`tstzrange`), motivo (manutenção, clima, obra, outro) e nota interna. Nunca aparece ao cliente.
-- `holidays`: calendário local, para os multiplicadores.
+- Feriados: reaproveita a tabela `holidays` que já existe (0001), usada no cálculo de prazos
+  (`lib/service.ts`). Não se cria outra.
 - `services`: código, nome, tipo (carga, descarga, comissionamento, descomissionamento, suprimento, outro), se exige berço, antecedência mínima em horas e fluxo-modelo (`activity_types`) para gerar a OS.
 - `contracts`: org, número, vigência, status (`rascunho`, `em_negociacao`, `vigente`, `suspenso`, `encerrado`), contrato-pai (aditivo), índice e data-base de reajuste (texto) e condição de pagamento.
 - `price_tables`: nível (`contrato`, `padrao`, `balcao`), contrato quando o nível é contrato, vigência e status.
@@ -183,7 +206,10 @@ cliente carrega `org_id` (`requester_orgs`, categoria `cliente`).
 **M3**
 - `proposals`: orçamento aprovado, número (`PROP-AAAA-NNNN`), versão, validade, PDF (bytes ou arquivo), hash, emitida e assinada por, status, e aceite ou recusa (quem, quando, IP e motivo).
 - `signatures`: documento (tipo e id), signatário (usuário do portal ou membro), papel, hash SHA-256 do PDF, carimbo de hora, IP, user agent e método do MFA confirmado no ato.
-- `work_orders` ganha `proposal_id` e `booking_id`. Os preços congelados ficam em `os_prices`, uma cópia imutável das linhas aceitas.
+- `plans` ganha `proposal_id` e `booking_id`. É o rascunho aberto no aceite.
+- `work_orders` ganha `proposal_id` e `booking_id`, preenchidos no lançamento a partir do rascunho.
+- Os preços congelados ficam em `accepted_prices`, uma cópia imutável das linhas aceitas, ligada à
+  proposta. A OS lê por `proposal_id`. Assim os preços existem desde o aceite, antes de a OS ser lançada.
 
 **M4**
 - `port_call_events`, append-only:
@@ -226,8 +252,13 @@ uma nova versão é criada. Esse é o modelo de [PN], o mais recente (C1).
 
 **Proposta:** `emitida` → `aceita` | `recusada` | `expirada` | `substituida`. Só a versão vigente pode ser aceita.
 
-**OS:** usa os estados existentes (`programada`, `em_andamento`, `encerrada`, `cancelada`). A
-"paralisada" do PDF é a OS com etapa bloqueada, já mostrada como "Etapa bloqueada".
+**Rascunho no Planejamento:** nasce no aceite com status `draft`, igual aos outros rascunhos. Se o
+planejador descartar o rascunho, a reserva continua `confirmada` e o Comercial recebe uma tarefa
+"aceite sem OS" (decisão do construtor). Nada é cancelado sozinho.
+
+**OS:** usa os estados que já existem: `programada`, `em_andamento`, `encerramento_pendente`,
+`concluida` e `cancelada`. A "paralisada" do PDF é a OS com etapa bloqueada, já mostrada como
+"Etapa bloqueada".
 
 **BM** (decisão do construtor, L11):
 - `rascunho` → `aguardando_assinatura`: o Responsável Comercial assina primeiro, ao enviar.
@@ -276,6 +307,12 @@ O PDF não diz o que fazer quando uma validação falha (L20). A divisão acima 
 - Uma restrição só vale dentro de uma tabela. Por isso, o cruzamento com as reservas do Planejamento
   (`reservations`) e com a manutenção (OS de manutenção aberta ou impedimento) é feito na aplicação,
   sob trava consultiva por equipamento (`pg_advisory_xact_lock`).
+- Esse cruzamento fica numa única função, `equipmentBusy`, escrita contra o modelo do `teste`:
+  - reserva em **horas por dia** (`hours_per_day`, até 12 h por equipamento por dia);
+  - rascunho não segura equipamento; só OS lançada disputa.
+  - Uma reserva do portal conta, em cada dia de Brasília que toca, as horas que ocupa nesse dia. O
+    equipamento está ocupado quando essa soma, mais as horas do Planejamento no dia, passa de 12 h
+    (decisão do construtor).
 - Equipamento em manutenção não pode ser reservado (PDF, critério 7).
 
 **Bloqueio novo sobre reserva:** a reserva é marcada "reacomodar", o Responsável Comercial é avisado e
@@ -338,13 +375,25 @@ Com mínimo de 10 h: faltam 2,5 h, que entram como 3 h normais (R$ 3.000,00), e 
    do mesmo cliente. Se a reserva venceu, responde 409 com alternativas.
 3. Pede a confirmação do MFA no ato (código novo) e grava a assinatura (hash do PDF, hora, IP).
 4. Proposta vai para `aceita`, reserva para `confirmada`, solicitação para `aceita`.
-5. Copia os preços para `os_prices`.
-6. Cria a OS pelo caminho do Planejamento:
-   - plano a partir do fluxo-modelo do serviço;
-   - horários = janela, equipamentos = os reservados;
-   - lançamento (`planning/launch`).
-   A checagem de equipamento ignora o par (reserva da OS, slot da mesma reserva).
-7. Avisa o cliente e o Responsável Comercial. A mesma chave devolve o mesmo resultado, sem duplicar a OS.
+5. Copia os preços para `accepted_prices`.
+6. Abre o **rascunho de planejamento** (usuário), sem lançar:
+   - autor: o Responsável Comercial que emitiu a proposta (o rascunho exige um membro interno);
+   - cliente, local do berço, descrição com o número da proposta e da solicitação;
+   - fluxo-modelo do serviço, com os dias da janela;
+   - necessidades de equipamento a partir dos recursos reservados;
+   - `proposal_id` e `booking_id`.
+7. Avisa o cliente, o Responsável Comercial e quem tem Planejamento ("rascunho de escala aguardando
+   lançamento"). A mesma chave devolve o mesmo resultado, sem duplicar o rascunho.
+
+**Depois, no Planejamento:** o planejador ajusta os horários das etapas, escolhe equipamentos e equipe
+e lança, como hoje. No lançamento:
+- a OS herda `proposal_id` e `booking_id`;
+- as linhas de equipamento da reserva do portal passam a `transferida`: a reserva do Planejamento
+  assume a partir daí, e a restrição de exclusão deixa de contar essas linhas (decisão do construtor);
+- o berço continua na reserva do portal, que segue para `em_uso` na atracação.
+
+Enquanto o rascunho não é lançado, quem segura berço e equipamento é a reserva do portal. A
+checagem de equipamento do lançamento ignora as linhas da própria reserva.
 
 ## 12. Execução, extras, encerramento, BM e pré-fatura (M4)
 
@@ -365,7 +414,7 @@ Com mínimo de 10 h: faltam 2,5 h, que entram como 3 h normais (R$ 3.000,00), e 
 - bloqueios resolvidos;
 - NF-e na saída quando houver embarque.
 
-O encerramento gera o BM em rascunho.
+O BM em rascunho nasce quando a OS chega a `concluida`.
 
 **Linhas do BM** (previsto × realizado):
 - Berço: da atracação à desatracação.
@@ -374,6 +423,9 @@ O encerramento gera o BM em rascunho.
 - Extras e multa de cancelamento ou no-show.
 
 Todas usam os preços congelados.
+
+**Impostos:** nenhum cálculo. O total do BM e da pré-fatura é líquido, com o aviso "Impostos conforme
+a legislação, destacados na nota fiscal" (usuário).
 
 **Pré-fatura:** sai das linhas faturáveis (BM assinado e linhas sem disputa) e é exportada em
 Excel/CSV, numerada, com reexportação idempotente.
@@ -395,7 +447,8 @@ Excel/CSV, numerada, com reexportação idempotente.
     referências e revisão). Não mostra preço. Ao enviar, aparece a reserva com o prazo.
   - **Minhas solicitações:** pedir prorrogação, atualizar ETA e cancelar, mostrando antes a
     consequência da cláusula.
-  - **Proposta:** resumo e PDF. Aceitar com MFA ou recusar com motivo.
+  - **Proposta:** resumo e PDF, com o aviso de impostos. Aceitar com MFA ou recusar com motivo.
+    Depois do aceite, a OS aparece como "Em programação" até o Planejamento lançar.
   - **OS ao vivo:** atualização a cada 15 s. Sem SSE, porque as funções da Vercel encerram conexões
     longas (decisão do construtor).
   - **Extras, BM** (assinar ou contestar por linha), **Documentos, Cadastros** (embarcações e
@@ -438,9 +491,13 @@ Excel/CSV, numerada, com reexportação idempotente.
   campos de valor.
 - **MFA:** código por e-mail no login e de novo em cada assinatura. TOTP opcional, com segredo
   cifrado. O Comercial pode redefinir.
+  - Se o envio de e-mail não estiver configurado no ambiente (`EMAIL_ENABLED` desligado ou o domínio
+    do Resend não verificado para destinatários externos), o portal **exige TOTP** no primeiro acesso,
+    em vez de travar o login (decisão do construtor).
 - **Assinatura:** interface `Signer`, implementada internamente. Grava o hash SHA-256 do PDF, a hora
   do servidor, o IP, o user agent e o MFA do ato. O PDF traz a página de assinaturas com esses dados e
   o hash.
+- **Auditoria:** `portal_audits`, só com linhas novas (seção 7).
 - **LGPD:** dados pessoais só de usuários e contatos do portal. Há trilha de acesso. Retenção: usuário
   desativado é anonimizado após 5 anos da última assinatura (parâmetro, decisão do construtor).
 
@@ -479,9 +536,9 @@ frequente (decisão do construtor):
 
 | Fase | Entrega | Pronto quando (vira teste) |
 |---|---|---|
-| **M1 Fundação** | Acessos internos novos; clientes do portal com aprovação e condições gerais; usuários por convite; login com MFA (e-mail e TOTP); redefinição de MFA; projetos; embarcações e documentos; casca do portal (layout, Início, Cadastros, Notificações); auditoria; teste de vazamento | Dois clientes cadastrados, cada um com usuário e MFA, sem nenhum vazamento entre eles |
-| **M2 Berço, contrato e orçamento** | Berços, bloqueios e feriados; reservas com exclusão no banco; agenda do portal; assistente; validações; vencimento, avisos e prorrogação; contratos, tabelas, cláusulas e motor de cálculo; orçamento automático; fila do Comercial; Gantt; reacomodar | Dois envios no mesmo minuto: só um reserva, o outro recebe alternativas. O orçamento bate com o exemplo da seção 10 |
-| **M3 Proposta, aceite e OS** | Aprovação do orçamento; proposta em PDF assinada; aceite com MFA (transação única) e recusa; OS criada; notificações | O portal aceita uma proposta e a OS aparece em Operação com os preços congelados. Mudar o contrato depois não muda nada |
+| **M1 Fundação** | Acessos internos novos; clientes do portal com aprovação e condições gerais; usuários por convite; login com MFA (e-mail e TOTP, com TOTP obrigatório sem e-mail); redefinição de MFA; projetos; embarcações e documentos; casca do portal (layout, Início, Cadastros, Notificações); `portal_audits`; teste de vazamento | Dois clientes cadastrados, cada um com usuário e MFA, sem nenhum vazamento entre eles |
+| **M2 Berço, contrato e orçamento** | Berços (com local), bloqueios e feriados na tabela existente; reservas com exclusão no banco; agenda do portal; assistente; validações; vencimento, avisos e prorrogação; contratos, tabelas, cláusulas e motor de cálculo; orçamento automático; fila do Comercial; Gantt; reacomodar | Dois envios no mesmo minuto: só um reserva, o outro recebe alternativas. O orçamento bate com o exemplo da seção 10 |
+| **M3 Proposta, aceite e OS** | Aprovação do orçamento; proposta em PDF assinada, com aviso de impostos; aceite com MFA (transação única) e recusa; rascunho no Planejamento; lançamento ligando a OS à proposta; notificações | O portal aceita uma proposta, o rascunho aparece no Planejamento, o planejador lança e a OS aparece em Operação com os preços congelados. Mudar o contrato depois não muda nada |
 | **M4 Escala e fechamento** | Eventos da escala; extras com decisão do cliente; alertas 80/100%; encerramento; BM, assinatura e contestação por linha; complementar; pré-fatura em Excel/CSV | Um BM é assinado e outro é contestado e resolvido com complementar; a pré-fatura sai só com as linhas sem disputa |
 
 Cada fase vai ao site de teste (`teste`, esquema `nautilus_teste`) e espera a validação do usuário
@@ -489,9 +546,16 @@ antes da próxima. Produção só com aprovação explícita.
 
 ## 20. Riscos
 
-- **Planejamento pausado:** o planejamento no `teste` mudou as reservas de equipamento para "por dia"
-  (0029). A checagem de equipamento do módulo marítimo passa por uma única função (`equipmentBusy`),
-  escrita contra o modelo do `main` (por hora). Quando o planejamento voltar, só ela muda.
+- **Dependência do planejamento pausado:** o módulo nasce sobre o `teste` (usuário). Enquanto o
+  planejamento não for concluído e publicado, o módulo não vai à produção. Se o planejamento mudar
+  de novo o modelo de reserva, só `equipmentBusy` e a abertura do rascunho mudam.
+- **Teto de 12 h por dia do equipamento:** o planejamento limita cada equipamento a 12 h por dia, e o
+  berço opera 24 h. Uma escala que precise do mesmo guindaste mais de 12 h num dia não cabe numa
+  reserva só. Por ora a agenda mostra "sob consulta" e o Comercial resolve com outro equipamento
+  igual. Se isso for comum, o teto precisa virar parâmetro por equipamento, o que é uma mudança no
+  planejamento.
+- **Aceite sem OS:** se o rascunho ficar parado, o berço segue confirmado sem OS. A tarefa "aceite sem
+  OS" e o aviso ao Planejamento cobrem isso; o Gantt mostra a reserva confirmada sem OS em destaque.
 - **Supabase compartilhado:** produção e teste ficam no mesmo projeto. `btree_gist` é extensão do banco
   inteiro; criá-la não muda nada nos esquemas existentes, mas precisa da aprovação do usuário antes de
   ir à produção.
@@ -503,4 +567,5 @@ antes da próxima. Produção só com aprovação explícita.
 
 Nomes de rotas e componentes, layout fino das telas, textos de e-mail, o esquema exato do jsonb das
 cláusulas, o algoritmo das alternativas dentro da regra da seção 9, o desenho do PDF da proposta e do
-BM, e os índices.
+BM, os índices, e como distribuir as horas do fluxo-modelo pelos dias da janela no rascunho (o
+planejador revisa antes de lançar).
