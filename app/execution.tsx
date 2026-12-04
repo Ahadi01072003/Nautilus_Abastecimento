@@ -16,6 +16,8 @@ import {Choice,Badge,Empty,Field,OrgTag,fmt,post,load,fromLocalInput,Period,type
 import {RecoveryBadge} from './recovery-badge';
 import {osLabel} from './planning';
 import OsRuler,{effective} from './os-ruler';
+import StepTimeline from './step-timeline';
+import {markerOf} from '@/lib/step-marker';
 import {Digits,hms} from './ops-board';
 
 const MIN=60000;
@@ -39,8 +41,11 @@ const localNow=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'
 type Action={kind:'block'|'note'|'pause'|'finish'|'resolve'|'dispense'|'cancel',step?:R,item?:R,key:string};
 
 export default function OrderExecution({orderId,onChanged}:{orderId:string,onChanged?:()=>void}){
- const [data,setData]=useState<R|null>(null),[error,setError]=useState(''),[selected,setSelected]=useState<string|null>(null),[tick,setTick]=useState(()=>Date.now()),[action,setAction]=useState<Action|null>(null),[form,setForm]=useState<R>({}),[busy,setBusy]=useState(false),[formError,setFormError]=useState(''),[blockerMap,setBlockerMap]=useState<Record<string,string[]>>({}),[checklist,setChecklist]=useState<string|null>(null),[complementary,setComplementary]=useState<R>({});
+ const [data,setData]=useState<R|null>(null),[error,setError]=useState(''),[selected,setSelected]=useState<string|null|undefined>(undefined),[tick,setTick]=useState(()=>Date.now()),[action,setAction]=useState<Action|null>(null),[form,setForm]=useState<R>({}),[busy,setBusy]=useState(false),[formError,setFormError]=useState(''),[blockerMap,setBlockerMap]=useState<Record<string,string[]>>({}),[checklist,setChecklist]=useState<string|null>(null),[complementary,setComplementary]=useState<R>({});
  const [offset,setOffset]=useState(0);
+ // Régua detalhada (planejado × executado): recolhida por padrão, lembrada neste navegador.
+ const [rulerOpen,setRulerOpen]=useState(()=>{try{return localStorage.getItem('nautilus.os.ruler')==='1'}catch{return false}});
+ const toggleRuler=(v:boolean)=>{setRulerOpen(v);try{localStorage.setItem('nautilus.os.ruler',v?'1':'0')}catch{/* sem armazenamento: só nesta tela */}};
  const refresh=useCallback(async()=>{try{const d=await load<R>('ops/order?id='+encodeURIComponent(orderId));setOffset(Date.parse(d.serverNow)-Date.now());setData(d);setError('')}catch(e){setError((e as Error).message)}},[orderId]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Execução vinda do servidor.
  useEffect(()=>{void refresh()},[refresh]);
@@ -48,7 +53,8 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
  useEffect(()=>{const t=setInterval(()=>{if(!document.hidden)void refresh()},20000);const c=setInterval(()=>setTick(Date.now()),1000);return()=>{clearInterval(t);clearInterval(c)}},[refresh]);
  const now=tick+offset;
  const steps=useMemo(()=>{if(!data)return [] as R[];return (data.steps as R[]).map((s):R=>{const p=(data.plan.steps as R[]).find(x=>x.id===s.plan_step_id)!;const iv=(data.intervals as R[]).filter(i=>i.os_step_id===s.id);return {...s,plan:p,intervals:iv}}).sort((a,b)=>a.plan.position-b.plan.position)},[data]);
- const sel=steps.find(s=>s.id===selected)||null;
+ // Seleção inicial: a primeira etapa ativa; sem ativa, a primeira não iniciada. null = todas as etapas.
+ const sel=selected===undefined?(steps.find(s=>['em_execucao','pausada','bloqueada'].includes(s.status))||steps.find(s=>s.status==='nao_iniciada')||null):steps.find(s=>s.id===selected)||null;
  const tags=useTags(data);
  // Pré-requisitos de início da etapa selecionada (consulta ao servidor).
  useEffect(()=>{if(!sel||sel.status!=='nao_iniciada')return;let alive=true;const sid=sel.id;load<R>('ops/start-check?stepId='+sid).then(r=>{if(alive)setBlockerMap(m=>({...m,[sid]:r.blockers}))}).catch(()=>{});return()=>{alive=false}},[sel?.id,sel?.status,data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -86,6 +92,9 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
  const openBlocks=(s:R)=>(data.occurrences as R[]).filter(o=>o.os_step_id===s.id&&o.blocking&&o.status==='aberto');
  const dependents=(s:R)=>steps.filter(x=>(x.plan.depends_on as string[]).includes(s.step_key)&&x.status==='nao_iniciada');
 
+ const openSince=(x:R)=>{const iv=(x.intervals as R[]).filter(i=>!i.end_at&&i.kind!=='ativo');return iv.length?iv[iv.length-1].start_at:null};
+ const timeline=steps.map(x=>({id:x.id as string,name:x.plan.name as string,status:x.status as string,marker:markerOf({status:x.status,planned_start:x.plan.planned_start,planned_end:x.plan.planned_end,actual_end:x.actual_end,openSince:openSince(x)},now)}));
+ const selMarker=sel?timeline.find(t=>t.id===sel.id)?.marker:null;
  const rulerSteps=steps.map(s=>({id:s.id,status:s.status,name:s.plan.name,planned_start:s.plan.planned_start,planned_end:s.plan.planned_end,position:s.plan.position}));
  const eff=effective(data.intervals as R[],now);
  const ps=Date.parse(order.planned_start),pe=Date.parse(order.planned_end),first=order.actual_start?Date.parse(order.actual_start):null;
@@ -104,17 +113,25 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
    {data.impediments.length>0&&<div className="form-error"><ShieldAlert size={17}/><span>{(data.impediments as R[]).map(i=>`${i.tag} bloqueado (${i.kind==='nc_critica'?'NC crítica':'impedimento técnico'}): ${i.reason}`).join(' · ')}. Aguardando liberação técnica ou substituição pelo Planejamento.</span></div>}
    {order.status==='cancelada'&&<div className="form-error"><Ban size={17}/><span>OS cancelada{order.cancelled_at?` em ${fmt(order.cancelled_at)}`:''}: {order.cancel_reason||'sem justificativa registrada'}</span></div>}
    {order.status==='encerramento_pendente'&&<div className="notice warn"><AlertTriangle size={17}/><span>Todas as etapas terminaram. Falta concluir checklist obrigatório para encerrar a OS (aba Checklists).</span></div>}
-   <OsRuler order={order} steps={rulerSteps} intervals={data.intervals as R[]} occurrences={data.occurrences as R[]} now={now} selected={sel?.id||null} onSelect={setSelected}/>
-   <div className="stepchips" role="group" aria-label="Etapas"><button type="button" aria-pressed={!sel} onClick={()=>setSelected(null)}>Todas as etapas</button>{steps.map(s=><button key={s.id} type="button" aria-pressed={sel?.id===s.id} onClick={()=>setSelected(sel?.id===s.id?null:s.id)}><span className={`st ${s.status}`}><i/></span>{s.plan.name}<small className="mono">{timing(s)}</small></button>)}</div>
-   {sel&&<section className="n-panel step-panel"><div className="panel-heading"><div><h2>{sel.plan.name} <Badge tone={stepNames[sel.status][1]}>{stepNames[sel.status][0]}</Badge></h2><p>{sel.plan.description||'Sem descrição.'}</p></div></div>
-    <div className="step-side" style={{padding:'16px 20px',display:'grid',gap:12}}>
+   <StepTimeline steps={timeline} selected={sel?.id||null} onSelect={setSelected}/>
+   {sel&&selMarker?<section className={`n-panel stl-panel tone-${selMarker.tone}`} aria-label={`Apontando: ${sel.plan.name}`}>
+    <div className="stl-panel-head"><span className="lab">Apontando</span><h2>{sel.plan.name}</h2><Badge tone={stepNames[sel.status][1]}>{stepNames[sel.status][0]}</Badge><span className={`stl-text t-${selMarker.textTone}`}>{selMarker.text}</span></div>
+    {sel.plan.description?<p className="stl-desc">{sel.plan.description}</p>:null}
+    {can.execute&&<div className="stl-acts">
+     {sel.status==='nao_iniciada'&&<button type="button" className="sn-btn go" disabled={busy||!!blockers?.length||order.status==='cancelada'} onClick={()=>void simple('ops/start',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><Play size={16}/>Iniciar etapa</span><ArrowRight size={16}/></button>}
+     {sel.status==='em_execucao'&&<><button type="button" className="sn-btn" onClick={()=>open('pause',sel)}><Pause size={15}/>Pausar</button><button type="button" className="sn-btn go" disabled={busy} onClick={()=>open('finish',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><Square size={15}/>Finalizar etapa</span><ArrowRight size={16}/></button></>}
+     {['pausada','bloqueada'].includes(sel.status)&&<><button type="button" className="sn-btn go" disabled={busy} onClick={()=>void simple('ops/resume',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><RotateCcw size={15}/>Retomar</span><ArrowRight size={16}/></button><button type="button" className="sn-btn" onClick={()=>open('finish',sel)}><Square size={15}/>Finalizar</button></>}
+     {['nao_iniciada','em_execucao','pausada','bloqueada'].includes(sel.status)&&<button type="button" className="sn-btn" onClick={()=>open('block',sel)}><Ban size={15}/>Bloquear</button>}
+     <button type="button" className="sn-btn" onClick={()=>open('note',sel)}><MessageSquarePlus size={15}/>{['concluida','dispensada'].includes(sel.status)?'Apontamento tardio':'Registrar apontamento'}</button>
+    </div>}
      <div className="resources"><b><Truck size={14} className="inline"/> Equipamentos</b>{(sel.plan.equipment_ids as string[]).length?(sel.plan.equipment_ids as string[]).map(e=><span key={e} className={blockedTags.has(e)?'blocked':''}>{tags.equipment(e)}{blockedTags.has(e)&&' · bloqueado'}</span>):<span>—</span>}
       <b><Users size={14} className="inline"/> Colaboradores</b>{(sel.plan.operator_ids as string[]).length?(sel.plan.operator_ids as string[]).map(o=><span key={o}>{tags.operator(o)}</span>):<span>—</span>}</div>
      {sel.status==='nao_iniciada'&&blockers&&blockers.length>0&&<div className="notice warn"><AlertTriangle size={17}/><div><b>Pré-requisitos para iniciar</b><ul>{blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div></div>}
      {openBlocks(sel).length>0&&<div className="form-error"><Lock size={17}/><span>{openBlocks(sel).length} bloqueio(s) aberto(s): {openBlocks(sel).map(o=>o.description).join(' · ')}</span></div>}
      {can.plan&&sel.status==='nao_iniciada'&&<button className="text-action" onClick={()=>open('dispense',sel)}>Dispensar etapa (Planejamento)</button>}
-    </div>
-   </section>}
+   </section>:<section className="n-panel stl-panel stl-none"><p>Mostrando todas as etapas. Escolha uma etapa na linha do tempo para apontar.</p></section>}
+   <details className="stl-ruler" open={rulerOpen} onToggle={e=>toggleRuler((e.currentTarget as HTMLDetailsElement).open)}><summary>{rulerOpen?'Ocultar régua detalhada':'Ver régua detalhada'} <small>planejado × executado</small></summary>
+    {rulerOpen&&<OsRuler order={order} steps={rulerSteps} intervals={data.intervals as R[]} occurrences={data.occurrences as R[]} now={now} selected={sel?.id||null} onSelect={setSelected}/>}</details>
 
   {(data.realizedUses as R[]|undefined)?.length?<section className="n-panel eu-panel"><div className="panel-heading"><div><h2>Horas de uso realizadas</h2><p>Informadas no registro da atividade realizada. As recobráveis foram para o Financeiro ligadas a esta OS.</p></div></div>
    <ul className="eu-list">{(data.realizedUses as R[]).map((u,i)=><li key={i}><div className="eu-line"><b>{u.tag}</b><span>{fmt(u.start)} → {fmt(u.end)}</span><span className="eu-dur">{Number(u.hours).toLocaleString('pt-BR')} h</span>{u.recoverable?<Badge tone="info">Recobrável</Badge>:<Badge>Não recobrável</Badge>}</div></li>)}</ul></section>:null}
@@ -143,15 +160,7 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
     <dl style={{paddingTop:0,borderTop:0}}><div><dt>Início planejado</dt><dd>{dmhm(sel.plan.planned_start)}</dd></div><div><dt>Fim planejado</dt><dd>{dmhm(sel.plan.planned_end)}</dd></div><div><dt>Efetivo</dt><dd>{dur(sum(sel.intervals,'ativo'))}</dd></div><div><dt>Parado</dt><dd>{dur(sum(sel.intervals,'interrompido'))}</dd></div>
      <div><dt>Decorrido</dt><dd>{sel.actual_start?dur((sel.actual_end?Date.parse(sel.actual_end):now)-Date.parse(sel.actual_start)):'—'}</dd></div><div><dt>Prazo</dt><dd>{timing(sel)}</dd></div>
      {['em_execucao','bloqueada','pausada'].includes(sel.status)&&dependents(sel).length>0&&(()=>{const next=dependents(sel).sort((a,b)=>Date.parse(a.plan.planned_start)-Date.parse(b.plan.planned_start))[0];const d=Date.parse(next.plan.planned_start)-now;return <div style={{gridColumn:'1/-1'}}><dt>Próximo marco</dt><dd>{d>=0?`${dur(d)} até o início de “${next.plan.name}”`:`início de “${next.plan.name}” vencido há ${dur(-d)}`}</dd></div>})()}</dl>
-    {can.execute&&<div className="acts">
-     {sel.status==='nao_iniciada'&&<button type="button" className="go" disabled={busy||!!blockers?.length||order.status==='cancelada'} onClick={()=>void simple('ops/start',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><Play size={16}/>Iniciar etapa</span><ArrowRight size={16}/></button>}
-     {sel.status==='em_execucao'&&<><button type="button" onClick={()=>open('pause',sel)}><Pause size={15}/>Pausar</button><button type="button" className="go" disabled={busy} onClick={()=>open('finish',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><Square size={15}/>Finalizar etapa</span><ArrowRight size={16}/></button></>}
-     {['pausada','bloqueada'].includes(sel.status)&&<><button type="button" className="go" disabled={busy} onClick={()=>void simple('ops/resume',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><RotateCcw size={15}/>Retomar</span><ArrowRight size={16}/></button><button type="button" onClick={()=>open('finish',sel)}><Square size={15}/>Finalizar</button></>}
-     {['nao_iniciada','em_execucao','pausada','bloqueada'].includes(sel.status)&&<button type="button" onClick={()=>open('block',sel)}><Ban size={15}/>Bloquear</button>}
-     <button type="button" onClick={()=>open('note',sel)}><MessageSquarePlus size={15}/>{['concluida','dispensada'].includes(sel.status)?'Apontamento tardio':'Registrar apontamento'}</button>
-    </div>}
-    {sel.status==='nao_iniciada'&&blockers&&blockers.length>0&&<div className="warn"><b>Pré-requisitos para iniciar</b><ul>{blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div>}
-   </div>:<div className="stepbox"><span className="lab">Etapas</span><span className="note">Escolha uma etapa na régua (passe o mouse para abrir) ou nos botões abaixo dela para iniciar, pausar, bloquear, finalizar ou registrar apontamentos.</span>
+   </div>:<div className="stepbox"><span className="lab">Etapas</span><span className="note">Escolha uma etapa na linha do tempo para iniciar, pausar, bloquear, finalizar ou registrar apontamentos.</span>
     {active.length>0&&<div className="acts">{active.map(s=><button key={s.id} type="button" onClick={()=>setSelected(s.id)}>{s.plan.name} · {stepNames[s.status][0].toLowerCase()}</button>)}</div>}</div>}
    {!can.execute&&<span className="note">Consulta: registrar execução exige o acesso “Operação”.</span>}
    <div className="links"><a href={`/relatorio/${order.id}`} target="_blank" rel="noopener"><FileText size={14}/>Relatório PDF</a>{can.cancel&&['programada','em_andamento'].includes(order.status)&&<button type="button" className="danger-link" onClick={()=>open('cancel')} title="Somente perfil Planejador ou Gestão, com justificativa"><Ban size={14}/>Cancelar OS</button>}</div>
