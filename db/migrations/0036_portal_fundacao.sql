@@ -4,7 +4,7 @@
 SET LOCAL lock_timeout='15s';
 
 ALTER TABLE members DROP CONSTRAINT IF EXISTS member_capabilities;
-ALTER TABLE members ADD CONSTRAINT member_capabilities CHECK (capabilities <@ ARRAY['abastecimento','planejamento','operacao','manutencao','cadastros','acompanhamento','financeiro','ferramentaria','comercial','comercial_resp','berco']::text[]);
+ALTER TABLE members ADD CONSTRAINT member_capabilities CHECK (capabilities <@ ARRAY['abastecimento','planejamento','operacao','manutencao','cadastros','acompanhamento','financeiro','ferramentaria','avaliacoes','comercial','comercial_resp','berco']::text[]);
 
 CREATE OR REPLACE FUNCTION nautilus_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS portal_users (
   totp_secret text,
   totp_confirmed int NOT NULL DEFAULT 0 CHECK (totp_confirmed IN (0,1)),
   totp_last_step bigint,
+  totp_enroll_ok int NOT NULL DEFAULT 0 CHECK (totp_enroll_ok IN (0,1)),  -- o Comercial redefiniu o MFA: pode cadastrar o app sem e-mail
   failed_attempts int NOT NULL DEFAULT 0,
   mfa_failed int NOT NULL DEFAULT 0,
   locked_until text,

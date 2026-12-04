@@ -33,6 +33,8 @@ test('condições gerais só aceitam inclusão',async()=>{
 test('membro aceita os acessos do Comercial',async()=>{
  const m=await addMember(db,'operator');
  await db.run("UPDATE members SET capabilities='{comercial,comercial_resp,berco}' WHERE id=?",m.id);
+ // A lista é um superconjunto da 0031 da main (avaliacoes).
+ await db.run("UPDATE members SET capabilities='{abastecimento,planejamento,operacao,manutencao,cadastros,acompanhamento,financeiro,ferramentaria,avaliacoes,comercial,comercial_resp,berco}' WHERE id=?",m.id);
  assert.equal(await code(db.run("UPDATE members SET capabilities='{vendas}' WHERE id=?",m.id)),'23514');
 });
 
@@ -41,6 +43,13 @@ test('e-mail do usuário do portal é minúsculo e único',async()=>{
  assert.equal(await code(user('ema','Ana@x.com')),'23514');
  await user('ema','ana@x.com');
  assert.equal(await code(user('ema','ana@x.com')),'23505');
+});
+
+test('liberação de novo cadastro do app: 0 ou 1, padrão 0',async()=>{
+ await org('enr');
+ await user('enr','enr@x.com');
+ assert.equal((await db.first("SELECT totp_enroll_ok FROM portal_users WHERE email='enr@x.com'"))?.totp_enroll_ok,0);
+ assert.equal(await code(db.run("UPDATE portal_users SET totp_enroll_ok=2 WHERE email='enr@x.com'")),'23514');
 });
 
 test('embarcação: IMO de 7 dígitos, único por cliente',async()=>{
