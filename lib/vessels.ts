@@ -7,6 +7,9 @@ import {sniff,MAX_ATTACHMENT} from './finance-files';
 
 export type VesselInput={id?:string;name:unknown;imo:unknown;mmsi?:unknown;flag?:unknown;loa:unknown;beam:unknown;draft:unknown;vesselType?:unknown;agency?:unknown;active?:unknown;version?:number};
 const NOT_FOUND='Não encontrado.';
+/** 0, '0' e false significam inativo; qualquer outro valor, ativo. */
+export const flag=(v:unknown)=>v===false||v===0||v==='0'?0:1;
+export const version=(v:unknown)=>{if(typeof v!=='number'||!Number.isInteger(v)||v<0)throw new AppError('Versão inválida. Atualize a tela.');return v;};
 const VESSEL_COLS='id,org_id,name,imo,mmsi,flag,loa_m::float8 loa_m,beam_m::float8 beam_m,draft_m::float8 draft_m,vessel_type,agency,active,created_at,updated_at,version';
 
 export function documentStatus(validUntil:string|null,today:string):'sem_validade'|'ok'|'vencendo'|'vencido'{
@@ -23,8 +26,10 @@ export async function saveVessel(ex:Executor,orgId:string,input:VesselInput,acto
   flag:text(input.flag,60),
   loa:meters(input.loa,'Comprimento (LOA)',500),beam:meters(input.beam,'Boca',100),draft:meters(input.draft,'Calado',50),
   vesselType:text(input.vesselType,60),agency:text(input.agency,120),
-  active:input.active===false||input.active===0?0:1,
+  active:flag(input.active),
  };
+ if(input.id!==undefined&&(typeof input.id!=='string'||!input.id))throw new AppError('Embarcação inválida. Atualize a tela.');
+ const ver=input.id?version(input.version):0;
  if(!await ex.first('SELECT 1 FROM portal_clients WHERE org_id=?',orgId))throw new AppError(NOT_FOUND,404);
  const dup=await ex.first('SELECT id FROM vessels WHERE org_id=? AND imo=? AND id<>?',orgId,v.imo,input.id||'');
  if(dup)throw new AppError('Já existe uma embarcação com este IMO para este cliente.',409);
@@ -38,7 +43,7 @@ export async function saveVessel(ex:Executor,orgId:string,input:VesselInput,acto
  }
  const before=await ex.first(`SELECT ${VESSEL_COLS} FROM vessels WHERE id=? AND org_id=?`,input.id,orgId);
  if(!before)throw new AppError(NOT_FOUND,404);
- const changed=await ex.run('UPDATE vessels SET name=?,imo=?,mmsi=?,flag=?,loa_m=?,beam_m=?,draft_m=?,vessel_type=?,agency=?,active=?,updated_at=?,version=version+1 WHERE id=? AND org_id=? AND version=?',v.name,v.imo,v.mmsi,v.flag,v.loa,v.beam,v.draft,v.vesselType,v.agency,v.active,now,input.id,orgId,Number(input.version));
+ const changed=await ex.run('UPDATE vessels SET name=?,imo=?,mmsi=?,flag=?,loa_m=?,beam_m=?,draft_m=?,vessel_type=?,agency=?,active=?,updated_at=?,version=version+1 WHERE id=? AND org_id=? AND version=?',v.name,v.imo,v.mmsi,v.flag,v.loa,v.beam,v.draft,v.vesselType,v.agency,v.active,now,input.id,orgId,ver);
  if(changed!==1)throw new AppError('Outra pessoa alterou esta embarcação. Atualize a tela.',409);
  const after=await ex.first(`SELECT ${VESSEL_COLS} FROM vessels WHERE id=?`,input.id);
  await portalAudit(ex,actor,{orgId,entity:'vessel',entityId:input.id,action:'Embarcação alterada',before,after,ip});

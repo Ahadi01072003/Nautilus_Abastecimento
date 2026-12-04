@@ -49,7 +49,9 @@ test('Comercial cria; só o Responsável aprova',async()=>{
  const created=await mut('commercial/clients/create',{orgId},com) as {status:string;version:number};
  assert.equal(created.status,'em_analise');
  await rejects(mut('commercial/clients/approve',{orgId,version:created.version},com),403,/não permite/);
+ const pu=await addPortalUser(db,orgId);
  await mut('commercial/clients/approve',{orgId,version:created.version},lead);
+ assert.equal((await db.all("SELECT id FROM portal_notifications WHERE user_id=? AND kind='cadastro_aprovado'",pu.id)).length,1);
  const row=await db.first('SELECT status,approved_by FROM portal_clients WHERE org_id=?',orgId);
  assert.equal(row?.status,'aprovado');assert.equal(row?.approved_by,lead.id);
  await rejects(mut('commercial/clients/approve',{orgId,version:created.version},lead),409);
@@ -113,10 +115,14 @@ test('redefinir MFA zera o app e exige motivo; desbloquear limpa contadores',asy
  assert.equal(await portalSession(u.token),null);
  const a=JSON.stringify(await db.all("SELECT before,after FROM portal_audits WHERE entity_id=?",u.id));
  assert.ok(!a.includes('segredo'));
+ const ra=await db.first("SELECT before,after FROM portal_audits WHERE entity_id=? AND action='Autenticador redefinido'",u.id);
+ assert.deepEqual(ra?.before,{mfa_method:'totp',totp_confirmed:1});assert.deepEqual(ra?.after,{mfa_method:'email',totp_confirmed:0,reason:'Perdeu o celular'});
  await db.run("UPDATE portal_users SET locked_until=?,failed_attempts=5,mfa_failed=10 WHERE id=?",new Date(Date.now()+600000).toISOString(),u.id);
  await mut('commercial/users/unlock',{userId:u.id},com);
  const l=await db.first('SELECT locked_until,failed_attempts,mfa_failed FROM portal_users WHERE id=?',u.id);
  assert.equal(l?.locked_until,null);assert.equal(l?.failed_attempts,0);assert.equal(l?.mfa_failed,0);
+ const ua=await db.first("SELECT before,after FROM portal_audits WHERE entity_id=? AND action='Usuário desbloqueado'",u.id);
+ assert.equal(ua?.before.failed_attempts,5);assert.equal(ua?.before.mfa_failed,10);assert.deepEqual(ua?.after,{locked_until:null,failed_attempts:0,mfa_failed:0});
 });
 
 test('embarcação: IMO validado, versão otimista e auditoria com antes e depois',async()=>{
@@ -171,4 +177,22 @@ test('detalhe do cliente não expõe senha nem segredo',async()=>{
  const list=await commercialGet('commercial/clients',new URL('http://x/api/commercial/clients'),com) as {org_id:string;portal_status:string;users:number}[];
  assert.equal(list.find(c=>c.org_id===orgId)?.users,1);
  await rejects(commercialGet('commercial/clients',new URL('http://x/'),await addMember(db,'operator')),403);
+});
+
+test('reenviar convite: recusa usuário que já ativou o acesso',async()=>{
+ const com=await comercial(),{orgId}=await addPortalClient(db);
+ const u=await addPortalUser(db,orgId);
+ await rejects(mut('commercial/users/reinvite',{userId:u.id},com),400,/já ativou o acesso/);
+ const pend=await addPortalUser(db,orgId,{password:null});
+ assert.equal((await mut('commercial/users/reinvite',{userId:pend.id},com) as {sent:boolean}).sent,true);
+});
+
+test('embarcação: entrada inválida dá 400 e active "0" grava inativo',async()=>{
+ const com=await comercial(),{orgId}=await addPortalClient(db);
+ const base={orgId,name:'Navio Dois',imo:IMO,loa:100,beam:20,draft:6};
+ const {id}=await mut('commercial/vessels/save',base,com) as {id:string};
+ await rejects(mut('commercial/vessels/save',{...base,id},com),400);
+ await rejects(mut('commercial/vessels/save',{...base,id:123,version:0},com),400);
+ await mut('commercial/vessels/save',{...base,id,version:0,active:'0'},com);
+ assert.equal((await db.first('SELECT active FROM vessels WHERE id=?',id))?.active,0);
 });

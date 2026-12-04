@@ -8,7 +8,7 @@ import {portalAudit,type AuditActor} from './portal-audit';
 import {createInvite,endUserSessions,endOrgSessions,type PortalRole} from './portal-auth';
 import {portalMailer} from './portal-mail';
 import {normalizeEmail} from './portal-rules';
-import {saveVessel,listVessels,type VesselInput} from './vessels';
+import {saveVessel,listVessels,flag,version,type VesselInput} from './vessels';
 
 const DENIED='Seu acesso não permite esta ação.';
 const STALE='Outra pessoa alterou este cliente. Atualize a tela.';
@@ -23,9 +23,7 @@ async function access(member:Member,lead=false){
 }
 const actorOf=(m:Member):AuditActor=>({kind:'membro',id:m.id,name:m.name});
 const role=(v:unknown)=>{if(!ROLES.includes(v as PortalRole))throw new AppError('Perfil de acesso inválido.');return v as PortalRole;};
-const flag=(v:unknown)=>v===false||v===0||v==='0'?0:1;
 const reason=(v:unknown)=>{const s=text(v,300);if(s.length<5)throw new AppError('Informe o motivo (mínimo de 5 caracteres).');return s;};
-const version=(v:unknown)=>{if(typeof v!=='number'||!Number.isInteger(v)||v<0)throw new AppError('Versão inválida. Atualize a tela.');return v;};
 const idOf=(v:unknown,label:string)=>{const s=required(v,label,80);return s;};
 
 async function loadClient(ex:Executor,orgId:string){
@@ -34,7 +32,7 @@ async function loadClient(ex:Executor,orgId:string){
  return c;
 }
 async function loadUser(ex:Executor,userId:string){
- const u=await ex.first('SELECT u.id,u.org_id,u.name,u.email,u.role,u.active,c.status client_status FROM portal_users u JOIN portal_clients c ON c.org_id=u.org_id WHERE u.id=?',userId);
+ const u=await ex.first('SELECT u.id,u.org_id,u.name,u.email,u.role,u.active,u.mfa_method,u.totp_confirmed,u.locked_until,u.failed_attempts,u.mfa_failed,(u.password_hash IS NOT NULL) has_password,c.status client_status FROM portal_users u JOIN portal_clients c ON c.org_id=u.org_id WHERE u.id=?',userId);
  if(!u)throw new AppError(NOT_FOUND,404);
  return u;
 }
@@ -137,6 +135,7 @@ export async function commercialMutate(path:string,body:Row,member:Member,ip:str
   const userId=idOf(body.userId,'Usuário');
   const made=await db().tx(async tx=>{
    const u=await loadUser(tx,userId);
+   if(u.has_password)throw new AppError('Este usuário já ativou o acesso; use a recuperação de senha.');
    if(u.client_status!=='aprovado'||!u.active)throw new AppError('O convite só pode ser reenviado para usuário ativo de cliente aprovado.');
    return {u:{id:u.id,org_id:u.org_id,name:u.name,email:u.email},token:await createInvite(tx,u.id,'convite',member.id)};
   });
@@ -162,7 +161,7 @@ export async function commercialMutate(path:string,body:Row,member:Member,ip:str
     await tx.run("UPDATE portal_users SET totp_secret=NULL,totp_confirmed=0,mfa_method='email',totp_last_step=NULL,mfa_failed=0 WHERE id=? AND org_id=?",userId,u.org_id);
     await endUserSessions(tx,userId);
    }else await tx.run('UPDATE portal_users SET locked_until=NULL,failed_attempts=0,mfa_failed=0 WHERE id=? AND org_id=?',userId,u.org_id);
-   await portalAudit(tx,actor,{orgId:u.org_id,entity:'portal_user',entityId:userId,action:isReset?'Autenticador redefinido':'Usuário desbloqueado',after:isReset?{reason:why}:undefined,ip});
+   await portalAudit(tx,actor,{orgId:u.org_id,entity:'portal_user',entityId:userId,action:isReset?'Autenticador redefinido':'Usuário desbloqueado',before:isReset?{mfa_method:u.mfa_method,totp_confirmed:u.totp_confirmed}:{locked_until:u.locked_until,failed_attempts:u.failed_attempts,mfa_failed:u.mfa_failed},after:isReset?{mfa_method:'email',totp_confirmed:0,reason:why}:{locked_until:null,failed_attempts:0,mfa_failed:0},ip});
    return {ok:true};
   });
  }
