@@ -163,7 +163,7 @@ Novas:
   (só quando confirmado), `work_order_id` (quando confirmado), motivos, versão e carimbos de quem e quando
   em cada passo.
 - `berth_occupancy`: berço, início, fim, origem (pedido confirmado ou bloqueio). Garantia no banco: um
-  gatilho trava a linha do berço (`FOR UPDATE`) e recusa período sobreposto. A extensão `btree_gist`, que a
+  gatilho trava a linha do berço (`FOR NO KEY UPDATE`) e recusa período sobreposto. A extensão `btree_gist`, que a
   restrição `EXCLUDE` exigiria, não está instalada no Supabase (ver decisão 4 da seção 12).
 
 Sai: `portal_terms`, `portal_mfa_codes`, `client_projects`, `vessel_documents`, `portal_notifications` e
