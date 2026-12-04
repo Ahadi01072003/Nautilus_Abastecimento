@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS portal_users (
   totp_confirmed int NOT NULL DEFAULT 0 CHECK (totp_confirmed IN (0,1)),
   totp_last_step bigint,
   failed_attempts int NOT NULL DEFAULT 0,
+  mfa_failed int NOT NULL DEFAULT 0,
   locked_until text,
   active int NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
   created_at text NOT NULL,
@@ -72,7 +73,8 @@ CREATE TABLE IF NOT EXISTS portal_sessions (
   expires_at text NOT NULL,
   last_seen_at text NOT NULL,
   mfa_ok int NOT NULL DEFAULT 0 CHECK (mfa_ok IN (0,1)),
-  mfa_at text
+  mfa_at text,
+  mfa_sends int NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS portal_sessions_user_idx ON portal_sessions (user_id);
 CREATE INDEX IF NOT EXISTS portal_sessions_expires_idx ON portal_sessions (expires_at);

@@ -16,6 +16,8 @@ export const CODE_MS=10*60_000;
 export const CODE_ATTEMPTS=5;
 export const MAX_FAILED=5;
 export const LOCK_MS=15*60_000;
+export const CODE_SENDS=3;                   // códigos por e-mail por sessão pendente
+export const MFA_MAX_FAILED=10;              // erros de MFA (e-mail ou app) até bloquear; só o MFA confirmado zera
 
 export type PortalRole='solicitante'|'aprovador'|'financeiro'|'leitor';
 export type PortalUser={id:string;org_id:string;name:string;email:string;role:PortalRole;mfa_method:'email'|'totp';totp_confirmed:number};
@@ -31,6 +33,8 @@ const INVALID_INVITE='Convite inválido ou vencido.';
 const NO_EMAIL_MFA='Envio de e-mail indisponível: use o app autenticador.';
 const NO_EMAIL_RESET='Recuperação por e-mail indisponível. Peça um novo convite ao Comercial.';
 const SESSION_GONE='Sua sessão terminou. Entre novamente.';
+const NO_EMAIL_CONTACT='Código por e-mail indisponível. Fale com o Comercial da Nautilus.';
+const SENDS_CAPPED='Limite de códigos atingido. Entre novamente.';
 
 const nowIso=()=>new Date().toISOString();
 const tokenId=(token:string)=>createHash('sha256').update(token).digest('hex');
@@ -42,10 +46,24 @@ const policyName=(mail:string)=>{const local=mail.split('@')[0];return local.len
 
 const USER_COLUMNS='u.id,u.org_id,u.name,u.email,u.role,u.mfa_method,u.totp_confirmed';
 const toUser=(r:Record<string,unknown>):PortalUser=>({id:r.id as string,org_id:r.org_id as string,name:r.name as string,email:r.email as string,role:r.role as PortalRole,mfa_method:r.mfa_method as PortalUser['mfa_method'],totp_confirmed:Number(r.totp_confirmed)});
-async function activeUser(id:string,ex:Executor=db()){
- const r=await ex.first(`SELECT ${USER_COLUMNS} FROM portal_users u JOIN portal_clients c ON c.org_id=u.org_id WHERE u.id=? AND u.active=1 AND c.status='aprovado'`,id);
+/** Usuário ativo de cliente aprovado, para os passos do MFA: recusa quem está bloqueado. */
+async function mfaUser(id:string){
+ const r=await db().first(`SELECT ${USER_COLUMNS},u.locked_until,u.last_login_at FROM portal_users u JOIN portal_clients c ON c.org_id=u.org_id WHERE u.id=? AND u.active=1 AND c.status='aprovado'`,id);
  if(!r)throw new AppError(SESSION_GONE,401);
- return toUser(r);
+ if(r.locked_until&&r.locked_until>nowIso())throw new AppError(LOCKED,423);
+ return {user:toUser(r),firstAccess:!r.last_login_at};
+}
+/** Sem envio de e-mail, só o primeiro acesso (nunca concluiu o MFA) cadastra o app sem MFA confirmado. */
+const emailMfaStranded=(user:PortalUser,firstAccess:boolean)=>user.mfa_method==='email'&&!user.totp_confirmed&&!firstAccess&&!portalMailer().available();
+/** Conta um erro de MFA. Ao chegar a MFA_MAX_FAILED bloqueia o usuário por LOCK_MS e encerra as sessões pendentes.
+ *  Atômico: nunca grava por cima de um bloqueio ainda vigente. Devolve true quando o usuário está bloqueado. */
+async function mfaFailure(ex:Executor,userId:string){
+ const t=Date.now(),iso=new Date(t).toISOString();
+ const r=await ex.first<{locked_until:string|null}>('UPDATE portal_users SET mfa_failed=CASE WHEN mfa_failed+1>=? THEN 0 ELSE mfa_failed+1 END,locked_until=CASE WHEN mfa_failed+1>=? THEN ? ELSE locked_until END WHERE id=? AND (locked_until IS NULL OR locked_until<=?) RETURNING locked_until',
+  MFA_MAX_FAILED,MFA_MAX_FAILED,new Date(t+LOCK_MS).toISOString(),userId,iso);
+ if(r&&!(r.locked_until&&r.locked_until>iso))return false;
+ await ex.run('DELETE FROM portal_sessions WHERE user_id=? AND mfa_ok=0',userId);
+ return true;
 }
 
 export function nextStep(user:PortalUser):NextStep{
@@ -58,21 +76,24 @@ export async function portalLogin(emailInput:unknown,passwordInput:unknown,ip:st
  const raw=String(emailInput??'').trim().slice(0,260),password=typeof passwordInput==='string'?passwordInput.slice(0,200):'';
  if(!raw||!password)throw new AppError('Informe e-mail e senha.');
  let mail:string|null=null;try{mail=normalizeEmail(raw);}catch{mail=null;}
- const row=mail?await db().first(`SELECT ${USER_COLUMNS},u.active,u.password_hash,u.locked_until,c.status FROM portal_users u JOIN portal_clients c ON c.org_id=u.org_id WHERE u.email=?`,mail):null;
+ const row=mail?await db().first(`SELECT ${USER_COLUMNS},u.active,u.password_hash,u.locked_until,u.last_login_at,c.status FROM portal_users u JOIN portal_clients c ON c.org_id=u.org_id WHERE u.email=?`,mail):null;
  // Sempre calcula o hash, para não revelar pelo tempo quem existe.
  const ok=await verifyPassword(password,row?.password_hash);
  if(!row||!row.active||row.status!=='aprovado'||!row.password_hash)throw new AppError(INVALID_LOGIN,401);
  const t=new Date(),iso=t.toISOString();
  if(row.locked_until&&row.locked_until>iso)throw new AppError(LOCKED,423);
  if(!ok){
+  // Atômico e condicionado ao bloqueio: tentativas simultâneas não apagam um bloqueio vigente (0 linhas = já bloqueado).
   const lockUntil=new Date(t.valueOf()+LOCK_MS).toISOString();
-  const r=await db().first<{locked_until:string|null}>('UPDATE portal_users SET failed_attempts=CASE WHEN failed_attempts+1>=? THEN 0 ELSE failed_attempts+1 END,locked_until=CASE WHEN failed_attempts+1>=? THEN ? ELSE NULL END WHERE id=? RETURNING locked_until',MAX_FAILED,MAX_FAILED,lockUntil,row.id);
-  if(r?.locked_until)throw new AppError(LOCKED,423);
+  const r=await db().first<{locked_until:string|null}>('UPDATE portal_users SET failed_attempts=CASE WHEN failed_attempts+1>=? THEN 0 ELSE failed_attempts+1 END,locked_until=CASE WHEN failed_attempts+1>=? THEN ? ELSE NULL END WHERE id=? AND (locked_until IS NULL OR locked_until<=?) RETURNING locked_until',MAX_FAILED,MAX_FAILED,lockUntil,row.id,iso);
+  if(!r||r.locked_until)throw new AppError(LOCKED,423);
   throw new AppError(INVALID_LOGIN,401);
  }
  const user=toUser(row),next=nextStep(user),token=newToken();
+ if(next==='totp_enroll'&&emailMfaStranded(user,!row.last_login_at))throw new AppError(NO_EMAIL_CONTACT,409);
  await db().tx(async tx=>{
-  await tx.run('UPDATE portal_users SET failed_attempts=0,locked_until=NULL,last_login_at=? WHERE id=?',iso,user.id);
+  // O contador do MFA (mfa_failed) não é zerado pela senha certa; o bloqueio vigente também não.
+  if(await tx.run('UPDATE portal_users SET failed_attempts=0,locked_until=NULL WHERE id=? AND (locked_until IS NULL OR locked_until<=?)',user.id,iso)!==1)throw new AppError(LOCKED,423);
   await tx.run('DELETE FROM portal_sessions WHERE expires_at<?',iso);
   await tx.run('INSERT INTO portal_sessions(id,user_id,created_at,expires_at,last_seen_at,mfa_ok) VALUES(?,?,?,?,?,0)',tokenId(token),user.id,iso,new Date(t.valueOf()+PORTAL_IDLE_MS).toISOString(),iso);
   await portalAudit(tx,actorOf(user),{orgId:user.org_id,entity:'portal_user',entityId:user.id,action:'Login',after:{next},ip});
@@ -99,6 +120,8 @@ export async function portalSession(token:string|undefined,opts:{allowPendingMfa
 async function markMfa(tx:Executor,s:PortalSession,user:PortalUser,method:'email'|'totp',ip:string|null,t:string){
  const n=await tx.run('UPDATE portal_sessions SET mfa_ok=1,mfa_at=COALESCE(mfa_at,?) WHERE id=?',t,s.sessionId);
  if(n!==1)return false;
+ // Acesso concluído: zera os erros de MFA e marca o último acesso (deixa de ser o primeiro acesso).
+ await tx.run('UPDATE portal_users SET mfa_failed=0,last_login_at=? WHERE id=?',t,user.id);
  await portalAudit(tx,actorOf(user),{orgId:user.org_id,entity:'portal_user',entityId:user.id,action:'MFA confirmado',after:{metodo:method},ip});
  return true;
 }
@@ -106,16 +129,29 @@ async function markMfa(tx:Executor,s:PortalSession,user:PortalUser,method:'email
 export async function sendLoginCode(s:PortalSession):Promise<{sentTo:string}>{
  const mailer=portalMailer();
  if(!mailer.available())throw new AppError(NO_EMAIL_MFA,409);
- const user=await activeUser(s.user.id);
+ const {user}=await mfaUser(s.user.id);
  if(nextStep(user)!=='mfa_email')throw new AppError('Use o app autenticador para confirmar o acesso.',409);
  const code=newCode(),t=new Date(),iso=t.toISOString();
- // Um código vivo por sessão. Reenviar troca o código, mas mantém as tentativas de um código ainda válido.
- const row=await db().first<{attempts:number}>(`INSERT INTO portal_mfa_codes(session_id,code_hash,expires_at,attempts,created_at) VALUES(?,?,?,0,?)
+ const result=await db().tx(async tx=>{
+  // No máximo CODE_SENDS códigos por sessão pendente; passou disso, a sessão é encerrada.
+  if(!await tx.first('UPDATE portal_sessions SET mfa_sends=mfa_sends+1 WHERE id=? AND mfa_ok=0 AND mfa_sends<? RETURNING mfa_sends',s.sessionId,CODE_SENDS)){
+   const session=await tx.first<{mfa_ok:number}>('SELECT mfa_ok FROM portal_sessions WHERE id=?',s.sessionId);
+   if(!session)return 'gone' as const;
+   if(session.mfa_ok)return 'done' as const;
+   await tx.run('DELETE FROM portal_sessions WHERE id=?',s.sessionId);
+   return 'capped' as const;
+  }
+  // Um código vivo por sessão. Reenviar troca o código, mas mantém as tentativas de um código ainda válido.
+  const row=await tx.first<{attempts:number}>(`INSERT INTO portal_mfa_codes(session_id,code_hash,expires_at,attempts,created_at) VALUES(?,?,?,0,?)
   ON CONFLICT(session_id) DO UPDATE SET code_hash=excluded.code_hash,expires_at=excluded.expires_at,created_at=excluded.created_at,used_at=NULL,
   attempts=CASE WHEN portal_mfa_codes.used_at IS NULL AND portal_mfa_codes.expires_at>excluded.created_at THEN portal_mfa_codes.attempts ELSE 0 END
   RETURNING attempts`,s.sessionId,hashCode(code,s.sessionId),new Date(t.valueOf()+CODE_MS).toISOString(),iso);
- if(!row)throw new AppError(SESSION_GONE,401);
- if(row.attempts>=CODE_ATTEMPTS)throw new AppError(BLOCKED_CODE,429);
+  return row&&row.attempts>=CODE_ATTEMPTS?'blocked' as const:'ok' as const;
+ });
+ if(result==='gone')throw new AppError(SESSION_GONE,401);
+ if(result==='done')throw new AppError('O acesso já foi confirmado.',409);
+ if(result==='capped')throw new AppError(SENDS_CAPPED,429);
+ if(result==='blocked')throw new AppError(BLOCKED_CODE,429);
  await mailer.send(user.email,'Código de acesso ao portal Nautilus',
   `Seu código de acesso ao portal Nautilus é ${code}.\n\nEle vale por 10 minutos e pode ser usado uma única vez. Se não foi você que tentou entrar, ignore este e-mail e troque a sua senha.`,
   `portal-mfa/${randomUUID()}`);
@@ -125,12 +161,13 @@ export async function sendLoginCode(s:PortalSession):Promise<{sentTo:string}>{
 export async function verifyLoginCode(s:PortalSession,code:unknown,ip:string|null):Promise<{ok:true}>{
  const given=String(code??'').trim();
  if(!/^\d{6}$/.test(given))throw new AppError(INVALID_CODE);
- const user=await activeUser(s.user.id),iso=nowIso();
+ const {user}=await mfaUser(s.user.id),iso=nowIso();
  // Erros dentro da transação desfariam a contagem: o resultado sai como valor e o erro é lançado depois.
  const result=await db().tx(async tx=>{
   const row=await tx.first<{code_hash:string;attempts:number}>('UPDATE portal_mfa_codes SET attempts=attempts+1 WHERE session_id=? AND used_at IS NULL AND expires_at>? AND attempts<? RETURNING code_hash,attempts',s.sessionId,iso,CODE_ATTEMPTS);
   if(!row)return 'invalid' as const;
   if(!sameHex(row.code_hash,hashCode(given,s.sessionId))){
+   if(await mfaFailure(tx,user.id))return 'locked' as const;
    if(row.attempts<CODE_ATTEMPTS)return 'invalid' as const;
    await tx.run('DELETE FROM portal_mfa_codes WHERE session_id=?',s.sessionId);
    return 'blocked' as const;
@@ -138,6 +175,7 @@ export async function verifyLoginCode(s:PortalSession,code:unknown,ip:string|nul
   await tx.run('UPDATE portal_mfa_codes SET used_at=? WHERE session_id=?',iso,s.sessionId);
   return await markMfa(tx,s,user,'email',ip,iso)?'ok' as const:'gone' as const;
  });
+ if(result==='locked')throw new AppError(LOCKED,423);
  if(result==='blocked')throw new AppError(BLOCKED_CODE,429);
  if(result==='gone')throw new AppError(SESSION_GONE,401);
  if(result!=='ok')throw new AppError(INVALID_CODE);
@@ -150,15 +188,21 @@ function totpStep(sealed:string,code:unknown,lastStep:number|null):number|null{
  try{secret=openSecret(sealed);}catch{console.error('portal: segredo do autenticador ilegível');return null;}
  return totpVerify(secret,String(code??''),Date.now(),lastStep);
 }
+/** Código do app errado: conta para o bloqueio do MFA e sempre termina em erro (400, ou 423 ao bloquear). */
+async function totpFailure(userId:string):Promise<never>{
+ if(await db().tx(tx=>mfaFailure(tx,userId)))throw new AppError(LOCKED,423);
+ throw new AppError(INVALID_TOTP);
+}
 /** Cadastrar o app só com MFA já confirmado, ou quando ele é o próximo passo obrigatório. Nunca substitui um app já ativo. */
-function canEnroll(s:PortalSession,user:PortalUser){
+function canEnroll(s:PortalSession,user:PortalUser,firstAccess:boolean){
  if(user.totp_confirmed)throw new AppError('O app autenticador já está configurado.',409);
+ if(!s.mfaOk&&emailMfaStranded(user,firstAccess))throw new AppError(NO_EMAIL_CONTACT,409);
  if(!s.mfaOk&&nextStep(user)!=='totp_enroll')throw new AppError('Confirme o acesso pelo código enviado por e-mail.',409);
 }
 
 export async function startTotp(s:PortalSession):Promise<{secret:string;uri:string;qrSvg:string}>{
- const user=await activeUser(s.user.id);
- canEnroll(s,user);
+ const {user,firstAccess}=await mfaUser(s.user.id);
+ canEnroll(s,user,firstAccess);
  const secret=totpSecret(),uri=otpauthUri(secret,user.email);
  const n=await db().run('UPDATE portal_users SET totp_secret=?,totp_last_step=NULL WHERE id=? AND totp_confirmed=0',sealSecret(secret),user.id);
  if(n!==1)throw new AppError('O app autenticador já está configurado.',409);
@@ -166,12 +210,12 @@ export async function startTotp(s:PortalSession):Promise<{secret:string;uri:stri
 }
 
 export async function confirmTotp(s:PortalSession,code:unknown,ip:string|null):Promise<{ok:true}>{
- const user=await activeUser(s.user.id);
- canEnroll(s,user);
+ const {user,firstAccess}=await mfaUser(s.user.id);
+ canEnroll(s,user,firstAccess);
  const row=await db().first<{totp_secret:string|null;totp_last_step:number|null}>('SELECT totp_secret,totp_last_step FROM portal_users WHERE id=?',user.id);
  if(!row?.totp_secret)throw new AppError('Gere o QR code do app autenticador antes de confirmar.',409);
  const step=totpStep(row.totp_secret,code,row.totp_last_step);
- if(step===null)throw new AppError(INVALID_TOTP);
+ if(step===null)return totpFailure(user.id);
  const iso=nowIso();
  const result=await db().tx(async tx=>{
   const n=await tx.run("UPDATE portal_users SET totp_confirmed=1,mfa_method='totp',totp_last_step=? WHERE id=? AND totp_secret=? AND totp_confirmed=0 AND (totp_last_step IS NULL OR totp_last_step<?)",step,user.id,row.totp_secret,step);
@@ -185,11 +229,11 @@ export async function confirmTotp(s:PortalSession,code:unknown,ip:string|null):P
 }
 
 export async function verifyTotp(s:PortalSession,code:unknown,ip:string|null):Promise<{ok:true}>{
- const user=await activeUser(s.user.id);
+ const {user}=await mfaUser(s.user.id);
  const row=await db().first<{totp_secret:string|null;totp_confirmed:number;totp_last_step:number|null}>('SELECT totp_secret,totp_confirmed,totp_last_step FROM portal_users WHERE id=?',user.id);
  if(!row?.totp_confirmed||!row.totp_secret)throw new AppError('O app autenticador não está configurado.',409);
  const step=totpStep(row.totp_secret,code,row.totp_last_step);
- if(step===null)throw new AppError(INVALID_TOTP);
+ if(step===null)return totpFailure(user.id);
  const iso=nowIso();
  const result=await db().tx(async tx=>{
   // Atualização condicional: duas requisições com o mesmo código não passam juntas.
