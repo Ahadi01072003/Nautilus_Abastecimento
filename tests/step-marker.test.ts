@@ -74,3 +74,11 @@ test('marker sem prazo planejado', ()=>{
  assert.deepEqual(pick(markerOf({status:'em_execucao'},NOW),'tone','text'),{tone:'yellow',text:'Em andamento'});
  assert.deepEqual(pick(markerOf({status:'concluida',planned_end:at(-10)},NOW),'tone','textTone','text'),{tone:'green',textTone:'ok',text:'Concluída'});
 });
+
+test('não iniciada com bloqueio aberto: cadeado, cor pelo início planejado', ()=>{
+ const late=markerOf({status:'nao_iniciada',planned_start:at(-60),planned_end:at(60),blocked:true},NOW);
+ assert.deepEqual(pick(late,'tone','icon','state','text'),{tone:'red',icon:'lock',state:'Bloqueada',text:'Bloqueada · deveria ter começado há 1h00'});
+ const soon=markerOf({status:'nao_iniciada',planned_start:at(130),planned_end:at(300),blocked:true},NOW);
+ assert.deepEqual(pick(soon,'tone','icon','text'),{tone:'gray',icon:'lock',text:'Bloqueada · começa em 2h10'});
+ assert.equal(markerOf({status:'nao_iniciada',blocked:true},NOW).text,'Bloqueada · sem horário planejado');
+});

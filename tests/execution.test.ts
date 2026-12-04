@@ -137,8 +137,8 @@ test('bloqueios: dois bloqueios exigem duas resoluções; ocorrência e impacto 
  assert.equal((await step(wo,'prep-0001')).status,'em_execucao');
  await rejects(ops('block',{stepId:prep.id,description:'Sem categoria'}),400,/categoria/);
  const b1=await ops('block',{stepId:prep.id,categoryId:catBlock,description:'Chuva forte'});
- // Impacto é registrado como o apontamento e nunca bloqueia a etapa (mesmo se pedirem bloqueio).
- await ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catImpact,description:'Guindaste atrasou'});
+ // Impacto sem marcar "bloqueia" é só apontamento: não para o relógio.
+ await ops('note',{stepId:prep.id,kind:'impacto',blocking:false,categoryId:catImpact,description:'Guindaste atrasou'});
  const b2=await ops('block',{stepId:prep.id,categoryId:catBlock,description:'Material atrasou'});
  const d=await detail(wo);
  assert.equal(d.steps.find((s:Row)=>s.id===prep.id)!.status,'bloqueada');
@@ -160,6 +160,36 @@ test('bloqueios: dois bloqueios exigem duas resoluções; ocorrência e impacto 
  // Registro tardio permitido após o término, identificado.
  const late=await ops('note',{stepId:prep.id,kind:'ocorrencia',description:'Esquecido: lona rasgada',occurredAt:new Date(Date.now()-3600000).toISOString()});
  assert.equal((await db.first('SELECT late FROM occurrences WHERE id=?',late.id))!.late,1);
+});
+
+test('impacto que bloqueia: para a etapa como o bloqueio, exige categoria, fica em aberto até a solução',async()=>{
+ // Dia antes de 21/02: o teste de exportação conta, nesse dia, as OS iniciadas que terminariam depois dele.
+ const wo=await launch(3,'eq2');
+ const ck=await fill(wo,'CK-ATV',{'Área isolada?':{answer:'C'},'Risco de queda?':{answer:'C'}});await ops('checklist/complete',{instanceId:ck.id});
+ const prep=await step(wo,'prep-0001');
+ await ops('start',{stepId:prep.id});
+ const t0=new Date(Date.now()-3600000).toISOString(),t1=new Date(Date.now()-1800000).toISOString();
+ await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,description:'Sem categoria'}),400,/categoria/);
+ await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catBlock,description:'Categoria de bloqueio'}),400,/outro tipo/);
+ await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catImpact,description:'Com fim',occurredAt:t0,impactEnd:t1}),400,/termina quando for resolvido/);
+ // "Bloqueia" só vale para impacto: numa ocorrência é ignorado.
+ await ops('note',{stepId:prep.id,kind:'ocorrencia',blocking:true,description:'Visita'});
+ assert.equal((await step(wo,'prep-0001')).status,'em_execucao');
+ const r=await ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catImpact,description:'Guindaste quebrou',occurredAt:t0});
+ assert.match(r.message,/bloqueada/);
+ const o=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.deepEqual([o.kind,o.blocking,o.status,o.impact_start,o.impact_end],['impacto',1,'aberto',t0,null]);
+ const d=await detail(wo);
+ assert.equal(d.steps.find((s:Row)=>s.id===prep.id)!.status,'bloqueada');
+ assert.deepEqual(d.intervals.filter((i:Row)=>i.os_step_id===prep.id).map((i:Row)=>[i.kind,!!i.end_at]),[['ativo',true],['interrompido',false]]);
+ await rejects(ops('resume',{stepId:prep.id}),409,/bloqueio aberto/);
+ const res=await ops('resolve',{id:r.id,resolution:'Guindaste reserva',impactEnd:t1});
+ assert.match(res.message,/Retomar/);
+ assert.equal((await db.first('SELECT impact_end FROM occurrences WHERE id=?',r.id))!.impact_end,t1);
+ await ops('resume',{stepId:prep.id});
+ assert.equal((await step(wo,'prep-0001')).status,'em_execucao');
+ await ops('finish',{stepId:prep.id});
+ await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catImpact,description:'Tarde demais'}),409,/encerrada/);
 });
 
 test('NC crítica de equipamento: bloqueio global imediato, interrupção, sem liberação por resposta C',async()=>{

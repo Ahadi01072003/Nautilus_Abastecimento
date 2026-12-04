@@ -4,7 +4,7 @@
 export type MarkerTone='gray'|'yellow'|'red'|'green'|'void';
 export type MarkerIcon='clock'|'play'|'pause'|'lock'|'check'|'dash';
 export type Marker={tone:MarkerTone,icon:MarkerIcon,state:string,text:string,textTone:'muted'|'ok'|'late'|'run'};
-export type MarkerStep={status:string,planned_start?:string|null,planned_end?:string|null,actual_end?:string|null,openSince?:string|null};
+export type MarkerStep={status:string,planned_start?:string|null,planned_end?:string|null,actual_end?:string|null,openSince?:string|null,blocked?:boolean};
 
 const MIN=60_000;
 
@@ -35,10 +35,11 @@ export function markerOf(s:MarkerStep,now:number):Marker{
    :{tone:'green',icon:'check',state:'Concluída',text:`Concluída ${span(d)} adiantada`,textTone:'ok'};
  }
  if(s.status==='nao_iniciada'){
-  if(ps==null)return {tone:'gray',icon:'clock',state:'Não iniciada',text:'Sem horário planejado',textTone:'muted'};
-  return now<=ps
-   ?{tone:'gray',icon:'clock',state:'Não iniciada',text:`Começa em ${span(ps-now)}`,textTone:'muted'}
+  const m:Marker=ps==null?{tone:'gray',icon:'clock',state:'Não iniciada',text:'Sem horário planejado',textTone:'muted'}
+   :now<=ps?{tone:'gray',icon:'clock',state:'Não iniciada',text:`Começa em ${span(ps-now)}`,textTone:'muted'}
    :{tone:'red',icon:'clock',state:'Não iniciada',text:`Deveria ter começado há ${span(now-ps)}`,textTone:'late'};
+  // Bloqueio (ou impacto que bloqueia) aberto antes de começar: cadeado; a cor segue o início planejado.
+  return s.blocked?{...m,icon:'lock',state:'Bloqueada',text:`Bloqueada · ${m.text.charAt(0).toLowerCase()}${m.text.slice(1)}`}:m;
  }
  // Em execução, pausada ou bloqueada: a cor segue o fim planejado; o ícone, o estado.
  const icon:MarkerIcon=s.status==='pausada'?'pause':s.status==='bloqueada'?'lock':'play';
