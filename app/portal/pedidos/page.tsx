@@ -4,7 +4,7 @@
 import Link from 'next/link';
 import {useState} from 'react';
 import {osLabel,periodHours,periodLabel} from '@/lib/agenda-time';
-import {Alert,Empty,ErrorState,Loading,PortalShell,errorText,money,portalPost,usePortalLoad} from '../portal-kit';
+import {Alert,Empty,ErrorState,Loading,PortalError,PortalShell,errorText,money,portalPost,usePortalLoad} from '../portal-kit';
 
 type Status='em_validacao'|'proposta_enviada'|'aceita'|'confirmada'|'recusada'|'recusada_cliente'|'cancelada';
 type Booking={
@@ -13,6 +13,8 @@ type Booking={
  refuse_reason:string|null;client_reason:string|null;cancel_reason:string|null;
 };
 const TAX_NOTICE='Impostos conforme a legislação, destacados na nota fiscal.';
+/** Resposta recusada com 409: o Comercial revisou, cancelou ou a proposta já foi respondida (outra aba ou pessoa). */
+const STALE='A proposta mudou ou já foi respondida. A lista foi atualizada: confira a situação e o valor atual antes de responder.';
 
 export default function PedidosPage(){
  return <PortalShell title="Meus pedidos" intro="Acompanhe a análise, responda as propostas e veja os agendamentos confirmados.">
@@ -24,6 +26,8 @@ function Pedidos(){
  const list=usePortalLoad<Booking[]>('bookings');
  const [open,setOpen]=useState<string|null>(null);
  const [ok,setOk]=useState('');
+ // Aviso de proposta desatualizada, preso ao pedido: continua visível depois de recarregar a lista.
+ const [stale,setStale]=useState<string|null>(null);
  if(list.loading)return <div className="p-card"><Loading/></div>;
  if(list.error&&!list.data)return <div className="p-card"><ErrorState message={list.error} onRetry={list.reload}/></div>;
  const rows=list.data||[];
@@ -45,11 +49,14 @@ function Pedidos(){
        <div className="mp-side">
         <span className={`p-tag mp-tag-${r.status}`}>{r.status_label}</span>
         {r.status==='proposta_enviada'&&<button type="button" className="p-btn p-btn-line p-btn-sm" aria-expanded={open===r.id} aria-controls={`mp-p-${r.id}`}
-         onClick={()=>{setOk('');setOpen(open===r.id?null:r.id);}}>{open===r.id?'Fechar proposta':'Ver proposta'}</button>}
+         onClick={()=>{setOk('');setStale(null);setOpen(open===r.id?null:r.id);}}>{open===r.id?'Fechar proposta':'Ver proposta'}</button>}
        </div>
       </div>
       <Detail r={r}/>
-      {r.status==='proposta_enviada'&&open===r.id&&<Proposal r={r} onDone={msg=>{setOpen(null);setOk(msg);list.reload();}}/>}
+      {stale===r.id&&<Alert kind="error">{STALE}</Alert>}
+      {r.status==='proposta_enviada'&&open===r.id&&<Proposal key={r.proposal_version} r={r}
+       onDone={msg=>{setOpen(null);setStale(null);setOk(msg);list.reload();}}
+       onStale={()=>{setOk('');setStale(r.id);list.reload();}}/>}
      </li>)}
     </ul>}
   </section>
@@ -71,7 +78,7 @@ function Detail({r}:{r:Booking}){
  return text[r.status]?<p className="mp-detail">{text[r.status]}</p>:null;
 }
 
-function Proposal({r,onDone}:{r:Booking;onDone:(msg:string)=>void}){
+function Proposal({r,onDone,onStale}:{r:Booking;onDone:(msg:string)=>void;onStale:()=>void}){
  const [refusing,setRefusing]=useState(false);
  const [reason,setReason]=useState('');
  const [busy,setBusy]=useState(false);
@@ -81,7 +88,12 @@ function Proposal({r,onDone}:{r:Booking;onDone:(msg:string)=>void}){
   try{
    await portalPost('bookings/answer',{id:r.id,accept,proposalVersion:r.proposal_version,reason:accept?'':reason});
    onDone(accept?`Proposta da ${osLabel(r.os_number)} aceita. O Comercial vai confirmar o agendamento.`:`Proposta da ${osLabel(r.os_number)} recusada.`);
-  }catch(e){setError(errorText(e));setBusy(false);}
+  }catch(e){
+   setBusy(false);
+   // Versão velha na tela: recarrega a lista para mostrar a proposta atual (o aviso fica no pedido).
+   if(e instanceof PortalError&&e.status===409){setError('');onStale();}
+   else setError(errorText(e));
+  }
  }
  return <div className="mp-proposal" id={`mp-p-${r.id}`}>
   <div className="mp-value">
