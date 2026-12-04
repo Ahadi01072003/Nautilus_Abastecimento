@@ -129,11 +129,13 @@ export async function confirmBooking(ex:Executor,actor:Member,input:{id:unknown;
   if(!b)throw new AppError(NOT_FOUND,404);
   if(b.status!=='aceita'||b.version!==version)throw new AppError(CHANGED,409);
   const startsAt=iso(b.starts_at)!,endsAt=iso(b.ends_at)!;
-  const berth=await tx.first('SELECT id,name,location_id,active FROM berths WHERE id=?',berthId);
+  // Trava o berço antes de conferir (ordem pedido → berço). Desativar o berço pega o mesmo bloqueio, então a situação
+  // e a ocupação lidas daqui em diante já são as finais; o bloqueio do gatilho da ocupação vira repetição.
+  const berth=await tx.first('SELECT id,name,location_id,active FROM berths WHERE id=? FOR NO KEY UPDATE',berthId);
   if(!berth)throw new AppError(NOT_FOUND,404);
+  if(!berth.active)throw new AppError('Berço inativo.',409);
   const free=await freeBerths(tx,startsAt,endsAt);
   if(!free.length)throw new AppError('Nenhum berço livre no período.',409);
-  if(!berth.active)throw new AppError('Berço inativo.',409);
   if(!free.some(f=>f.id===berthId))throw new AppError(OCCUPIED,409);
   try{
    await tx.run('INSERT INTO berth_occupancy(id,berth_id,starts_at,ends_at,booking_id) VALUES(?,?,?,?,?)',crypto.randomUUID(),berthId,startsAt,endsAt,id);

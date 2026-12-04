@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addActivityType,seedBooking} from './helpers';
+import {freshDatabase,addMember,addLocation,addActivityType,seedBooking,holdTx,waitForLockWait} from './helpers';
 import {availability,addBlock,removeBlock,saveBerth,listBerths,freeBerths,occupancy,hourRange} from '../lib/berths';
 import {saveService,listServices} from '../lib/portal-services';
 import type {Database} from '../lib/db';
@@ -100,6 +100,21 @@ test('desativar berço com confirmado futuro é recusado; com confirmado passado
  r=await row(other);
  await saveBerth(db,actor,{id:other,name:r.name,locationId:loc,active:false,version:r.version});
  assert.ok((await listBerths(db)).length>=3);
+});
+
+test('desativar berço durante uma confirmação espera o bloqueio e recusa',async()=>{
+ await reset();const a=await berth();
+ const b=await seedBooking(db,{startsAt:'2030-02-05T12:00:00Z',endsAt:'2030-02-05T14:00:00Z',status:'confirmada',berthId:a});
+ // Tx A: confirma (a ocupação trava o berço pelo gatilho) e segura sem confirmar.
+ const held=await holdTx(db,tx=>tx.run('INSERT INTO berth_occupancy(id,berth_id,starts_at,ends_at,booking_id) VALUES(?,?,?,?,?)',crypto.randomUUID(),a,'2030-02-05T12:00:00Z','2030-02-05T14:00:00Z',b.id));
+ const cur=(await db.first('SELECT name,version FROM berths WHERE id=?',a))!;
+ const pending=saveBerth(db,actor,{id:a,name:cur.name,locationId:loc,active:false,version:cur.version}).then(()=>null,(e:{status?:number;message:string})=>e);
+ await waitForLockWait(db);
+ held.release();await held.done;
+ const err=await pending;
+ assert.ok(err,'a desativação deveria ter sido recusada');
+ assert.equal(err.status,409);assert.match(err.message,/Há agendamentos confirmados neste berço\./);
+ assert.equal((await db.first('SELECT active FROM berths WHERE id=?',a))!.active,1);
 });
 
 test('freeBerths exclui ocupados e inativos',async()=>{

@@ -88,3 +88,21 @@ export async function seedBooking(database:Database,opts:{startsAt:string;endsAt
  await database.run('INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,status,berth_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,osNumber,orgId,userId,serviceId,vesselId,opts.startsAt,opts.endsAt,hours,10000,hours*10000,opts.status||'confirmada',opts.berthId??null,t);
  return {id,osNumber,orgId,userId,serviceId,vesselId};
 }
+
+/** Abre uma transação que executa `fn` e fica aberta (segurando os bloqueios) até `release()`. */
+export async function holdTx(database:Database,fn:(tx:import('../lib/db').Executor)=>Promise<unknown>){
+ let release!:()=>void,ready!:()=>void,failed!:(e:unknown)=>void;
+ const gate=new Promise<void>(r=>{release=r;}),started=new Promise<void>((r,f)=>{ready=r;failed=f;});
+ const done=database.tx(async tx=>{try{await fn(tx);}catch(e){failed(e);throw e;}ready();await gate;});
+ await started;
+ return {release,done};
+}
+/** Espera até alguma sessão deste banco estar parada esperando um bloqueio (falha após ~5 s). */
+export async function waitForLockWait(database:Database){
+ for(let i=0;i<250;i++){
+  const r=await database.first<{n:number}>("SELECT count(*)::int n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'");
+  if(r!.n>0)return;
+  await new Promise(res=>setTimeout(res,20));
+ }
+ throw new Error('Nenhuma sessão esperando bloqueio.');
+}

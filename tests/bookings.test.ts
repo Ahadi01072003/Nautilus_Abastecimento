@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType} from './helpers';
+import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait} from './helpers';
 import {submitBooking,listMyBookings,proposeBooking,refuseBooking,answerProposal,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,bookingMail,sendBookingMail} from '../lib/bookings';
 import {saveBerth,addBlock} from '../lib/berths';
 import {saveService} from '../lib/portal-services';
@@ -206,6 +206,22 @@ test("confirmação sem berço livre dá 'Nenhum berço livre no período.'",asy
  await addBlock(db,actor,{berthId:a,startsAt:'2030-01-27T15:00:00Z',endsAt:'2030-01-27T17:00:00Z',reason:'Dragagem'});
  await rejects(confirm(id,a),409,/Nenhum berço livre no período\./);
  assert.equal((await row(id)).status,'aceita');
+});
+
+test('berço desativado durante a confirmação: a confirmação espera e responde Berço inativo',async()=>{
+ await reset();const a=await berth();await berth();
+ const {id}=await accepted(sA,'2030-01-31T12:00:00Z','2030-01-31T16:00:00Z');
+ const version=(await row(id)).version;
+ // Tx A: desativa o berço e segura o bloqueio da linha sem confirmar.
+ const held=await holdTx(db,tx=>tx.run('UPDATE berths SET active=0,version=version+1 WHERE id=?',a));
+ const pending=confirmBooking(db,actor,{id,berthId:a,version}).then(()=>null,(e:{status?:number;message:string})=>e);
+ await waitForLockWait(db); // a confirmação está parada no bloqueio do berço
+ held.release();await held.done;
+ const err=await pending;
+ assert.ok(err,'a confirmação deveria ter sido recusada');
+ assert.equal(err.status,409);assert.match(err.message,/Berço inativo\./);
+ assert.equal((await row(id)).status,'aceita');
+ assert.ok(!await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',id));
 });
 
 test('cancelar confirmado com OS programada cancela a OS e libera o berço; com OS em andamento dá 409',async()=>{

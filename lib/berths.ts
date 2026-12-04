@@ -58,6 +58,9 @@ export async function saveBerth(ex:Executor,actor:Member,input:{id?:string;name:
  if(typeof input.version!=='number'||!Number.isInteger(input.version)||input.version<0)throw new AppError('Versão inválida. Atualize a tela.');
  const version=input.version,id=input.id;
  return atomic(ex,async tx=>{
+  // Trava o berço antes de conferir: uma confirmação em andamento (o gatilho da ocupação pega o mesmo bloqueio)
+  // termina antes, e a conferência abaixo já a enxerga.
+  await tx.first('SELECT 1 FROM berths WHERE id=? FOR NO KEY UPDATE',id);
   if(!active&&await tx.first('SELECT 1 FROM berth_occupancy WHERE berth_id=? AND booking_id IS NOT NULL AND ends_at>now()',id))
    throw new AppError('Há agendamentos confirmados neste berço.',409);
   const changed=await tx.run('UPDATE berths SET name=?,location_id=?,active=?,position=?,updated_at=?,version=version+1 WHERE id=? AND version=?',name,locationId,active,position,now,id,version);
