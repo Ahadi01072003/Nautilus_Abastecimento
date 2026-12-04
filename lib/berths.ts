@@ -3,13 +3,11 @@
 import type {Executor,Database,Row} from './db';
 import {AppError,required,text} from './domain';
 import type {Member} from './permissions';
-import {saoPauloDate} from './sp-date';
+import {saoPauloDate,SP_OFFSET_HOURS} from './sp-date';
 
 /** ISO em hora cheia (UTC). */
 export type Hour=string;
 const HOUR=3600000,DAY=24*HOUR,MAX_DAYS=90;
-/** America/Sao_Paulo é UTC−3 sem horário de verão. Único ponto que assume isso. */
-const SP_OFFSET_HOURS=3;
 const BERTH_COLS='id,name,location_id,active,position,created_at,updated_at,version';
 const NOT_FOUND='Não encontrado.';
 

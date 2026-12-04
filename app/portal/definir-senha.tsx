@@ -1,5 +1,6 @@
 'use client';
-// Definir a senha pelo link recebido por e-mail: convite (primeiro acesso) ou nova senha.
+// Definir a senha pelo link do Comercial ou do e-mail: convite (primeiro acesso) ou nova senha.
+// Os dois links usam a mesma ação (auth/invite/accept); o token diz o propósito.
 import Link from 'next/link';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {AccessFrame,Alert,Loading,PASSWORD_HINT,errorText,portalPost,usePortalLoad} from './portal-kit';
@@ -7,7 +8,7 @@ import {AccessFrame,Alert,Loading,PASSWORD_HINT,errorText,portalPost,usePortalLo
 type Invite={name:string;email:string;orgName:string;purpose:'convite'|'senha'};
 
 export function DefinirSenha({token,mode}:{token:string;mode:'convite'|'senha'}){
- const info=usePortalLoad<Invite>(`auth/invite?token=${encodeURIComponent(token)}`);
+ const info=usePortalLoad<Invite>(`invite?token=${encodeURIComponent(token)}`);
  const [password,setPassword]=useState('');
  const [repeat,setRepeat]=useState('');
  const [busy,setBusy]=useState(false);
@@ -24,7 +25,7 @@ export function DefinirSenha({token,mode}:{token:string;mode:'convite'|'senha'})
   if(password!==repeat){setError('As senhas não conferem. Digite a mesma senha nos dois campos.');return;}
   setBusy(true);
   try{
-   const r=await portalPost<{email:string}>(convite?'auth/invite/accept':'auth/password/reset',{token,password},{redirect:false});
+   const r=await portalPost<{email:string}>('auth/invite/accept',{token,password},{redirect:false});
    setDone(r.email);setPassword('');setRepeat('');
   }catch(e){setError(errorText(e));}
   finally{setBusy(false);}
@@ -33,7 +34,7 @@ export function DefinirSenha({token,mode}:{token:string;mode:'convite'|'senha'})
  return <AccessFrame>
   {info.error?<header><h2>Link indisponível</h2></header>:done?<header><h2 ref={heading} tabIndex={-1}>Senha definida</h2></header>:<header>
    <h2>{convite?'Crie sua senha':'Defina a nova senha'}</h2>
-   <p>{convite?'Você foi convidado para o portal do cliente. Crie uma senha para o primeiro acesso.':'Escolha uma senha nova para entrar no portal.'}</p>
+   <p>{convite?'O Comercial da Nautilus liberou seu acesso ao portal. Crie uma senha para entrar.':'Escolha uma senha nova para entrar no portal.'}</p>
   </header>}
   {info.loading&&<Loading label="Conferindo o link"/>}
   {!info.loading&&info.error&&<>

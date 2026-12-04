@@ -1,36 +1,25 @@
 'use client';
 // Portal do cliente: única camada de acesso à API (/api/portal/v1/), o cabeçalho com a navegação e os estados comuns.
-// Ao receber 401 AUTH_REQUIRED ou MFA_REQUIRED, leva para /portal/entrar.
+// Ao receber 401 AUTH_REQUIRED, leva para /portal/entrar.
 import Link from 'next/link';
 import {usePathname} from 'next/navigation';
 import {createContext,useCallback,useContext,useEffect,useState,type ReactNode} from 'react';
 
 const BASE='/api/portal/v1/';
 export const ENTRAR='/portal/entrar';
-const AUTH_CODES=new Set(['AUTH_REQUIRED','MFA_REQUIRED']);
 
-export type Role='solicitante'|'aprovador'|'financeiro'|'leitor';
-export type Me={
- user:{name:string;email:string;role:Role;mfaMethod:'email'|'totp'};
- client:{name:string;acronym:string;status:string;termsAccepted:boolean;termsVersion:number|null};
-};
-export const ROLE_LABEL:Record<Role,string>={solicitante:'Solicitante',aprovador:'Aprovador',financeiro:'Financeiro',leitor:'Leitor'};
-/** Cadastrar e alterar embarcação, enviar e remover documento. */
-export const canEditRegistry=(role:Role)=>role==='solicitante'||role==='aprovador';
+export type Me={user:{name:string;email:string};org:{name:string}};
 
 export class PortalError extends Error{
  constructor(message:string,public status:number,public code?:string){super(message);}
 }
 type Opts={redirect?:boolean};
 const FALLBACK:Record<number,string>={
- 403:'Seu perfil no portal não permite esta ação.',
+ 403:'Ação não permitida.',
  404:'Não encontrado.',
- 413:'Arquivo acima de 4 MB.',
  429:'Muitas solicitações. Aguarde um minuto e tente novamente.',
 };
 export const errorText=(e:unknown)=>e instanceof Error&&e.message?e.message:'Não foi possível concluir. Tente novamente.';
-/** Endereço de um recurso do portal para um link comum (ex.: baixar documento). */
-export const portalHref=(path:string)=>BASE+path;
 
 async function request<T>(path:string,init:RequestInit,opts:Opts):Promise<T>{
  let res:Response;
@@ -40,7 +29,7 @@ async function request<T>(path:string,init:RequestInit,opts:Opts):Promise<T>{
  try{data=await res.json();}catch{data=null;}
  if(res.ok)return data as T;
  const body=(data&&typeof data==='object'?data:{}) as {error?:string;code?:string};
- if(res.status===401&&body.code&&AUTH_CODES.has(body.code)&&opts.redirect!==false){
+ if(res.status===401&&body.code==='AUTH_REQUIRED'&&opts.redirect!==false){
   window.location.replace(ENTRAR);
   return new Promise<T>(()=>{}); // a tela continua carregando até a troca de página
  }
@@ -50,14 +39,9 @@ async function request<T>(path:string,init:RequestInit,opts:Opts):Promise<T>{
 export function portalLoad<T>(path:string,opts:Opts={}):Promise<T>{
  return request<T>(path,{method:'GET'},opts);
 }
-/** POST na mesma origem. Blob/File vai como corpo binário; o resto, como JSON. */
+/** POST JSON na mesma origem (o navegador manda Origin; a rota confere com sameOrigin). */
 export function portalPost<T=unknown>(path:string,body?:unknown,opts:Opts={}):Promise<T>{
- const binary=typeof Blob!=='undefined'&&body instanceof Blob;
- return request<T>(path,{
-  method:'POST',
-  headers:{'Content-Type':binary?'application/octet-stream':'application/json'},
-  body:binary?body:JSON.stringify(body??{}),
- },opts);
+ return request<T>(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body??{})},opts);
 }
 
 type LoadState<T>={data?:T;error?:string;loading:boolean};
@@ -95,21 +79,12 @@ export function Alert({kind,children}:{kind:'error'|'ok'|'note';children:ReactNo
  return <div className={`p-alert p-alert-${kind}`} role={kind==='error'?'alert':'status'}>{children}</div>;
 }
 
-/* Datas */
-export function brDate(iso:string|null|undefined){
- if(!iso)return '';
- const [y,m,d]=iso.slice(0,10).split('-');
- return `${d}/${m}/${y}`;
-}
-export function brDateTime(iso:string){
- const d=new Date(iso);
- if(Number.isNaN(d.valueOf()))return '';
- return new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(d);
-}
+/* Valores */
+const BRL=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+export const money=(cents:number)=>BRL.format(cents/100);
 
 /* Cabeçalho do portal (telas com sessão) */
-type PortalCtx={me:Me;reloadMe:()=>void;notices:LoadState<Notice[]>&{reload:()=>void}};
-export type Notice={id:string;kind:string;title:string;body:string;link:string;created_at:string;read:boolean};
+type PortalCtx={me:Me;reloadMe:()=>void};
 const Ctx=createContext<PortalCtx|null>(null);
 export function usePortal(){
  const c=useContext(Ctx);
@@ -117,25 +92,21 @@ export function usePortal(){
  return c;
 }
 const NAV=[
- {href:'/portal',label:'Início'},
- {href:'/portal/cadastros',label:'Cadastros'},
- {href:'/portal/notificacoes',label:'Notificações'},
+ {href:'/portal',label:'Novo pedido'},
+ {href:'/portal/pedidos',label:'Meus pedidos'},
  {href:'/portal/conta',label:'Conta'},
 ];
 
 export function PortalShell({title,intro,actions,children}:{title:string;intro?:ReactNode;actions?:ReactNode;children:ReactNode}){
  const pathname=usePathname();
  const me=usePortalLoad<Me>('me');
- // Contagem de avisos não lidos para a navegação (falha aqui não impede a tela).
- const notices=usePortalLoad<Notice[]>('notifications');
- const unread=notices.data?.filter(n=>!n.read).length??0;
  const [leaving,setLeaving]=useState(false);
  async function sair(){
   setLeaving(true);
   try{await portalPost('auth/logout',{},{redirect:false});}catch{/* a sessão é apagada no servidor; segue para a entrada */}
   window.location.replace(ENTRAR);
  }
- const user=me.data?.user,client=me.data?.client;
+ const user=me.data?.user,org=me.data?.org;
  return <div className="portal">
   <a className="ps-skip" href="#conteudo">Ir para o conteúdo</a>
   <header className="ps-bar">
@@ -146,13 +117,10 @@ export function PortalShell({title,intro,actions,children}:{title:string;intro?:
      <span>Portal do cliente</span>
     </Link>
     <nav className="ps-nav" aria-label="Portal">
-     {NAV.map(n=><Link key={n.href} href={n.href} aria-current={pathname===n.href?'page':undefined}>
-      {n.label}
-      {n.href==='/portal/notificacoes'&&!!unread&&<><span className="ps-count" aria-hidden="true">{unread}</span><span className="p-sr">({unread} não lidos)</span></>}
-     </Link>)}
+     {NAV.map(n=><Link key={n.href} href={n.href} aria-current={pathname===n.href?'page':undefined}>{n.label}</Link>)}
     </nav>
     <div className="ps-who">
-     {user&&client&&<div className="ps-who-text"><b>{client.name}</b><span>{user.name}, {ROLE_LABEL[user.role]}</span></div>}
+     {user&&org&&<div className="ps-who-text"><b>{org.name}</b><span>{user.name}</span></div>}
      <button type="button" className="ps-out" onClick={sair} disabled={leaving}>{leaving?'Saindo…':'Sair'}</button>
     </div>
    </div>
@@ -164,7 +132,7 @@ export function PortalShell({title,intro,actions,children}:{title:string;intro?:
    </div>
    {me.loading&&<div className="p-card"><Loading/></div>}
    {!me.loading&&me.error&&<div className="p-card"><ErrorState message={me.error} onRetry={me.reload}/></div>}
-   {me.data&&<Ctx.Provider value={{me:me.data,reloadMe:me.reload,notices}}>{children}</Ctx.Provider>}
+   {me.data&&<Ctx.Provider value={{me:me.data,reloadMe:me.reload}}>{children}</Ctx.Provider>}
   </main>
  </div>;
 }
@@ -178,7 +146,7 @@ export function AccessFrame({children}:{children:ReactNode}){
     <img src="/logo-white.svg" alt="OceanPact" width={90} height={44}/>
     <div>
      <h1>Portal do cliente</h1>
-     <p>Embarcações, documentos e avisos da sua empresa na Base Açu, em um só lugar.</p>
+     <p>Peça o berço para a sua embarcação na Base Açu, veja a agenda livre e acompanhe a proposta.</p>
     </div>
     <small>Dúvidas sobre o acesso: fale com o Comercial da Nautilus.</small>
    </aside>
