@@ -28,7 +28,7 @@ function Panel({title,subtitle,action,children}:{title:string,subtitle?:string,a
  return <section className="n-panel"><div className="panel-heading"><div><h2>{title}</h2>{subtitle&&<p>{subtitle}</p>}</div>{action}</div>{children}</section>;
 }
 
-export default function CommercialClients({refreshKey,lead}:{refreshKey:number,lead:boolean}){
+export default function CommercialClients({refreshKey,lead=false}:{refreshKey:number,lead?:boolean}){
  const [list,setList]=useState<R[]|null>(null),[detail,setDetail]=useState<R|null>(null),[orgId,setOrgId]=useState<string|null>(null),[terms,setTerms]=useState<R|null>(null),[error,setError]=useState('');
  const [modal,setModal]=useState<Modal>(null),[form,setForm]=useState<R>({}),[saving,setSaving]=useState(false),[formError,setFormError]=useState(''),[link,setLink]=useState<ManualLink|null>(null);
  const set=(k:string,v:unknown)=>setForm(f=>({...f,[k]:v}));

@@ -1,9 +1,14 @@
 -- NAUTILUS · Portal do cliente enxuto: reserva de berços. Clientes e usuários do portal, embarcações,
--- berços, bloqueios, serviços, pedidos e ocupação. Acessos internos do Comercial e do Berço.
+-- berços, bloqueios, serviços, pedidos e ocupação. Acesso interno único do Comercial ('comercial').
 SET LOCAL lock_timeout='15s';
 
 ALTER TABLE members DROP CONSTRAINT IF EXISTS member_capabilities;
-ALTER TABLE members ADD CONSTRAINT member_capabilities CHECK (capabilities <@ ARRAY['abastecimento','planejamento','operacao','manutencao','cadastros','acompanhamento','financeiro','ferramentaria','avaliacoes','comercial','comercial_resp','berco']::text[]);
+-- Sobras do M1: quem tinha 'comercial_resp' passa a ter 'comercial' (sem repetir); 'comercial_resp' e 'berco' saem de todos.
+UPDATE members SET capabilities=array_remove(array_remove(
+  CASE WHEN 'comercial_resp'=ANY(capabilities) AND NOT 'comercial'=ANY(capabilities) THEN array_append(capabilities,'comercial') ELSE capabilities END,
+  'comercial_resp'),'berco')
+ WHERE capabilities && ARRAY['comercial_resp','berco']::text[];
+ALTER TABLE members ADD CONSTRAINT member_capabilities CHECK (capabilities <@ ARRAY['abastecimento','planejamento','operacao','manutencao','cadastros','acompanhamento','financeiro','ferramentaria','avaliacoes','comercial']::text[]);
 
 
 -- Portal enxuto: reserva de berços. Clientes, usuários, embarcações, berços, serviços, pedidos e ocupação.

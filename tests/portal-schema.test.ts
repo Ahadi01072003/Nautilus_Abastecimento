@@ -91,10 +91,32 @@ test('migração roda duas vezes sem erro',async()=>{
  await db.run(sql);
 });
 
-test('membro aceita os acessos do Comercial',async()=>{
+test('membro aceita o acesso comercial; comercial_resp e berco (sobras do M1) são recusados',async()=>{
  const m=await addMember(db,'operator');
- await db.run("UPDATE members SET capabilities='{comercial,comercial_resp,berco}' WHERE id=?",m.id);
+ await db.run("UPDATE members SET capabilities='{comercial,planejamento}' WHERE id=?",m.id);
  assert.equal(await code(db.run("UPDATE members SET capabilities='{vendas}' WHERE id=?",m.id)),'23514');
+ assert.equal(await code(db.run("UPDATE members SET capabilities='{comercial_resp}' WHERE id=?",m.id)),'23514');
+ assert.equal(await code(db.run("UPDATE members SET capabilities='{berco}' WHERE id=?",m.id)),'23514');
+});
+
+test('0036 converte comercial_resp em comercial (sem repetir) e tira comercial_resp e berco de todos',async()=>{
+ // Banco que ainda tem os acessos do M1: sem a CHECK nova, como antes da 0036 reescrita.
+ const resp=await addMember(db,'operator'),both=await addMember(db,'operator'),berco=await addMember(db,'planner'),plain=await addMember(db,'operator');
+ await db.run('ALTER TABLE members DROP CONSTRAINT member_capabilities');
+ await db.run("UPDATE members SET capabilities='{operacao,comercial_resp,berco}' WHERE id=?",resp.id);
+ await db.run("UPDATE members SET capabilities='{comercial,comercial_resp}' WHERE id=?",both.id);
+ await db.run("UPDATE members SET capabilities='{berco,planejamento}' WHERE id=?",berco.id);
+ await db.run("UPDATE members SET capabilities='{financeiro}' WHERE id=?",plain.id);
+ await db.run(readFileSync(join(import.meta.dirname,'..','db','migrations','0036_portal_fundacao.sql'),'utf8'));
+ const caps=async(id:string)=>(await db.first<{capabilities:string[]}>('SELECT capabilities FROM members WHERE id=?',id))!.capabilities;
+ assert.deepEqual(await caps(resp.id),['operacao','comercial']);
+ assert.deepEqual(await caps(both.id),['comercial']);
+ assert.deepEqual(await caps(berco.id),['planejamento']);
+ assert.deepEqual(await caps(plain.id),['financeiro']);
+ const left=await db.first<{n:number}>("SELECT count(*)::int n FROM members WHERE capabilities && ARRAY['comercial_resp','berco']::text[]");
+ assert.equal(left!.n,0);
+ // A CHECK voltou, já sem as sobras.
+ assert.equal(await code(db.run("UPDATE members SET capabilities='{comercial_resp}' WHERE id=?",plain.id)),'23514');
 });
 
 test('dois confirmando o mesmo berço ao mesmo tempo: um passa, o outro recebe 23P01 (sem deadlock)',async()=>{

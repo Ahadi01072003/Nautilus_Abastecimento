@@ -4,8 +4,8 @@ import {db} from './db';
 /** Perfil do usuário: define o módulo principal. O gestor tem todos os módulos. */
 export type Profile='fueler'|'planner'|'operator'|'maintainer'|'almoxarife'|'manager';
 /** Acessos adicionais (outros módulos), acumuláveis com o módulo principal do perfil. */
-export type Capability='abastecimento'|'planejamento'|'operacao'|'manutencao'|'cadastros'|'acompanhamento'|'financeiro'|'ferramentaria'|'comercial'|'comercial_resp'|'berco';
-export const capabilities:Capability[]=['abastecimento','planejamento','operacao','manutencao','cadastros','acompanhamento','financeiro','ferramentaria','comercial','comercial_resp','berco'];
+export type Capability='abastecimento'|'planejamento'|'operacao'|'manutencao'|'cadastros'|'acompanhamento'|'financeiro'|'ferramentaria'|'comercial';
+export const capabilities:Capability[]=['abastecimento','planejamento','operacao','manutencao','cadastros','acompanhamento','financeiro','ferramentaria','comercial'];
 export type Member={id:string;profile:Profile;active?:number|boolean;name:string;capabilities?:string[];[key:string]:unknown};
 export const profiles:Profile[]=['fueler','planner','operator','maintainer','almoxarife','manager'];
 /** Módulo principal concedido por cada perfil (não precisa ser marcado nos acessos adicionais). */
@@ -49,9 +49,8 @@ export const maintenanceModules=['man-painel','man-criterios','man-corretivas','
 export const toolsModules=['fer-painel','fer-inventario','fer-movimentar','fer-emprestimos','fer-cadastros'];
 export const commercialModules=['com-clientes'];
 export const financeModules=['fin-painel','fin-solicitacoes','fin-tarifas','fin-config'];
-/** Comercial: gestor, Comercial ou Responsável Comercial. O acesso Berço não abre telas no M1. */
-export function canCommercial(a:Member){return has(a,'comercial')||has(a,'comercial_resp');}
-export function isCommercialLead(a:Member){return has(a,'comercial_resp');}
+/** Comercial: gestor ou quem tem o acesso `comercial` (acesso único: pedidos, berços, serviços e clientes do portal). */
+export function canCommercial(a:Member){return has(a,'comercial');}
 /** Telas liberadas: o módulo principal do perfil e os módulos dos acessos adicionais (o gestor vê
  * todos). O servidor revalida cada consulta e comando. */
 export function modules(a:Member){

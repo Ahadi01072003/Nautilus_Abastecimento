@@ -50,7 +50,7 @@ test('lista fixa de rotas do Comercial',()=>{
 
 test('sem o acesso comercial: 403 em toda rota; rota desconhecida: 404',async()=>{
  const op=await addMember(db,'operator'),planner=await addMember(db,'planner');
- await db.run('UPDATE members SET capabilities=? WHERE id=?',['comercial_resp','berco','planejamento'],planner.id);
+ await db.run('UPDATE members SET capabilities=? WHERE id=?',['planejamento','acompanhamento'],planner.id);
  for(const m of [op,planner]){
   for(const path of COMMERCIAL_ROUTES.GET)await rejects(g(path,m),403);
   for(const path of COMMERCIAL_ROUTES.POST)await rejects(mut(path,{},m),403);
