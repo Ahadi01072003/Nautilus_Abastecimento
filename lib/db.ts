@@ -12,7 +12,7 @@ export type Executor={
 export type Database=Executor&{tx<T>(fn:(tx:Executor)=>Promise<T>):Promise<T>};
 
 type Env={DATABASE_URL?:string;DATABASE_USER?:string;DATABASE_PASSWORD?:string;NAUTILUS_AMBIENTE?:string;VERCEL_GIT_COMMIT_REF?:string;
- RESEND_API_KEY?:string;EMAIL_FROM?:string;EMAIL_ENABLED?:string;CRON_SECRET?:string;DEFAULT_PASSWORD?:string;APP_URL?:string};
+ RESEND_API_KEY?:string;EMAIL_FROM?:string;EMAIL_ENABLED?:string;CRON_SECRET?:string;DEFAULT_PASSWORD?:string;APP_URL?:string;PORTAL_TOTP_KEY?:string};
 export function env(){
  return process.env as Env;
 }
