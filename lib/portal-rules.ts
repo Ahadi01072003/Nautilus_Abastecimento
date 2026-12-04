@@ -77,14 +77,14 @@ function sealKey():Buffer{
 }
 const b64=(b:Buffer)=>b.toString('base64url');
 export function sealSecret(plain:string):string{
- const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',sealKey(),iv);
+ const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',sealKey(),iv,{authTagLength:16});
  const ct=Buffer.concat([c.update(plain,'utf8'),c.final()]);
  return `v1.${b64(iv)}.${b64(c.getAuthTag())}.${b64(ct)}`;
 }
 export function openSecret(sealed:string):string{
  const [v,iv,tag,ct,...rest]=String(sealed).split('.');
  if(v!=='v1'||!iv||!tag||!ct||rest.length)throw new AppError('Segredo do autenticador ilegível.',500);
- const d=crypto.createDecipheriv('aes-256-gcm',sealKey(),Buffer.from(iv,'base64url'));
+ const d=crypto.createDecipheriv('aes-256-gcm',sealKey(),Buffer.from(iv,'base64url'),{authTagLength:16});
  d.setAuthTag(Buffer.from(tag,'base64url'));
  return Buffer.concat([d.update(Buffer.from(ct,'base64url')),d.final()]).toString('utf8');
 }
