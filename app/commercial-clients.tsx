@@ -34,7 +34,7 @@ export default function CommercialClients({refreshKey,lead}:{refreshKey:number,l
  const refresh=useCallback(async()=>{
   try{
    setList(await load<R[]>('commercial/clients'));
-   if(orgId){setDetail(await load<R>('commercial/client?org='+encodeURIComponent(orgId)).catch(()=>null));setTerms(await load<R>('commercial/terms'))}
+   if(orgId){setDetail(await load<R>('commercial/client?org='+encodeURIComponent(orgId)));setTerms(await load<R>('commercial/terms'))}
    setError('');
   }catch(e){setError((e as Error).message)}
  },[orgId]);
@@ -85,7 +85,7 @@ export default function CommercialClients({refreshKey,lead}:{refreshKey:number,l
  function it(m:Modal,n:string){return m?.item?`${n} · edição`:n}
 
  return <>
-  {error&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{error}</div>}
+  {error&&!(orgId&&!c)&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{error}</div>}
   {!orgId&&<Panel title="Clientes do portal" subtitle="Organizações cliente cadastradas e a situação do portal de cada uma.">
    {list.length?<div className="table-scroll"><Table><TableHeader><TableRow><TableHead>Cliente</TableHead><TableHead>Portal</TableHead><TableHead>Usuários</TableHead><TableHead>Ações</TableHead></TableRow></TableHeader><TableBody>
     {list.map(o=><TableRow key={o.org_id}><TableCell><b>{o.name}</b> <small>{o.acronym}</small></TableCell><TableCell>{statusBadge(o.portal_status)}</TableCell><TableCell>{o.users}</TableCell>
@@ -99,7 +99,7 @@ export default function CommercialClients({refreshKey,lead}:{refreshKey:number,l
    </TableBody></Table></div>:<Empty icon={Building2} title="Nenhum cliente cadastrado" description="Cadastre organizações da categoria Cliente em Cadastros gerais."/>}
   </Panel>}
 
-  {orgId&&!c&&<Skeleton className="h-64 rounded-xl"/>}
+  {orgId&&!c&&(error?<div className="error-panel"><AlertTriangle/><h2>Não foi possível abrir o cliente</h2><p>{error}</p><div className="row-actions" style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"center"}}><Button onClick={()=>void refresh()}>Tentar novamente</Button><Button variant="outline" onClick={()=>{setOrgId(null);setDetail(null);setError('')}}><ArrowLeft size={15}/> Voltar à lista</Button></div></div>:<Skeleton className="h-64 rounded-xl"/>)}
   {orgId&&c&&<>
    <div className="header-actions"><Button variant="outline" onClick={()=>{setOrgId(null);setDetail(null)}}><ArrowLeft size={15}/> Voltar à lista</Button></div>
    <Panel title={c.name} subtitle={`${c.acronym} · criado por ${c.created_by_name||'—'} em ${fmt(c.created_at)}${c.approved_at?` · aprovado por ${c.approved_by_name} em ${fmt(c.approved_at)}`:''}`} action={<div className="row-actions" style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>{statusBadge(c.status)}
@@ -165,7 +165,7 @@ export default function CommercialClients({refreshKey,lead}:{refreshKey:number,l
    </div>{formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}<div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setModal(null)} disabled={saving}>Voltar</Button><Button type="submit" className="primary-action" disabled={saving}>{saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:{invite:'Gerar convite',reinvite:'Gerar convite',resetMfa:'Redefinir',suspend:'Suspender',terms:'Publicar'}[modal?.kind||'']||'Salvar'}</Button></div></form>
   </DialogContent></Dialog>
 
-  <Dialog open={link!==null} onOpenChange={v=>{if(!v)setLink(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Mail size={16}/> CONVITE</div><DialogTitle>Link do convite</DialogTitle><DialogDescription>Este cliente não tem e-mail disponível; entregue o link manualmente.</DialogDescription></DialogHeader>
+  <Dialog open={link!==null} onOpenChange={v=>{if(!v)setLink(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Mail size={16}/> CONVITE</div><DialogTitle>Link do convite</DialogTitle><DialogDescription>Não foi possível enviar o e-mail; entregue o link manualmente.</DialogDescription></DialogHeader>
    <div className="notice warn"><AlertTriangle size={17}/><span>Entregue este link só ao próprio usuário. Ele vale 7 dias e uma única vez.</span></div>
    <Input readOnly aria-label="Link do convite" value={link||''} onFocus={e=>e.currentTarget.select()}/>
    <div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setLink(null)}>Fechar</Button><Button type="button" className="primary-action" onClick={()=>void copy()}><Copy size={16}/> Copiar</Button></div>
