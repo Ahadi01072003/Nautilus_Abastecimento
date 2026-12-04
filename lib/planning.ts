@@ -499,6 +499,25 @@ export async function createRequirements(tx:Executor,workOrderId:string,plan:Pla
  return n;
 }
 
+/** Miolo do lançamento, dentro da transação do chamador: cria a OS (com `number`, usa o número já reservado),
+ * congela o rascunho, confirma as reservas, cria as etapas e os checklists. Quem chama confere permissão e versão. */
+export async function launchDraft(tx:Executor,a:Member,planId:string,key:string,number?:number):Promise<{workOrderId:string;number:number}>{
+ const plan=await loadPlan(planId,tx);
+ if(!plan)throw new AppError('Planejamento não encontrado.',404);
+ if(plan.status!=='draft')throw new AppError('Este planejamento não é um rascunho.',409);
+ const wid=id(),t=now();
+ const w=await tx.first("INSERT INTO work_orders(id,number,current_plan_id,original_plan_id,activity_type_id,org_id,location_id,planned_start,planned_end,launched_at,launched_by,launched_by_name,title,code) VALUES(?,coalesce(?::int,nextval('work_order_number_seq')),?,?,?,?,?,?,?,?,?,?,?,?) RETURNING number",wid,number??null,plan.id,plan.id,plan.activity_type_id,plan.org_id,plan.location_id,plan.planned_start,plan.planned_end,t,a.id,a.name,plan.free?plan.title:null,plan.code||null);
+ await tx.run("UPDATE plans SET status='launched',work_order_id=?,launch_key=?,launched_at=?,launched_by=?,updated_at=?,version=version+1 WHERE id=?",wid,key,t,a.id,t,plan.id);
+ // Promove as reservas provisórias (o banco revalida conflito e condição técnica).
+ await tx.run("UPDATE reservations SET status='confirmada' WHERE plan_id=? AND status='provisoria'",plan.id);
+ for(const s of plan.steps.filter(x=>x.included))await tx.run('INSERT INTO os_steps(id,work_order_id,step_key,plan_step_id) VALUES(?,?,?,?)',id(),wid,s.step_key,s.id);
+ const required=await createRequirements(tx,wid,plan);
+ // Rascunho ligado a uma solicitação de recobrável autorizada: a solicitação passa a "Em execução".
+ await onPlanLaunched(tx,a,plan.id,wid);
+ await audit(tx,a,'Planejamento: OS lançada',wid,{number:w!.number,planId:plan.id,steps:plan.steps.filter(x=>x.included).length,reservations:plan.steps.flatMap(s=>s.equipment_ids).length,checklists:required});
+ return {workOrderId:wid,number:w!.number as number};
+}
+
 /** Libera as reservas ativas do planejamento (rascunho descartado, gestor, cancelamento). */
 async function releaseAll(tx:Executor,planId:string,reason:string,statuses=['provisoria']){
  return tx.run(`UPDATE reservations SET status='liberada',released_at=?,release_reason=? WHERE plan_id=? AND status = ANY(?::text[])`,now(),reason,planId,statuses);
@@ -542,17 +561,7 @@ export async function planningMutate(path:string,b:Row,member:Member){
    const locked=await tx.first('SELECT status,version FROM plans WHERE id=? FOR UPDATE',plan.id);
    if(locked!.status!=='draft'){const w=await tx.first('SELECT w.id,w.number FROM work_orders w JOIN plans p ON p.work_order_id=w.id WHERE p.id=?',plan.id);return {workOrderId:w!.id,number:w!.number,repeated:true};}
    if(locked!.version!==plan.version)throw new AppError('O rascunho mudou desde a sua revisão. Revise novamente antes de lançar.',409);
-   const wid=id(),t=now();
-   const w=await tx.first('INSERT INTO work_orders(id,current_plan_id,original_plan_id,activity_type_id,org_id,location_id,planned_start,planned_end,launched_at,launched_by,launched_by_name,title,code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING number',wid,plan.id,plan.id,plan.activity_type_id,plan.org_id,plan.location_id,plan.planned_start,plan.planned_end,t,a.id,a.name,plan.free?plan.title:null,plan.code||null);
-   await tx.run("UPDATE plans SET status='launched',work_order_id=?,launch_key=?,launched_at=?,launched_by=?,updated_at=?,version=version+1 WHERE id=?",wid,key,t,a.id,t,plan.id);
-   // Promove as reservas provisórias (o banco revalida conflito e condição técnica).
-   await tx.run("UPDATE reservations SET status='confirmada' WHERE plan_id=? AND status='provisoria'",plan.id);
-   for(const s of plan.steps.filter(x=>x.included))await tx.run('INSERT INTO os_steps(id,work_order_id,step_key,plan_step_id) VALUES(?,?,?,?)',id(),wid,s.step_key,s.id);
-   const required=await createRequirements(tx,wid,plan);
-   // Rascunho ligado a uma solicitação de recobrável autorizada: a solicitação passa a "Em execução".
-   await onPlanLaunched(tx,a,plan.id,wid);
-   await audit(tx,a,'Planejamento: OS lançada',wid,{number:w!.number,planId:plan.id,steps:plan.steps.filter(x=>x.included).length,reservations:plan.steps.flatMap(s=>s.equipment_ids).length,checklists:required});
-   return {workOrderId:wid,number:w!.number as number};
+   return launchDraft(tx,a,plan.id,key);
   });
   return {...result,message:`${osNumber(result.number)} lançada e disponível na Operação.`};
  }
