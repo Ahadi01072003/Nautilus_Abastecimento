@@ -1,7 +1,7 @@
 'use client';
 // Conta: dados do usuário, troca de senha, método de confirmação do acesso (e-mail ou app) e condições gerais,
 // com o aceite pelo Aprovador.
-import {useEffect,useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {Alert,Empty,ErrorState,Loading,PASSWORD_HINT,PortalShell,ROLE_LABEL,errorText,portalPost,usePortal,usePortalLoad} from '../portal-kit';
 import {TotpEnroll,type TotpSetup} from '../totp';
 
@@ -58,7 +58,7 @@ function PasswordCard(){
  return <section className="p-card" aria-labelledby="a-senha">
   <div className="p-card-head"><div><h2 id="a-senha">Senha</h2><p>Ao trocar, as outras sessões abertas com a sua conta são encerradas.</p></div></div>
   <form className="p-form" onSubmit={submit}>
-   <div aria-live="polite">{ok&&<Alert kind="ok">Senha alterada.</Alert>}</div>
+   {ok&&<Alert kind="ok">Senha alterada.</Alert>}
    {error&&<Alert kind="error">{error}</Alert>}
    <input type="email" value={me.user.email} autoComplete="username" readOnly hidden/>
    <label className="p-field"><span>Senha atual</span><input className="p-input" type="password" value={current} onChange={e=>setCurrent(e.target.value)} autoComplete="current-password" required/></label>
@@ -80,6 +80,9 @@ function MfaCard(){
  const [error,setError]=useState('');
  const [ok,setOk]=useState('');
  const reset=()=>{setMode('idle');setPassword('');setSetup(null);setCode('');setError('');};
+ // Ao abrir o cadastro do app, o foco vai para o título do passo (WCAG 2.4.3).
+ const enrollHeading=useRef<HTMLHeadingElement>(null);
+ useEffect(()=>{if(mode==='enroll')enrollHeading.current?.focus();},[mode]);
 
  async function confirmPassword(ev:FormEvent){
   ev.preventDefault();
@@ -109,7 +112,7 @@ function MfaCard(){
   <div className="p-card-head"><div><h2 id="a-mfa">Confirmação do acesso</h2>
    <p>Depois da senha, o portal pede um código. Hoje: <b>{method==='totp'?'código do app autenticador':'código enviado por e-mail'}</b>.</p></div></div>
   <div className="p-form">
-   <div aria-live="polite">{ok&&<Alert kind="ok">{ok}</Alert>}</div>
+   {ok&&<Alert kind="ok">{ok}</Alert>}
    {error&&<Alert kind="error">{error}</Alert>}
    {mode==='idle'&&<div><button type="button" className="p-btn p-btn-line" onClick={()=>{setOk('');setMode('password');}}>
     {method==='totp'?'Voltar ao código por e-mail':'Usar app autenticador'}</button></div>}
@@ -123,7 +126,8 @@ function MfaCard(){
      <button type="button" className="p-btn p-btn-quiet" onClick={reset} disabled={busy}>Cancelar</button>
     </div>
    </form>}
-   {mode==='enroll'&&setup&&<form className="p-form" onSubmit={confirmCode}>
+   {mode==='enroll'&&setup&&<form className="p-form" onSubmit={confirmCode} aria-labelledby="a-mfa-cadastro">
+    <h3 id="a-mfa-cadastro" ref={enrollHeading} tabIndex={-1}>Cadastre o app autenticador</h3>
     <TotpEnroll setup={setup}/>
     <label className="p-field"><span>Código de 6 dígitos</span>
      <input className="p-input p-code" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,'').slice(0,6))} inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required/>
@@ -165,7 +169,7 @@ function TermsCard(){
   {terms.data&&version===null&&<Empty>Nenhuma condição geral publicada pela Nautilus.</Empty>}
   {terms.data&&version!==null&&<>
    <pre className="a-terms" tabIndex={0} aria-label={`Texto das condições gerais, versão ${version}`}>{terms.data.body}</pre>
-   <div aria-live="polite">{ok&&<Alert kind="ok">Condições gerais aceitas em nome de {me.client.name}.</Alert>}</div>
+   {ok&&<Alert kind="ok">Condições gerais aceitas em nome de {me.client.name}.</Alert>}
    {error&&<Alert kind="error">{error}</Alert>}
    {!accepted&&(me.user.role==='aprovador'
     ?<div className="p-actions"><button type="button" className="p-btn p-btn-main" onClick={accept} disabled={busy}>{busy?'Registrando…':`Aceitar as condições gerais (versão ${version})`}</button>

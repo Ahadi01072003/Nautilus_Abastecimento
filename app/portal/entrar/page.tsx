@@ -3,7 +3,7 @@
 // (código por e-mail, código do app ou cadastro do app com o QR code).
 import Link from 'next/link';
 import {useRouter,useSearchParams} from 'next/navigation';
-import {Suspense,useState,type FormEvent} from 'react';
+import {Suspense,useEffect,useRef,useState,type FormEvent} from 'react';
 import {AccessFrame,Alert,PortalError,errorText,portalPost} from '../portal-kit';
 import {TotpEnroll,type TotpSetup} from '../totp';
 
@@ -25,15 +25,21 @@ function Entrar(){
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [notice,setNotice]=useState('');
+ // aria-invalid só para código recusado pelo servidor (400), nunca para falha de rede ou sessão.
+ const [codeInvalid,setCodeInvalid]=useState(false);
+ // Ao trocar de passo, o foco vai para o título do passo novo (WCAG 2.4.3).
+ const heading=useRef<HTMLHeadingElement>(null);
+ const shownStep=useRef<Step>(step);
+ useEffect(()=>{if(shownStep.current!==step){shownStep.current=step;heading.current?.focus();}},[step]);
 
  /** Sessão pendente encerrada (expirou, bloqueou ou atingiu o limite de códigos): volta ao começo com a mensagem. */
  function restart(message:string){
-  setStep('login');setCode('');setSentTo('');setSetup(null);setNotice('');setError(message);
+  setStep('login');setCode('');setSentTo('');setSetup(null);setNotice('');setCodeInvalid(false);setError(message);
  }
  function fail(e:unknown,opts:{sending?:boolean}={}){
   const status=e instanceof PortalError?e.status:0;
   if(status===401||status===423||(opts.sending&&status===429))restart(errorText(e));
-  else setError(errorText(e));
+  else{setError(errorText(e));setCodeInvalid(status===400);}
  }
 
  async function sendCode(){
@@ -59,7 +65,7 @@ function Entrar(){
   catch(e){setError(errorText(e));}
   finally{setBusy(false);}
   if(!next)return;
-  setPassword('');setCode('');setStep(next);
+  setPassword('');setCode('');setCodeInvalid(false);setStep(next);
   if(next==='mfa_email')await sendCode();
   if(next==='totp_enroll')await startEnroll();
  }
@@ -76,13 +82,13 @@ function Entrar(){
 
  const codeField=<label className="p-field">
   <span>Código de 6 dígitos</span>
-  <input className="p-input p-code" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,'').slice(0,6))}
-   inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required aria-invalid={!!error||undefined}/>
+  <input className="p-input p-code" value={code} onChange={e=>{setCode(e.target.value.replace(/\D/g,'').slice(0,6));setCodeInvalid(false);}}
+   inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required aria-invalid={codeInvalid||undefined}/>
  </label>;
 
  return <AccessFrame>
   {step==='login'&&<>
-   <header><span className="e-step">Passo 1 de 2</span><h2>Entrar</h2><p>Use o e-mail cadastrado pelo Comercial da Nautilus.</p></header>
+   <header><span className="e-step">Passo 1 de 2</span><h2 ref={heading} tabIndex={-1}>Entrar</h2><p>Use o e-mail cadastrado pelo Comercial da Nautilus.</p></header>
    {error&&<Alert kind="error">{error}</Alert>}
    <form className="p-form" onSubmit={login}>
     <label className="p-field"><span>E-mail</span>
@@ -97,7 +103,7 @@ function Entrar(){
   </>}
 
   {step==='mfa_email'&&<>
-   <header><span className="e-step">Passo 2 de 2</span><h2>Confirme o acesso</h2>
+   <header><span className="e-step">Passo 2 de 2</span><h2 ref={heading} tabIndex={-1}>Confirme o acesso</h2>
     <p>{sentTo?<>Digite o código enviado para <b>{sentTo}</b>.</>:'Enviando o código para o seu e-mail…'}</p></header>
    {error&&<Alert kind="error">{error}</Alert>}
    {notice&&!error&&<Alert kind="ok">{notice}</Alert>}
@@ -112,7 +118,7 @@ function Entrar(){
   </>}
 
   {step==='mfa_totp'&&<>
-   <header><span className="e-step">Passo 2 de 2</span><h2>Confirme o acesso</h2><p>Digite o código que aparece agora no seu app autenticador.</p></header>
+   <header><span className="e-step">Passo 2 de 2</span><h2 ref={heading} tabIndex={-1}>Confirme o acesso</h2><p>Digite o código que aparece agora no seu app autenticador.</p></header>
    {error&&<Alert kind="error">{error}</Alert>}
    <form className="p-form" onSubmit={confirm}>
     {codeField}
@@ -122,7 +128,7 @@ function Entrar(){
   </>}
 
   {step==='totp_enroll'&&<>
-   <header><span className="e-step">Passo 2 de 2</span><h2>Cadastre o app autenticador</h2>
+   <header><span className="e-step">Passo 2 de 2</span><h2 ref={heading} tabIndex={-1}>Cadastre o app autenticador</h2>
     <p>Para proteger a conta, o portal pede um código do app a cada acesso.</p></header>
    {error&&<Alert kind="error">{error}</Alert>}
    {!setup&&busy&&<p className="p-muted" role="status">Gerando o QR code…</p>}

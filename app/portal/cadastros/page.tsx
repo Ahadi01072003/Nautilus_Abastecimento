@@ -38,7 +38,7 @@ function Cadastros(){
      <p>{canEdit?'Mantenha os dados e os documentos em dia para agilizar a atracação.':'Seu perfil vê as embarcações e baixa os documentos, sem alterar.'}</p></div>
     {canEdit&&!creating&&!!vessels.data?.length&&<button type="button" className="p-btn p-btn-main" onClick={()=>{setFlash('');setCreating(true);}}>Nova embarcação</button>}
    </div>
-   <div aria-live="polite">{flash&&<Alert kind="ok">{flash}</Alert>}</div>
+   {flash&&<Alert kind="ok">{flash}</Alert>}
    {creating&&<div className="p-card"><VesselForm onDone={done} onCancel={()=>setCreating(false)} onStale={vessels.reload}/></div>}
    {vessels.loading&&<div className="p-card"><Loading/></div>}
    {!vessels.loading&&vessels.error&&<div className="p-card"><ErrorState message={vessels.error} onRetry={vessels.reload}/></div>}
@@ -137,7 +137,9 @@ function DocRow({doc:d,canEdit,onDone}:{doc:VesselDoc;canEdit:boolean;onDone:(m:
 const num=(s:string)=>{const t=s.trim().replace(',','.');if(!t)return null;const n=Number(t);return Number.isFinite(n)?n:null;};
 const dec=(n:number|undefined)=>n===undefined?'':String(n).replace('.',',');
 
+/** Nova embarcação fica direto sob o h2 da seção (h3); a edição fica dentro do cartão da embarcação (h4). */
 function VesselForm({vessel,onDone,onCancel,onStale}:{vessel?:Vessel;onDone:(m:string)=>void;onCancel:()=>void;onStale:()=>void}){
+ const Title=vessel?'h4':'h3';
  const [f,setF]=useState({
   name:vessel?.name||'',imo:vessel?.imo||'',mmsi:vessel?.mmsi||'',flag:vessel?.flag||'',
   loa:dec(vessel?.loa_m),beam:dec(vessel?.beam_m),draft:dec(vessel?.draft_m),
@@ -157,7 +159,7 @@ function VesselForm({vessel,onDone,onCancel,onStale}:{vessel?:Vessel;onDone:(m:s
  }
  const id=vessel?.id||'nova';
  return <form className="p-form" onSubmit={submit} aria-labelledby={`f-${id}`}>
-  <h4 id={`f-${id}`} className={vessel?'c-form-title':'c-form-title c-form-title-lg'}>{vessel?`Editar ${vessel.name}`:'Nova embarcação'}</h4>
+  <Title id={`f-${id}`} className={vessel?'c-form-title':'c-form-title c-form-title-lg'}>{vessel?`Editar ${vessel.name}`:'Nova embarcação'}</Title>
   {error&&<Alert kind="error"><span>{error}</span>{stale&&<button type="button" className="p-btn p-btn-line p-btn-sm" style={{justifySelf:'start',marginTop:6}} onClick={onStale}>Atualizar a tela</button>}</Alert>}
   <div className="p-fields">
    <label className="p-field p-field-wide"><span>Nome da embarcação</span><input className="p-input" value={f.name} onChange={set('name')} required maxLength={120}/></label>

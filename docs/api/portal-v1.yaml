@@ -154,6 +154,7 @@ paths:
     post:
       tags: [Acesso]
       summary: Confirmar o código recebido por e-mail
+      description: MFA confirmado troca o token da sessão; o novo vem só no Set-Cookie (Max-Age de 12 h) e o anterior deixa de valer.
       requestBody: {$ref: '#/components/requestBodies/Code'}
       responses:
         '200': {$ref: '#/components/responses/Ok'}
@@ -166,8 +167,9 @@ paths:
       tags: [Acesso]
       summary: Gerar o segredo e o QR code do app autenticador
       description: |
-        No primeiro acesso sem e-mail (sessão pendente), sem corpo. Com o MFA já confirmado, exige a senha
-        atual em `{password}`; senha errada ou ausente responde 400.
+        No primeiro acesso sem e-mail (sessão pendente), ou depois de o Comercial redefinir o MFA, sem corpo.
+        Com o MFA já confirmado, exige a senha atual em `{password}`; senha errada ou ausente responde 400 e conta
+        para o bloqueio: no 5º erro, 423 e todas as sessões do usuário são encerradas.
       requestBody:
         required: false
         content:
@@ -191,11 +193,13 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '415': {$ref: '#/components/responses/Error'}
+        '423': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/Error'}
   /auth/totp/confirm:
     post:
       tags: [Acesso]
       summary: Ativar o app autenticador com o primeiro código
+      description: MFA confirmado troca o token da sessão; o novo vem só no Set-Cookie (Max-Age de 12 h) e o anterior deixa de valer.
       requestBody: {$ref: '#/components/requestBodies/Code'}
       responses:
         '200': {$ref: '#/components/responses/Ok'}
@@ -208,6 +212,7 @@ paths:
     post:
       tags: [Acesso]
       summary: Confirmar o acesso com o código do app
+      description: MFA confirmado troca o token da sessão; o novo vem só no Set-Cookie (Max-Age de 12 h) e o anterior deixa de valer.
       requestBody: {$ref: '#/components/requestBodies/Code'}
       responses:
         '200': {$ref: '#/components/responses/Ok'}
@@ -220,7 +225,7 @@ paths:
     post:
       tags: [Acesso]
       summary: Sair
-      description: Encerra a sessão e apaga o cookie (Max-Age=0). Sem limite de requisições.
+      description: Encerra a sessão, apaga o cookie (Max-Age=0) e registra o logout na auditoria. Sem limite de requisições.
       responses:
         '200': {$ref: '#/components/responses/Ok'}
         '403': {$ref: '#/components/responses/Error'}
@@ -306,6 +311,7 @@ paths:
     get:
       tags: [Portal]
       summary: Baixar o arquivo de um documento
+      description: Cada download fica na auditoria (quem, quando e IP), sem o conteúdo.
       parameters:
         - {name: id, in: query, required: true, schema: {type: string}}
       responses:
@@ -485,7 +491,9 @@ paths:
     post:
       tags: [Portal]
       summary: Trocar a senha
-      description: Todos os perfis. Encerra as outras sessões do usuário.
+      description: |
+        Todos os perfis. Encerra as outras sessões do usuário. Senha atual errada responde 400 e conta para o
+        bloqueio (o mesmo do login); no 5º erro, 423 e todas as sessões do usuário são encerradas.
       requestBody:
         required: true
         content:
@@ -499,6 +507,7 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Ok'}
         '400': {$ref: '#/components/responses/Error'}
+        '423': {$ref: '#/components/responses/Error'}
   /account/mfa:
     post:
       tags: [Portal]
@@ -506,6 +515,7 @@ paths:
       description: |
         Todos os perfis. O app é ativado por `auth/totp/start` e `auth/totp/confirm`; `method:'totp'` sem
         o app ativo responde 409. Voltar ao e-mail pede a senha atual, desliga o app e exige envio de e-mail no ambiente.
+        Senha errada conta para o bloqueio (423 no 5º erro, com as sessões encerradas).
       requestBody:
         required: true
         content:

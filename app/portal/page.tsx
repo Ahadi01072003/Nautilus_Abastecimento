@@ -3,6 +3,7 @@
 // O Aprovador vê o aviso para aceitar as condições gerais quando a versão vigente ainda não foi aceita.
 import Link from 'next/link';
 import {Empty,ErrorState,Loading,PortalShell,brDate,usePortal,usePortalLoad} from './portal-kit';
+import {saoPauloDate} from '@/lib/sp-date';
 
 type Due={vesselName:string;docType:string;validUntil:string;status:'vencendo'|'vencido'};
 type Home={documentsDue:Due[];unread:number;vessels:number;projects:number};
@@ -14,12 +15,10 @@ export default function InicioPage(){
  </PortalShell>;
 }
 
-/** Dias entre hoje (no navegador) e a data AAAA-MM-DD; negativo se já passou. */
+/** Dias entre hoje (no calendário de São Paulo, como o servidor) e a data AAAA-MM-DD; negativo se já passou. */
 function daysUntil(iso:string){
- const now=new Date();
- const today=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate());
- const [y,m,d]=iso.split('-').map(Number);
- return Math.round((Date.UTC(y,m-1,d)-today)/86400000);
+ const day=(s:string)=>{const [y,m,d]=s.split('-').map(Number);return Date.UTC(y,m-1,d);};
+ return Math.round((day(iso)-day(saoPauloDate()))/86400000);
 }
 function countdown(doc:Due){
  const n=daysUntil(doc.validUntil);

@@ -1,7 +1,7 @@
 'use client';
 // Definir a senha pelo link recebido por e-mail: convite (primeiro acesso) ou nova senha.
 import Link from 'next/link';
-import {useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {AccessFrame,Alert,Loading,PASSWORD_HINT,errorText,portalPost,usePortalLoad} from './portal-kit';
 
 type Invite={name:string;email:string;orgName:string;purpose:'convite'|'senha'};
@@ -14,6 +14,9 @@ export function DefinirSenha({token,mode}:{token:string;mode:'convite'|'senha'})
  const [error,setError]=useState('');
  const [done,setDone]=useState<string|null>(null);
  const convite=mode==='convite';
+ // Senha definida: o título muda e recebe o foco (WCAG 2.4.3).
+ const heading=useRef<HTMLHeadingElement>(null);
+ useEffect(()=>{if(done)heading.current?.focus();},[done]);
 
  async function submit(ev:FormEvent){
   ev.preventDefault();
@@ -28,7 +31,7 @@ export function DefinirSenha({token,mode}:{token:string;mode:'convite'|'senha'})
  }
 
  return <AccessFrame>
-  {info.error?<header><h2>Link indisponível</h2></header>:<header>
+  {info.error?<header><h2>Link indisponível</h2></header>:done?<header><h2 ref={heading} tabIndex={-1}>Senha definida</h2></header>:<header>
    <h2>{convite?'Crie sua senha':'Defina a nova senha'}</h2>
    <p>{convite?'Você foi convidado para o portal do cliente. Crie uma senha para o primeiro acesso.':'Escolha uma senha nova para entrar no portal.'}</p>
   </header>}
