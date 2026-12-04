@@ -23,9 +23,9 @@ after(async()=>{setPortalMailer(null);await ctx.drop();});
 beforeEach(()=>{mailOn=true;mailFails=false;sent=[];});
 
 const rejects=(promise:Promise<unknown>,status:number,pattern?:RegExp)=>assert.rejects(promise,(e:{status?:number;message:string})=>{assert.equal(e.status,status,e.message);if(pattern)assert.match(e.message,pattern);return true;});
-async function comercial(extra:string[]=[]):Promise<Member>{
+async function comercial():Promise<Member>{
  const m=await addMember(db,'operator');
- await db.run('UPDATE members SET capabilities=? WHERE id=?',['comercial',...extra],m.id);
+ await db.run('UPDATE members SET capabilities=? WHERE id=?',['comercial'],m.id);
  return m;
 }
 const g=(path:string,m:Member,query='')=>commercialGet(path,new URL(`http://x/api/${path}${query}`),m) as Promise<Row&Row[]>;
@@ -134,9 +134,8 @@ test('usuário: link de senha e desativação',async()=>{
 
 type Flow={com:Member;berth:string;service:string;s:{user:{id:string;org_id:string;name:string;email:string};sessionId:string};email:string};
 async function scenario():Promise<Flow>{
- // 'planejamento' só porque o gatilho de auditoria do banco (nautilus_audit_actor_guard) exige esse acesso para
- // 'Planejamento: OS lançada/cancelada'. A spec quer o Comercial confirmando sem ele: pendência no relatório da Task 5.
- const com=await comercial(['planejamento']);
+ // Só `comercial`: confirmar e cancelar não exigem o acesso de planejamento (spec §12.10).
+ const com=await comercial();
  await db.run('UPDATE berths SET active=0');
  const berth=(await mut('commercial/berths/save',{name:'Berço '+(++seq),locationId:loc,active:true},com)).id as string;
  const service=(await mut('commercial/services/save',{name:'Serviço '+(++seq),description:'Desc',hourlyCents:120000,activityTypeId:flow,active:true},com)).id as string;

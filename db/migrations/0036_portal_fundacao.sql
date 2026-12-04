@@ -174,6 +174,34 @@ END $$;
 CREATE OR REPLACE TRIGGER berth_occupancy_guard BEFORE INSERT OR UPDATE ON berth_occupancy
   FOR EACH ROW EXECUTE FUNCTION nautilus_berth_occupancy_guard();
 
+-- Auditoria: o Comercial confirma e cancela pedidos do portal sem o acesso de planejamento (spec §12.10).
+-- Corpo igual ao da 0026, mais a cláusula 'comercial', limitada às duas ações que a confirmação e o cancelamento gravam
+-- (launchDraft: 'Planejamento: OS lançada'; cancelOrderInTx: 'Planejamento: OS cancelada').
+CREATE OR REPLACE FUNCTION nautilus_audit_actor_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM members WHERE id = NEW.author_id AND active = 1 AND (
+      profile = 'manager'
+      OR (NEW.action = 'Senha definida pelo usuário' AND NEW.entity_id = NEW.author_id)
+      OR (profile = 'planner' AND 'abastecimento' = ANY(capabilities) AND NEW.action IN ('Abastecimento agendado','Abastecimento reagendado','Solicitação de abastecimento cancelada'))
+      OR (profile = 'fueler' AND NEW.action = 'Abastecimento registrado')
+      OR ('abastecimento' = ANY(capabilities) AND NEW.action IN ('Abastecimento solicitado','Solicitação de abastecimento cancelada')
+          AND EXISTS (SELECT 1 FROM appointments WHERE id = NEW.entity_id AND requester_id = NEW.author_id))
+      OR ('cadastros' = ANY(capabilities) AND NEW.action LIKE 'Cadastros gerais:%')
+      OR ('planejamento' = ANY(capabilities) AND (NEW.action LIKE 'Fluxo:%' OR NEW.action LIKE 'Planejamento:%'))
+      OR (('cadastros' = ANY(capabilities) OR 'manutencao' = ANY(capabilities)) AND NEW.action = 'Condição técnica: impedimento registrado')
+      OR ('manutencao' = ANY(capabilities) AND (NEW.action = 'Condição técnica: liberação técnica' OR NEW.action LIKE 'Manutenção:%'))
+      OR ('operacao' = ANY(capabilities) AND (NEW.action LIKE 'Operação:%' OR NEW.action = 'Condição técnica: NC crítica' OR NEW.action = 'Manutenção: leitura registrada'))
+      OR ('financeiro' = ANY(capabilities) AND NEW.action LIKE 'Financeiro:%')
+      OR ('ferramentaria' = ANY(capabilities) AND NEW.action LIKE 'Ferramentaria:%')
+      OR ('comercial' = ANY(capabilities) AND NEW.action IN ('Planejamento: OS lançada','Planejamento: OS cancelada'))
+      OR (NEW.action LIKE 'Exportação:%' AND NEW.entity_id IS NOT NULL
+          AND ('planejamento' = ANY(capabilities) OR 'acompanhamento' = ANY(capabilities) OR 'operacao' = ANY(capabilities) OR 'financeiro' = ANY(capabilities) OR 'ferramentaria' = ANY(capabilities)))
+    )) THEN
+    RAISE EXCEPTION 'Auditoria sem autorização';
+  END IF;
+  RETURN NEW;
+END $$;
+
 DO $$ DECLARE f regprocedure; BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = current_schema() AND p.proname LIKE 'nautilus\_%' LOOP

@@ -6,11 +6,14 @@ import {saveBerth,addBlock} from '../lib/berths';
 import {saveService} from '../lib/portal-services';
 import {flowsMutate} from '../lib/flows';
 import {setPortalMailer} from '../lib/portal-mail';
+import {audit} from '../lib/registry';
 import type {Database,Row} from '../lib/db';
 import type {Member} from '../lib/permissions';
 import type {PortalSession} from '../lib/portal-auth';
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database,actor:Member,loc:string,service:string,seq=0;
+/** Comercial com só o acesso `comercial` (sem planejamento): propõe, recusa, confirma e cancela. */
+let com:Member;
 let sA:PortalSession,sB:PortalSession;
 const NOW=Date.parse('2030-01-10T12:00:00Z'); // 09h em São Paulo; horizonte = 2030-04-10T03:00Z
 const WINDOW=/Escolha um período a partir da próxima hora e em até 90 dias\./;
@@ -26,18 +29,20 @@ const berth=async(active=true,location=loc)=>(await saveBerth(db,actor,{name:'Be
 const reset=()=>db.run('UPDATE berths SET active=0');
 const submit=(s:PortalSession,startsAt:string,endsAt:string,extra:Row={})=>submitBooking(db,s,{serviceId:service,vessel:{name:'Barco '+(++seq)},startsAt,endsAt,...extra},NOW);
 const row=(id:string)=>db.first('SELECT * FROM berth_bookings WHERE id=?',id) as Promise<Row>;
-async function propose(id:string,cents=600000){const b=await row(id);return proposeBooking(db,actor,{id,proposedCents:cents,proposalText:'Valor do período.',version:b.version});}
+async function propose(id:string,cents=600000){const b=await row(id);return proposeBooking(db,com,{id,proposedCents:cents,proposalText:'Valor do período.',version:b.version});}
 async function accepted(s:PortalSession,startsAt:string,endsAt:string){
  const {id,osNumber}=await submit(s,startsAt,endsAt);
  await propose(id);
  await answerProposal(db,s,{id,accept:true,proposalVersion:(await row(id)).proposal_version});
  return {id,osNumber};
 }
-const confirm=async(id:string,berthId:string)=>confirmBooking(db,actor,{id,berthId,version:(await row(id)).version});
+const confirm=async(id:string,berthId:string)=>confirmBooking(db,com,{id,berthId,version:(await row(id)).version});
 
 before(async()=>{
  ctx=await freshDatabase();db=ctx.database;
  actor=await addMember(db,'manager');loc=await addLocation(db);
+ com=await addMember(db,'operator');
+ await db.run('UPDATE members SET capabilities=? WHERE id=?',['comercial'],com.id);
  const flow=(await flowsMutate('flows/save',{code:'ATR',name:'Atracação',steps:[
   {key:'atra-0001',name:'Atracação'},
   {key:'desa-0001',name:'Desatracação',dependsOn:['atra-0001']},
@@ -99,7 +104,7 @@ test('listMyBookings não expõe preço antes da proposta',async()=>{
  assert.equal(item.id,r.id);assert.equal(item.os_number,r.osNumber);assert.equal(item.status,'em_validacao');
  for(const k of ['computed_cents','hourly_cents','internal_note'])assert.ok(!(k in item),k);
  assert.equal(item.proposed_cents??null,null);assert.equal(item.proposal_text??'','');
- await proposeBooking(db,actor,{id:r.id,proposedCents:250000,proposalText:'Inclui rebocador.',internalNote:'Desconto de cliente antigo',version:(await row(r.id)).version});
+ await proposeBooking(db,com,{id:r.id,proposedCents:250000,proposalText:'Inclui rebocador.',internalNote:'Desconto de cliente antigo',version:(await row(r.id)).version});
  [item]=await listMyBookings(db,s);
  assert.equal(item.status,'proposta_enviada');assert.equal(Number(item.proposed_cents),250000);assert.equal(item.proposal_text,'Inclui rebocador.');
  for(const k of ['computed_cents','hourly_cents','internal_note'])assert.ok(!(k in item),k);
@@ -148,11 +153,11 @@ test('cliente B não aceita pedido do cliente A (404)',async()=>{
 test('recusa do Comercial exige motivo e só vale em validação',async()=>{
  await reset();await berth();
  const {id}=await submit(sA,'2030-01-24T12:00:00Z','2030-01-24T14:00:00Z');
- await rejects(refuseBooking(db,actor,{id,reason:'',version:0}),400,/Motivo/);
- await refuseBooking(db,actor,{id,reason:'Sem calado',version:0});
+ await rejects(refuseBooking(db,com,{id,reason:'',version:0}),400,/Motivo/);
+ await refuseBooking(db,com,{id,reason:'Sem calado',version:0});
  const b=await row(id);
- assert.equal(b.status,'recusada');assert.equal(b.refuse_reason,'Sem calado');assert.equal(b.closed_by,actor.id);
- await rejects(refuseBooking(db,actor,{id,reason:'De novo',version:b.version}),409,/./);
+ assert.equal(b.status,'recusada');assert.equal(b.refuse_reason,'Sem calado');assert.equal(b.closed_by,com.id);
+ await rejects(refuseBooking(db,com,{id,reason:'De novo',version:b.version}),409,/./);
 });
 
 test('confirmação lança a OS com o número reservado, o local do berço e o período por hora',async()=>{
@@ -167,14 +172,14 @@ test('confirmação lança a OS com o número reservado, o local do berço e o p
  const w=await db.first('SELECT * FROM work_orders WHERE id=?',r.workOrderId);
  assert.equal(w!.number,osNumber);assert.equal(w!.status,'programada');
  assert.equal(w!.planned_start,startsAt);assert.equal(w!.planned_end,endsAt);
- assert.equal(w!.location_id,loc2);assert.equal(w!.org_id,sA.user.org_id);assert.equal(w!.launched_by,actor.id);
+ assert.equal(w!.location_id,loc2);assert.equal(w!.org_id,sA.user.org_id);assert.equal(w!.launched_by,com.id);
  const steps=await db.all('SELECT o.step_key,p.planned_start,p.planned_end FROM os_steps o JOIN plan_steps p ON p.id=o.plan_step_id WHERE o.work_order_id=? ORDER BY p.position',r.workOrderId);
  assert.deepEqual(steps.map(s=>s.step_key),['atra-0001','desa-0001']);
  assert.ok(steps.every(s=>s.planned_start===startsAt&&s.planned_end===endsAt));
  const plan=await db.first('SELECT * FROM plans WHERE work_order_id=?',r.workOrderId);
  assert.equal(plan!.status,'launched');assert.equal(plan!.planned_start,startsAt);assert.equal(plan!.launch_key,'booking:'+id);
  const b=await row(id);
- assert.equal(b.status,'confirmada');assert.equal(b.berth_id,a);assert.equal(b.work_order_id,r.workOrderId);assert.equal(b.confirmed_by,actor.id);
+ assert.equal(b.status,'confirmada');assert.equal(b.berth_id,a);assert.equal(b.work_order_id,r.workOrderId);assert.equal(b.confirmed_by,com.id);
  const occ=await db.first('SELECT * FROM berth_occupancy WHERE booking_id=?',id);
  assert.equal(occ!.berth_id,a);assert.equal(new Date(occ!.starts_at).toISOString(),startsAt);
  assert.equal((await bookingCounts(db)).pending,before-1);
@@ -190,7 +195,7 @@ test('duas confirmações no mesmo berço e período: só uma passa',async()=>{
  const x=await accepted(sA,'2030-01-26T12:00:00Z','2030-01-26T16:00:00Z');
  const y=await accepted(sB,'2030-01-26T14:00:00Z','2030-01-26T18:00:00Z');
  const vx=(await row(x.id)).version,vy=(await row(y.id)).version;
- const results=await Promise.allSettled([confirmBooking(db,actor,{id:x.id,berthId:a,version:vx}),confirmBooking(db,actor,{id:y.id,berthId:a,version:vy})]);
+ const results=await Promise.allSettled([confirmBooking(db,com,{id:x.id,berthId:a,version:vx}),confirmBooking(db,com,{id:y.id,berthId:a,version:vy})]);
  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
  const failed=results.find(r=>r.status==='rejected') as PromiseRejectedResult;
  assert.equal(failed.reason.status,409);assert.match(failed.reason.message,/Berço ocupado no período\./);
@@ -214,7 +219,7 @@ test('berço desativado durante a confirmação: a confirmação espera e respon
  const version=(await row(id)).version;
  // Tx A: desativa o berço e segura o bloqueio da linha sem confirmar.
  const held=await holdTx(db,tx=>tx.run('UPDATE berths SET active=0,version=version+1 WHERE id=?',a));
- const pending=confirmBooking(db,actor,{id,berthId:a,version}).then(()=>null,(e:{status?:number;message:string})=>e);
+ const pending=confirmBooking(db,com,{id,berthId:a,version}).then(()=>null,(e:{status?:number;message:string})=>e);
  await waitForLockWait(db); // a confirmação está parada no bloqueio do berço
  held.release();await held.done;
  const err=await pending;
@@ -229,19 +234,19 @@ test('confirmação de pedido cujo horário já começou dá 409 e não grava na
  const PAST=/O horário do pedido já passou\./;
  // Semeado direto: o envio recusa período passado.
  const old=await seedBooking(db,{startsAt:'2026-01-05T12:00:00Z',endsAt:'2026-01-05T14:00:00Z',status:'aceita',orgId:sA.user.org_id,userId:sA.user.id});
- await rejects(confirmBooking(db,actor,{id:old.id,berthId:a,version:0}),409,PAST);
+ await rejects(confirmBooking(db,com,{id:old.id,berthId:a,version:0}),409,PAST);
  // Com o relógio do teste: início igual a agora já conta como começado; uma hora antes ainda confirma.
  const {id,osNumber}=await accepted(sA,'2030-02-02T12:00:00Z','2030-02-02T14:00:00Z');
  const version=(await row(id)).version;
- await rejects(confirmBooking(db,actor,{id,berthId:a,version},Date.parse('2030-02-02T12:00:00Z')),409,PAST);
- await rejects(confirmBooking(db,actor,{id,berthId:a,version},Date.parse('2030-02-02T13:30:00Z')),409,PAST);
+ await rejects(confirmBooking(db,com,{id,berthId:a,version},Date.parse('2030-02-02T12:00:00Z')),409,PAST);
+ await rejects(confirmBooking(db,com,{id,berthId:a,version},Date.parse('2030-02-02T13:30:00Z')),409,PAST);
  for(const b of [old.id,id]){
   const r=await row(b);
   assert.equal(r.status,'aceita');assert.equal(r.work_order_id,null);assert.equal(r.berth_id,null);
   assert.ok(!await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',b));
  }
  assert.ok(!await db.first('SELECT 1 FROM work_orders WHERE number IN (?,?)',old.osNumber,osNumber));
- await confirmBooking(db,actor,{id,berthId:a,version},Date.parse('2030-02-02T11:00:00Z'));
+ await confirmBooking(db,com,{id,berthId:a,version},Date.parse('2030-02-02T11:00:00Z'));
  assert.equal((await row(id)).status,'confirmada');
 });
 
@@ -249,28 +254,28 @@ test('cancelar confirmado com OS programada cancela a OS e libera o berço; com 
  await reset();const a=await berth();
  const x=await accepted(sA,'2030-01-28T12:00:00Z','2030-01-28T16:00:00Z');
  const {workOrderId}=await confirm(x.id,a);
- await rejects(cancelBooking(db,actor,{id:x.id,reason:'',version:(await row(x.id)).version}),400,/Motivo/);
- await cancelBooking(db,actor,{id:x.id,reason:'Navio atrasou',version:(await row(x.id)).version});
+ await rejects(cancelBooking(db,com,{id:x.id,reason:'',version:(await row(x.id)).version}),400,/Motivo/);
+ await cancelBooking(db,com,{id:x.id,reason:'Navio atrasou',version:(await row(x.id)).version});
  const w=await db.first('SELECT * FROM work_orders WHERE id=?',workOrderId);
  assert.equal(w!.status,'cancelada');assert.equal(w!.cancel_reason,'Navio atrasou');
  assert.ok((await db.all('SELECT status FROM os_steps WHERE work_order_id=?',workOrderId)).every(s=>s.status==='cancelada'));
  assert.ok(!await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',x.id));
  const b=await row(x.id);
- assert.equal(b.status,'cancelada');assert.equal(b.cancel_reason,'Navio atrasou');assert.equal(b.closed_by,actor.id);
+ assert.equal(b.status,'cancelada');assert.equal(b.cancel_reason,'Navio atrasou');assert.equal(b.closed_by,com.id);
  // O berço voltou a ficar livre.
  const y=await accepted(sA,'2030-01-28T12:00:00Z','2030-01-28T16:00:00Z');
  const second=await confirm(y.id,a);
  await db.run("UPDATE work_orders SET status='em_andamento' WHERE id=?",second.workOrderId);
- await rejects(cancelBooking(db,actor,{id:y.id,reason:'Desistiu',version:(await row(y.id)).version}),409,/A OS já começou\. Trate o cancelamento pela Operação\./);
+ await rejects(cancelBooking(db,com,{id:y.id,reason:'Desistiu',version:(await row(y.id)).version}),409,/A OS já começou\. Trate o cancelamento pela Operação\./);
  assert.equal((await row(y.id)).status,'confirmada');
  assert.ok(await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',y.id));
  // Proposta enviada e aceita: só muda a situação.
  const z=await submit(sA,'2030-01-29T12:00:00Z','2030-01-29T13:00:00Z');
  await propose(z.id);
- await cancelBooking(db,actor,{id:z.id,reason:'Cliente desistiu',version:(await row(z.id)).version});
+ await cancelBooking(db,com,{id:z.id,reason:'Cliente desistiu',version:(await row(z.id)).version});
  assert.equal((await row(z.id)).status,'cancelada');
  const v=await submit(sA,'2030-01-29T13:00:00Z','2030-01-29T14:00:00Z');
- await rejects(cancelBooking(db,actor,{id:v.id,reason:'Não',version:0}),409,/./); // em validação: recusar, não cancelar
+ await rejects(cancelBooking(db,com,{id:v.id,reason:'Não',version:0}),409,/./); // em validação: recusar, não cancelar
 });
 
 test('proposta envia e-mail quando o e-mail está disponível',async()=>{
@@ -292,4 +297,13 @@ test('proposta envia e-mail quando o e-mail está disponível',async()=>{
  available=false;
  await sendBookingMail('proposta',r.mail);
  assert.equal(sent.length,1);
+});
+
+test('Comercial sem planejamento só grava as auditorias do pedido (OS lançada e cancelada), nenhuma outra de Planejamento',async()=>{
+ const denied=(action:string)=>assert.rejects(db.tx(tx=>audit(tx,com,action,crypto.randomUUID(),{})),(e:{message:string})=>{assert.match(e.message,/Auditoria sem autorização/);return true;});
+ for(const action of ['Planejamento: rascunho criado','Planejamento: reservas do rascunho liberadas','Planejamento: tipo de atividade trocado','Fluxo: publicado','Operação: etapa iniciada'])await denied(action);
+ // Sem o acesso comercial, nem as duas do pedido.
+ const op=await addMember(db,'operator');
+ await db.run('UPDATE members SET capabilities=? WHERE id=?',[],op.id);
+ await assert.rejects(db.tx(tx=>audit(tx,op,'Planejamento: OS lançada',crypto.randomUUID(),{})),/Auditoria sem autorização/);
 });
