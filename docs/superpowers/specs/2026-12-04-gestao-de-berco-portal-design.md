@@ -1,6 +1,6 @@
 # Gestão de Berço, Portal do Cliente e Contratos: design
 
-Data: 04/12/2026 · Status: **rascunho para aprovação** · Fonte: PDF "Gestão de berço, portal do cliente,
+Data: 04/12/2026 · Status: **aprovado pelo usuário em 04/12/2026** · Fonte: PDF "Gestão de berço, portal do cliente,
 contratos e agendamento terrestre" (44 p.). O resumo estruturado do PDF, com as siglas das 4 partes
 ([A] Análise, [PT] Prompt técnico, [PS] Prompt do site, [PN] Prompt do Nautilus) e as contradições
 C1–C22 e lacunas L1–L37, está no anexo `2026-12-04-gestao-de-berco-portal-requisitos.md`.
