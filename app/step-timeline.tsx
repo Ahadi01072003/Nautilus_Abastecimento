@@ -17,7 +17,7 @@ export default function StepTimeline({steps,selected,onSelect}:{steps:TimelineSt
  const n=steps.length;
  useEffect(()=>{
   const el=box.current;if(!el||typeof ResizeObserver==='undefined')return;
-  const fit=()=>setVertical(el.clientWidth-36<n*MIN_STEP);
+  const fit=()=>setVertical(el.clientWidth-48<n*MIN_STEP);
   fit();const ro=new ResizeObserver(fit);ro.observe(el);return()=>ro.disconnect();
  },[n]);
  // A trilha fica preenchida até a última etapa concluída (ou dispensada) na sequência.
