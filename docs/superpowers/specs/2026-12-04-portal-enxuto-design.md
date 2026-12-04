@@ -162,8 +162,9 @@ Novas:
   observações, horas, valor/hora gravado, valor calculado, valor proposto, texto da proposta, situação, berço
   (só quando confirmado), `work_order_id` (quando confirmado), motivos, versão e carimbos de quem e quando
   em cada passo.
-- `berth_occupancy`: berço, início, fim, origem (pedido confirmado ou bloqueio). Exclusão no banco:
-  `EXCLUDE USING gist (berth_id WITH =, tstzrange(starts_at, ends_at) WITH &&)` (ver decisão 4 da seção 12).
+- `berth_occupancy`: berço, início, fim, origem (pedido confirmado ou bloqueio). Garantia no banco: um
+  gatilho trava a linha do berço (`FOR UPDATE`) e recusa período sobreposto. A extensão `btree_gist`, que a
+  restrição `EXCLUDE` exigiria, não está instalada no Supabase (ver decisão 4 da seção 12).
 
 Sai: `portal_terms`, `portal_mfa_codes`, `client_projects`, `vessel_documents`, `portal_notifications` e
 `portal_audits`. O histórico fica nos carimbos do próprio pedido.
@@ -203,7 +204,7 @@ Cookie de sessão HttpOnly, SameSite=Lax; checagem de origem em todo POST; bloqu
 3. **Um só conjunto de berços.** Todos os berços ativos formam uma única disponibilidade (a Base Açu). Cada
    berço aponta para o seu local, que vira o local da OS. Serviço não filtra berço.
 4. **Uma tabela de ocupação.** Confirmados e bloqueios gravam uma linha em `berth_occupancy` (berço, período,
-   origem) com uma única restrição de exclusão. Assim a regra "nunca sobrepor" vale para os dois casos.
+   origem) com um único gatilho de sobreposição que trava o berço. Assim a regra "nunca sobrepor" vale para os dois casos.
 5. **Desativar berço** com confirmado futuro é recusado ("Há agendamentos confirmados neste berço").
 6. **Revisar proposta.** Em `proposta_enviada`, o Comercial pode **revisar** o valor e o texto. A proposta
    antiga deixa de valer e o cliente vê a nova. Depois de `aceita`, o valor não muda: só cancelar.
