@@ -23,9 +23,10 @@ import {orderDetail,operationMutate,startCheck} from '@/lib/operation';
 import {opsBoard,opsDashboard} from '@/lib/board';
 import {orderWorkbook} from '@/lib/reports';
 import {tvData} from '@/lib/tv';
+import {commercialGet,commercialMutate} from '@/lib/portal-admin';
 import {AppError} from '@/lib/domain';
 import {db,env} from '@/lib/db';
-import {boundedJSON,sameOrigin,rateLimit,bearerMatches,clientKey} from '@/lib/security';
+import {boundedJSON,sameOrigin,rateLimit,bearerMatches,clientKey,ipOf} from '@/lib/security';
 import {SESSION_COOKIE,SESSION_MAX_MS,sessionMember,login,destroySession,changeOwnPassword} from '@/lib/auth';
 import {flushNotifications} from '@/lib/notifications';
 export const dynamic='force-dynamic';
@@ -124,6 +125,7 @@ export async function GET(req:Request){try{
  if(path==='finance/attachment'){await rateLimit(member.id,'read');return await downloadAttachment(member,url.searchParams.get('id')||'');}
  if(path==='tools/loan-file'){await rateLimit(member.id,'read');return await downloadLoanFile(member,url.searchParams.get('id')||'');}
  if(path.startsWith('tools/')){await rateLimit(member.id,'read');return json(await loansGet(path,url,member)??await toolsGet(path,url,member));}
+ if(path.startsWith('commercial/')){await rateLimit(member.id,'read');return json(await commercialGet(path,url,member));}
  if(path==='finance/order-uses'){await rateLimit(member.id,'read');return json(await orderUses(member,url.searchParams.get('os')||''));}
  return json({error:'Página não encontrada.'},404);
 }catch(e){return error(e);}}
@@ -155,6 +157,7 @@ export async function POST(req:Request){try{
  // Fluxos e checklists levam várias etapas/perguntas por envio.
  // Empréstimo, assinatura e devolução levam as duas assinaturas feitas na tela (até 400 KB cada).
  const body=await boundedJSON(req,path==='flows/save'||path==='registry/checklists'||path==='planning/save'||path==='maint/plan'?262144:path==='tools/loans/issue'||path==='tools/loans/sign'||path==='tools/loans/return'?900000:undefined);
+ if(path.startsWith('commercial/'))return json(await commercialMutate(path,body,member,ipOf(req),env().APP_URL||new URL(req.url).origin));
  if(path.startsWith('registry/'))return json(await registryMutate(path,body,member));
  if(path.startsWith('flows/'))return json(await flowsMutate(path,body,member));
  if(path.startsWith('maint/'))return json(await maintenanceMutate(path,body,member));

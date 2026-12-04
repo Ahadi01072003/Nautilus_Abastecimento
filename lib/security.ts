@@ -37,3 +37,7 @@ export async function bearerMatches(received:string|null,secret:string|undefined
  const digest=async(s:string)=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
  const [a,b]=await Promise.all([digest(received.slice(7)),digest(secret)]);let delta=0;for(let i=0;i<a.length;i++)delta|=a[i]^b[i];return delta===0;
 }
+/** Endereço de origem informado pela hospedagem (primeiro valor de x-forwarded-for), ou null. */
+export function ipOf(req:Request):string|null{
+ return (req.headers.get('x-forwarded-for')||'').split(',')[0].trim()||null;
+}
