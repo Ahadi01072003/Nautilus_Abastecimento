@@ -54,7 +54,10 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
  const now=tick+offset;
  const steps=useMemo(()=>{if(!data)return [] as R[];return (data.steps as R[]).map((s):R=>{const p=(data.plan.steps as R[]).find(x=>x.id===s.plan_step_id)!;const iv=(data.intervals as R[]).filter(i=>i.os_step_id===s.id);return {...s,plan:p,intervals:iv}}).sort((a,b)=>a.plan.position-b.plan.position)},[data]);
  // Seleção inicial: a primeira etapa ativa; sem ativa, a primeira não iniciada. null = todas as etapas.
- const sel=selected===undefined?(steps.find(s=>['em_execucao','pausada','bloqueada'].includes(s.status))||steps.find(s=>s.status==='nao_iniciada')||null):steps.find(s=>s.id===selected)||null;
+ // Seleção automática só na primeira carga e gravada: depois de um refresh o quadro "Apontando" não troca
+ // de etapa sozinho (evita tocar em "Iniciar" de outra etapa achando que é a mesma).
+ if(selected===undefined&&steps.length)setSelected((steps.find(s=>['em_execucao','pausada','bloqueada'].includes(s.status))||steps.find(s=>s.status==='nao_iniciada'))?.id??null);
+ const sel=selected?steps.find(s=>s.id===selected)||null:null;
  const tags=useTags(data);
  // Pré-requisitos de início da etapa selecionada (consulta ao servidor).
  useEffect(()=>{if(!sel||sel.status!=='nao_iniciada')return;let alive=true;const sid=sel.id;load<R>('ops/start-check?stepId='+sid).then(r=>{if(alive)setBlockerMap(m=>({...m,[sid]:r.blockers}))}).catch(()=>{});return()=>{alive=false}},[sel?.id,sel?.status,data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -142,7 +145,7 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
      {o.status==='resolvido'?<small className="positive">{o.resolution?<>Resolvido por {o.resolved_by_name} em {fmt(o.resolved_at)}: {o.resolution}</>:<>Encerrado no registro por {o.resolved_by_name}</>}</small>:(o.blocking||o.kind==='impacto')&&can.execute?<button className="text-action" onClick={()=>open('resolve',undefined,o)}>{o.kind==='impacto'?'Registrar solução':'Registrar resolução'}</button>:null}</li>)}</ul>
      :<Empty icon={MessageSquarePlus} title={sel?'Nenhuma ocorrência registrada nesta etapa':'Nenhum apontamento registrado'} description="Ocorrências não alteram o estado. Bloqueios param o tempo efetivo; o prazo continua correndo."/>}</section></TabsContent>
    <TabsContent value="checklists"><Checklists data={data} steps={steps} can={can.execute} onOpen={setChecklist} onRefresh={refresh} complementary={complementary} setComplementary={setComplementary} tags={tags}/></TabsContent>
-   <TabsContent value="history"><section className="n-panel">{data.events.length?<ul className="event-list">{(data.events as R[]).filter(e=>!sel||e.os_step_id===sel.id).map(e=><li key={e.id}><History size={14}/><b>{eventNames[e.kind]}</b><span>{e.os_step_id?name(e.os_step_id):'OS'}</span><small>{fmt(e.occurred_at)} · {e.author_name}{e.detail?.reason?` · ${e.detail.reason}`:''}{e.detail?.equipment?` · ${e.detail.equipment}`:''}</small></li>)}</ul>:<Empty icon={History} title="Sem eventos ainda" description="Início, pausas, bloqueios, término e encerramento aparecem aqui."/>}</section></TabsContent>
+   <TabsContent value="history"><section className="n-panel">{data.events.length?<ul className="event-list">{(data.events as R[]).filter(e=>!sel||!e.os_step_id||e.os_step_id===sel.id).map(e=><li key={e.id}><History size={14}/><b>{eventNames[e.kind]}</b><span>{e.os_step_id?name(e.os_step_id):'OS'}</span><small>{fmt(e.occurred_at)} · {e.author_name}{e.detail?.reason?` · ${e.detail.reason}`:''}{e.detail?.equipment?` · ${e.detail.equipment}`:''}</small></li>)}</ul>:<Empty icon={History} title="Sem eventos ainda" description="Início, pausas, bloqueios, término e encerramento aparecem aqui."/>}</section></TabsContent>
   </Tabs>
   </div>
   <aside className="helm" data-st={order.status} aria-live="polite">
