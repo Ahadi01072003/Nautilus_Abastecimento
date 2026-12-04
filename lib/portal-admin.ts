@@ -9,6 +9,7 @@ import {createInvite,endUserSessions,endOrgSessions,type PortalRole} from './por
 import {portalMailer} from './portal-mail';
 import {normalizeEmail} from './portal-rules';
 import {saveVessel,listVessels,flag,version,type VesselInput} from './vessels';
+import {saoPauloDate} from './sp-date';
 
 const DENIED='Seu acesso não permite esta ação.';
 const STALE='Outra pessoa alterou este cliente. Atualize a tela.';
@@ -25,6 +26,8 @@ const actorOf=(m:Member):AuditActor=>({kind:'membro',id:m.id,name:m.name});
 const role=(v:unknown)=>{if(!ROLES.includes(v as PortalRole))throw new AppError('Perfil de acesso inválido.');return v as PortalRole;};
 const reason=(v:unknown)=>{const s=text(v,300);if(s.length<5)throw new AppError('Informe o motivo (mínimo de 5 caracteres).');return s;};
 const idOf=(v:unknown,label:string)=>{const s=required(v,label,80);return s;};
+/** Base confiável dos links (APP_URL; fora da produção, a origem da requisição). Sem ela, nada é gerado. */
+const linkBase=(origin:string)=>{if(!origin)throw new AppError('Endereço do portal não configurado no servidor (APP_URL). Fale com o suporte.',503);return origin;};
 
 async function loadClient(ex:Executor,orgId:string){
  const c=await ex.first('SELECT org_id,status,suspended_reason,version FROM portal_clients WHERE org_id=?',orgId);
@@ -50,7 +53,7 @@ export async function commercialGet(path:string,url:URL,member:Member):Promise<u
   const [users,projects,vessels,audits]=await Promise.all([
    db().all(`SELECT ${USER_COLS},(password_hash IS NOT NULL) has_password FROM portal_users WHERE org_id=? ORDER BY lower(name)`,orgId),
    db().all('SELECT id,name,cost_center,client_ref,active,created_at FROM client_projects WHERE org_id=? ORDER BY lower(name)',orgId),
-   listVessels(db(),orgId,new Date().toISOString().slice(0,10)),
+   listVessels(db(),orgId,saoPauloDate()),
    db().all('SELECT id,actor_kind,actor_name,entity,entity_id,action,before,after,created_at FROM portal_audits WHERE org_id=? ORDER BY created_at DESC LIMIT 50',orgId),
   ]);
   return {client,users,projects,vessels,audits};
@@ -63,16 +66,20 @@ export async function commercialGet(path:string,url:URL,member:Member):Promise<u
  throw new AppError('Página não encontrada.',404);
 }
 
-async function deliverInvite(ex:Executor,m:Member,u:{id:string;org_id:string;name:string;email:string},token:string,origin:string,ip:string|null){
- const link=`${origin}/portal/convite/${token}`,mailer=portalMailer();
+/** Envia o convite (ou o link de nova senha) por e-mail; sem envio disponível, devolve o link para entrega manual.
+ *  O token nunca vai para a auditoria. */
+async function deliverInvite(ex:Executor,m:Member,u:{id:string;org_id:string;name:string;email:string},token:string,origin:string,ip:string|null,purpose:'convite'|'senha'='convite'){
+ const convite=purpose==='convite',link=`${origin}/portal/${convite?'convite':'senha'}/${token}`,mailer=portalMailer();
  let sent=false;
  if(mailer.available()){
   try{
-   await mailer.send(u.email,'Convite para o portal Nautilus',`Olá, ${u.name}.\n\nVocê foi convidado a acessar o portal Nautilus. Para definir sua senha, acesse:\n${link}\n\nO link vale por 7 dias e pode ser usado uma única vez.`,`portal-convite/${randomUUID()}`);
+   if(convite)await mailer.send(u.email,'Convite para o portal Nautilus',`Olá, ${u.name}.\n\nVocê foi convidado a acessar o portal Nautilus. Para definir sua senha, acesse:\n${link}\n\nO link vale por 7 dias e pode ser usado uma única vez.`,`portal-convite/${randomUUID()}`);
+   else await mailer.send(u.email,'Nova senha do portal Nautilus',`Olá, ${u.name}.\n\nO Comercial da Nautilus gerou um link para você definir uma nova senha do portal:\n${link}\n\nO link vale por 1 hora e pode ser usado uma única vez. Se você não pediu, avise o Comercial.`,`portal-senha/${randomUUID()}`);
    sent=true;
-  }catch{console.error('portal: falha ao enviar o e-mail de convite');}
+  }catch{console.error(convite?'portal: falha ao enviar o e-mail de convite':'portal: falha ao enviar o e-mail de nova senha');}
  }
- await portalAudit(ex,actorOf(m),{orgId:u.org_id,entity:'portal_user',entityId:u.id,action:sent?'Convite enviado por e-mail':'Convite gerado para entrega manual',ip});
+ const action=convite?(sent?'Convite enviado por e-mail':'Convite gerado para entrega manual'):(sent?'Link de nova senha enviado por e-mail':'Link de nova senha gerado para entrega manual');
+ await portalAudit(ex,actorOf(m),{orgId:u.org_id,entity:'portal_user',entityId:u.id,action,ip});
  return sent?{userId:u.id,sent:true}:{userId:u.id,sent:false,link};
 }
 
@@ -117,6 +124,7 @@ export async function commercialMutate(path:string,body:Row,member:Member,ip:str
  }
 
  if(path==='commercial/users/invite'){
+  linkBase(origin);
   const orgId=idOf(body.orgId,'Cliente'),name=required(body.name,'Nome',120),mail=normalizeEmail(body.email),r=role(body.role);
   const made=await db().tx(async tx=>{
    const c=await loadClient(tx,orgId);
@@ -132,14 +140,29 @@ export async function commercialMutate(path:string,body:Row,member:Member,ip:str
  }
 
  if(path==='commercial/users/reinvite'){
+  linkBase(origin);
   const userId=idOf(body.userId,'Usuário');
   const made=await db().tx(async tx=>{
    const u=await loadUser(tx,userId);
-   if(u.has_password)throw new AppError('Este usuário já ativou o acesso; use a recuperação de senha.');
+   if(u.has_password)throw new AppError('Este usuário já ativou o acesso; use "Gerar link de nova senha".');
    if(u.client_status!=='aprovado'||!u.active)throw new AppError('O convite só pode ser reenviado para usuário ativo de cliente aprovado.');
    return {u:{id:u.id,org_id:u.org_id,name:u.name,email:u.email},token:await createInvite(tx,u.id,'convite',member.id)};
   });
   return await deliverInvite(db(),member,made.u,made.token,origin,ip);
+ }
+
+ // Link de nova senha gerado pelo Comercial (esqueceu a senha, inclusive sem e-mail no ambiente): só para quem já
+ // ativou o acesso. Com e-mail, vai por e-mail; sem, volta o link para entrega manual. Vale 1 hora, uma vez.
+ if(path==='commercial/users/password-link'){
+  linkBase(origin);
+  const userId=idOf(body.userId,'Usuário');
+  const made=await db().tx(async tx=>{
+   const u=await loadUser(tx,userId);
+   if(u.client_status!=='aprovado'||!u.active)throw new AppError('O link de nova senha só pode ser gerado para usuário ativo de cliente aprovado.');
+   if(!u.has_password)throw new AppError('Este usuário ainda não ativou o acesso; use "Reenviar convite".');
+   return {u:{id:u.id,org_id:u.org_id,name:u.name,email:u.email},token:await createInvite(tx,u.id,'senha',member.id)};
+  });
+  return await deliverInvite(db(),member,made.u,made.token,origin,ip,'senha');
  }
 
  if(path==='commercial/users/update'){
@@ -147,7 +170,11 @@ export async function commercialMutate(path:string,body:Row,member:Member,ip:str
   return await db().tx(async tx=>{
    const before=await loadUser(tx,userId);
    await tx.run('UPDATE portal_users SET name=?,role=?,active=? WHERE id=? AND org_id=?',name,r,active,userId,before.org_id);
-   if(!active)await endUserSessions(tx,userId);
+   // Desativar encerra as sessões e vence os convites e links de senha abertos (não voltam a valer ao reativar).
+   if(!active){
+    await endUserSessions(tx,userId);
+    await tx.run('UPDATE portal_invites SET expires_at=? WHERE user_id=? AND used_at IS NULL AND expires_at>?',now,userId,now);
+   }
    await portalAudit(tx,actor,{orgId:before.org_id,entity:'portal_user',entityId:userId,action:'Usuário alterado',before:publicUser(before),after:{name,email:before.email,role:r,active},ip});
    return {ok:true};
   });
@@ -158,7 +185,8 @@ export async function commercialMutate(path:string,body:Row,member:Member,ip:str
   return await db().tx(async tx=>{
    const u=await loadUser(tx,userId);
    if(isReset){
-    await tx.run("UPDATE portal_users SET totp_secret=NULL,totp_confirmed=0,mfa_method='email',totp_last_step=NULL,mfa_failed=0 WHERE id=? AND org_id=?",userId,u.org_id);
+    // totp_enroll_ok=1: sem e-mail no ambiente, o usuário cadastra um app novo no próximo acesso (até confirmá-lo).
+    await tx.run("UPDATE portal_users SET totp_secret=NULL,totp_confirmed=0,mfa_method='email',totp_last_step=NULL,mfa_failed=0,totp_enroll_ok=1 WHERE id=? AND org_id=?",userId,u.org_id);
     await endUserSessions(tx,userId);
    }else await tx.run('UPDATE portal_users SET locked_until=NULL,failed_attempts=0,mfa_failed=0 WHERE id=? AND org_id=?',userId,u.org_id);
    await portalAudit(tx,actor,{orgId:u.org_id,entity:'portal_user',entityId:userId,action:isReset?'Autenticador redefinido':'Usuário desbloqueado',before:isReset?{mfa_method:u.mfa_method,totp_confirmed:u.totp_confirmed}:{locked_until:u.locked_until,failed_attempts:u.failed_attempts,mfa_failed:u.mfa_failed},after:isReset?{mfa_method:'email',totp_confirmed:0,reason:why}:{locked_until:null,failed_attempts:0,mfa_failed:0},ip});

@@ -2,7 +2,8 @@ import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase,addPortalClient,addPortalUser,addMember} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
-import {portalLogin,portalSession,sendLoginCode,verifyLoginCode,acceptInvite} from '../lib/portal-auth';
+import {portalLogin,portalSession,sendLoginCode,verifyLoginCode,acceptInvite,startTotp,confirmTotp,verifyTotp,createInvite} from '../lib/portal-auth';
+import {totpCode} from '../lib/portal-rules';
 import {commercialGet,commercialMutate} from '../lib/portal-admin';
 import {documentStatus} from '../lib/vessels';
 import type {Database} from '../lib/db';
@@ -35,10 +36,10 @@ async function bareOrg(){
 }
 async function signedIn(orgId:string){
  const u=await addPortalUser(db,orgId);
- const {token}=await portalLogin(u.email,u.password,null);
- const pending=(await portalSession(token,{allowPendingMfa:true}))!;
+ const login=await portalLogin(u.email,u.password,null);
+ const pending=(await portalSession(login.token,{allowPendingMfa:true}))!;
  await sendLoginCode(pending);
- await verifyLoginCode(pending,lastCode(),null);
+ const {token}=await verifyLoginCode(pending,lastCode(),null);
  assert.ok(await portalSession(token));
  return {...u,token};
 }
@@ -182,7 +183,7 @@ test('detalhe do cliente não expõe senha nem segredo',async()=>{
 test('reenviar convite: recusa usuário que já ativou o acesso',async()=>{
  const com=await comercial(),{orgId}=await addPortalClient(db);
  const u=await addPortalUser(db,orgId);
- await rejects(mut('commercial/users/reinvite',{userId:u.id},com),400,/já ativou o acesso/);
+ await rejects(mut('commercial/users/reinvite',{userId:u.id},com),400,/já ativou o acesso; use "Gerar link de nova senha"/);
  const pend=await addPortalUser(db,orgId,{password:null});
  assert.equal((await mut('commercial/users/reinvite',{userId:pend.id},com) as {sent:boolean}).sent,true);
 });
@@ -195,4 +196,96 @@ test('embarcação: entrada inválida dá 400 e active "0" grava inativo',async(
  await rejects(mut('commercial/vessels/save',{...base,id:123,version:0},com),400);
  await mut('commercial/vessels/save',{...base,id,version:0,active:'0'},com);
  assert.equal((await db.first('SELECT active FROM vessels WHERE id=?',id))?.active,0);
+});
+
+const nowStep=()=>Math.floor(Date.now()/30000);
+
+test('sem e-mail, redefinir o MFA libera o novo cadastro do app no próximo acesso',async()=>{
+ const com=await comercial(),{orgId}=await addPortalClient(db);
+ const u=await signedIn(orgId); // já entrou: não é primeiro acesso
+ await db.run("UPDATE portal_users SET totp_secret='v1.velho',totp_confirmed=1,mfa_method='totp' WHERE id=?",u.id);
+ mailOn=false;
+ await mut('commercial/users/reset-mfa',{userId:u.id,reason:'Trocou de celular'},com);
+ assert.equal((await db.first('SELECT totp_enroll_ok FROM portal_users WHERE id=?',u.id))?.totp_enroll_ok,1);
+ const login=await portalLogin(u.email,u.password,null);
+ assert.equal(login.next,'totp_enroll');
+ const s=(await portalSession(login.token,{allowPendingMfa:true}))!;
+ const {secret}=await startTotp(s,null);
+ const done=await confirmTotp(s,totpCode(secret,nowStep()),null);
+ assert.equal((await portalSession(done.token))?.mfaOk,true);
+ const row=await db.first('SELECT totp_enroll_ok,totp_confirmed,mfa_method FROM portal_users WHERE id=?',u.id);
+ assert.deepEqual({...row},{totp_enroll_ok:0,totp_confirmed:1,mfa_method:'totp'});
+ const actions=(await db.all('SELECT action FROM portal_audits WHERE entity_id=? ORDER BY created_at',u.id)).map(r=>r.action);
+ for(const a of ['Autenticador redefinido','Cadastro do app iniciado','App autenticador ativado','MFA confirmado'])assert.ok(actions.includes(a),a);
+});
+
+test('link de nova senha: entrega manual sem e-mail, senha definida e login',async()=>{
+ const com=await comercial(),{orgId}=await addPortalClient(db);
+ // Ambiente sem e-mail: o usuário cadastrou o app no primeiro acesso.
+ mailOn=false;
+ const p=await addPortalUser(db,orgId);
+ const first=await portalLogin(p.email,p.password,null);
+ const pending=(await portalSession(first.token,{allowPendingMfa:true}))!;
+ const {secret}=await startTotp(pending,null);
+ const u={...p,token:(await confirmTotp(pending,totpCode(secret,nowStep()),null)).token};
+ const r=await mut('commercial/users/password-link',{userId:u.id},com) as {sent:boolean;link?:string};
+ assert.equal(r.sent,false);
+ assert.match(r.link!,/^https:\/\/nautilus\.test\/portal\/senha\/[A-Za-z0-9_-]+$/);
+ const token=r.link!.split('/portal/senha/')[1];
+ assert.ok(await portalSession(u.token),'gerar o link não derruba a sessão aberta');
+ assert.equal((await acceptInvite(token,'Farol2030abc',null)).email,u.email);
+ assert.equal(await portalSession(u.token),null,'usar o link encerra as sessões');
+ await rejects(portalLogin(u.email,u.password,null),401);
+ const again=await portalLogin(u.email,'Farol2030abc',null);
+ assert.equal(again.next,'mfa_totp');
+ const v=await verifyTotp((await portalSession(again.token,{allowPendingMfa:true}))!,totpCode(secret,nowStep()+1),null);
+ assert.equal((await portalSession(v.token))?.mfaOk,true);
+ const made=await db.first("SELECT actor_kind,actor_id,ip FROM portal_audits WHERE entity_id=? AND action='Link de nova senha gerado para entrega manual'",u.id);
+ assert.deepEqual({...made},{actor_kind:'membro',actor_id:com.id,ip:'10.0.0.1'});
+ const used=await db.first("SELECT actor_kind,actor_id,after FROM portal_audits WHERE entity_id=? AND action='Senha redefinida por link'",u.id);
+ assert.equal(used?.actor_id,u.id);
+ assert.equal(used?.after.created_by,com.id);assert.equal(used?.after.created_by_name,com.name);
+ const all=JSON.stringify(await db.all('SELECT * FROM portal_audits WHERE org_id=?',orgId));
+ assert.ok(!all.includes(token),'token fora da auditoria');
+ // Com e-mail: o link vai por e-mail e não volta na resposta.
+ mailOn=true;sent=[];
+ const r2=await mut('commercial/users/password-link',{userId:u.id},com) as {sent:boolean;link?:string};
+ assert.equal(r2.sent,true);assert.equal(r2.link,undefined);
+ assert.equal(sent.length,1);assert.equal(sent[0].to,u.email);
+ assert.match(sent[0].body,/https:\/\/nautilus\.test\/portal\/senha\//);
+ assert.ok(await db.first("SELECT 1 FROM portal_audits WHERE entity_id=? AND action='Link de nova senha enviado por e-mail'",u.id));
+});
+
+test('link de nova senha: só para usuário ativo que já ativou o acesso, pelo Comercial',async()=>{
+ const com=await comercial(),{orgId}=await addPortalClient(db);
+ const pend=await addPortalUser(db,orgId,{password:null});
+ await rejects(mut('commercial/users/password-link',{userId:pend.id},com),400,/ainda não ativou o acesso/);
+ const off=await addPortalUser(db,orgId);
+ await db.run('UPDATE portal_users SET active=0 WHERE id=?',off.id);
+ await rejects(mut('commercial/users/password-link',{userId:off.id},com),400);
+ const u=await addPortalUser(db,orgId);
+ await rejects(mut('commercial/users/password-link',{userId:u.id},await addMember(db,'operator')),403);
+ await rejects(mut('commercial/users/password-link',{userId:'nao-existe'},com),404);
+ assert.equal((await db.all("SELECT 1 FROM portal_invites WHERE user_id IN (?,?,?)",pend.id,off.id,u.id)).length,0);
+});
+
+test('desativar usuário vence os convites abertos',async()=>{
+ const com=await comercial(),{orgId,memberId}=await addPortalClient(db);
+ const u=await addPortalUser(db,orgId,{password:null});
+ const token=await createInvite(db,u.id,'convite',memberId);
+ await mut('commercial/users/update',{userId:u.id,name:'Pessoa',role:'leitor',active:false},com);
+ await mut('commercial/users/update',{userId:u.id,name:'Pessoa',role:'leitor',active:true},com);
+ await rejects(acceptInvite(token,'Barco2026xyz!',null),400,/convite inválido ou vencido/i);
+});
+
+test('sem endereço confiável do portal, convite e link de senha são recusados',async()=>{
+ const com=await comercial(),{orgId}=await addPortalClient(db);
+ const u=await addPortalUser(db,orgId);
+ const pend=await addPortalUser(db,orgId,{password:null});
+ mailOn=false;
+ await rejects(commercialMutate('commercial/users/invite',{orgId,name:'Sem Base',email:'sembase@cli.com',role:'leitor'},com,null,''),503,/APP_URL/);
+ await rejects(commercialMutate('commercial/users/reinvite',{userId:pend.id},com,null,''),503);
+ await rejects(commercialMutate('commercial/users/password-link',{userId:u.id},com,null,''),503);
+ assert.equal(await db.first("SELECT 1 FROM portal_users WHERE email='sembase@cli.com'"),null);
+ assert.equal((await db.all('SELECT 1 FROM portal_invites WHERE user_id IN (?,?)',u.id,pend.id)).length,0);
 });
