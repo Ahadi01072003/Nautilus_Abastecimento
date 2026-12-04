@@ -96,3 +96,23 @@ test('membro aceita os acessos do Comercial',async()=>{
  await db.run("UPDATE members SET capabilities='{comercial,comercial_resp,berco}' WHERE id=?",m.id);
  assert.equal(await code(db.run("UPDATE members SET capabilities='{vendas}' WHERE id=?",m.id)),'23514');
 });
+
+test('dois confirmando o mesmo berço ao mesmo tempo: um passa, o outro recebe 23P01 (sem deadlock)',async()=>{
+ const a=await berth();
+ let ready=0;
+ let release:()=>void=()=>{};
+ const gate=new Promise<void>(r=>{release=r;});
+ const attempt=(tag:string,s:number,e:number)=>db.tx(async tx=>{
+  const id='cb'+tag+(++seq);
+  // O bloqueio entra primeiro e toma FOR KEY SHARE no berço pela chave estrangeira.
+  await tx.run("INSERT INTO berth_blocks(id,berth_id,starts_at,ends_at,reason,created_at) VALUES(?,?,?,?,'x',?)",id,a,at(s),at(e),t());
+  if(++ready===2)release();
+  await gate;
+  await tx.run("INSERT INTO berth_occupancy(id,berth_id,starts_at,ends_at,block_id) VALUES(?,?,?,?,?)",'oc'+id,a,at(s),at(e),id);
+ });
+ const r=await Promise.allSettled([attempt('x',8,12),attempt('y',10,14)]);
+ const ok=r.filter(x=>x.status==='fulfilled').length;
+ const codes=r.flatMap(x=>x.status==='rejected'?[(x.reason as {code?:string}).code]:[]);
+ assert.equal(ok,1);
+ assert.deepEqual(codes,['23P01']);
+});

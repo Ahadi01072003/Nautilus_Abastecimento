@@ -164,7 +164,7 @@ CREATE INDEX IF NOT EXISTS berth_occupancy_berth_idx ON berth_occupancy (berth_i
 -- Trava a linha do berço e recusa período sobreposto no mesmo berço (períodos encostados são válidos).
 CREATE OR REPLACE FUNCTION nautilus_berth_occupancy_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM 1 FROM berths WHERE id = NEW.berth_id FOR UPDATE;
+  PERFORM 1 FROM berths WHERE id = NEW.berth_id FOR NO KEY UPDATE;
   IF EXISTS (SELECT 1 FROM berth_occupancy o WHERE o.berth_id = NEW.berth_id AND o.id <> NEW.id
              AND o.starts_at < NEW.ends_at AND o.ends_at > NEW.starts_at) THEN
     RAISE EXCEPTION 'Berço ocupado no período' USING ERRCODE = '23P01';
