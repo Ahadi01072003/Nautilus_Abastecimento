@@ -312,3 +312,43 @@ test('sem e-mail, só o primeiro acesso cadastra o app autenticador',async()=>{
  await confirmTotp(s,totpCode(secret,Math.floor(Date.now()/30000)),null);
  assert.equal((await portalSession(token))?.mfaOk,true);
 });
+
+test('MFA certo não passa com o usuário bloqueado',async()=>{
+ const future='2999-01-01T00:00:00.000Z';
+ const mfaOk=async(sessionId:string)=>(await db.first<{mfa_ok:number}>('SELECT mfa_ok FROM portal_sessions WHERE id=?',sessionId))?.mfa_ok;
+ const t=await withTotp();
+ const e=await (async()=>{const {orgId}=await addPortalClient(db);return addPortalUser(db,orgId);})();
+ // 1) Sessão pendente aberta antes do bloqueio: código certo do app e do e-mail recebem 423.
+ const pt=await pendingLogin(t.email,t.password);
+ const pe=await pendingLogin(e.email,e.password);
+ await sendLoginCode(pe.s);
+ const emailCode=lastCode();
+ await db.run('UPDATE portal_users SET locked_until=? WHERE id IN (?,?)',future,t.id,e.id);
+ await rejects(verifyTotp(pt.s,totpCode(t.secret,Math.floor(Date.now()/30000)+1),null),423,/15 minutos/);
+ await rejects(verifyLoginCode(pe.s,emailCode,null),423,/15 minutos/);
+ await db.run('UPDATE portal_users SET locked_until=NULL WHERE id IN (?,?)',t.id,e.id);
+ // 2) O bloqueio chega depois da checagem inicial (simulado por gatilho, na mesma transação do código):
+ //    a gravação do sucesso tem de recusar e desfazer tudo.
+ await db.run(`CREATE FUNCTION t_lock_user() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  IF TG_TABLE_NAME='portal_users' THEN
+   IF NEW.totp_last_step IS DISTINCT FROM OLD.totp_last_step THEN NEW.locked_until := '${future}'; END IF;
+   RETURN NEW;
+  END IF;
+  UPDATE portal_users SET locked_until='${future}' WHERE id=(SELECT user_id FROM portal_sessions WHERE id=NEW.session_id);
+  RETURN NEW;
+ END $$`);
+ await db.run(`CREATE TRIGGER t_lock_totp BEFORE UPDATE ON portal_users FOR EACH ROW WHEN (NEW.id='${t.id}') EXECUTE FUNCTION t_lock_user()`);
+ await db.run(`CREATE TRIGGER t_lock_code AFTER UPDATE OF attempts ON portal_mfa_codes FOR EACH ROW EXECUTE FUNCTION t_lock_user()`);
+ try{
+  await rejects(verifyTotp(pt.s,totpCode(t.secret,Math.floor(Date.now()/30000)+1),null),423,/15 minutos/);
+  await rejects(verifyLoginCode(pe.s,emailCode,null),423,/15 minutos/);
+ }finally{
+  await db.run('DROP TRIGGER t_lock_totp ON portal_users');
+  await db.run('DROP TRIGGER t_lock_code ON portal_mfa_codes');
+  await db.run('DROP FUNCTION t_lock_user()');
+ }
+ assert.equal(await mfaOk(pt.s.sessionId),0);
+ assert.equal(await mfaOk(pe.s.sessionId),0);
+ assert.equal(await portalSession(pt.token),null);
+ assert.equal(await portalSession(pe.token),null);
+});

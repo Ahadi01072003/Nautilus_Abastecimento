@@ -117,13 +117,13 @@ export async function portalSession(token:string|undefined,opts:{allowPendingMfa
  return {user:toUser(row),sessionId:id,mfaOk};
 }
 
+/** Grava o MFA confirmado, dentro da transação do código. Lança (e desfaz a transação inteira) se o usuário estiver
+ *  bloqueado agora, mesmo que a checagem inicial de mfaUser tenha passado, ou se a sessão já não existir. */
 async function markMfa(tx:Executor,s:PortalSession,user:PortalUser,method:'email'|'totp',ip:string|null,t:string){
- const n=await tx.run('UPDATE portal_sessions SET mfa_ok=1,mfa_at=COALESCE(mfa_at,?) WHERE id=?',t,s.sessionId);
- if(n!==1)return false;
- // Acesso concluído: zera os erros de MFA e marca o último acesso (deixa de ser o primeiro acesso).
- await tx.run('UPDATE portal_users SET mfa_failed=0,last_login_at=? WHERE id=?',t,user.id);
+ // Acesso concluído: zera os erros de MFA e marca o último acesso. Condicionado ao bloqueio, antes de liberar a sessão.
+ if(await tx.run('UPDATE portal_users SET mfa_failed=0,last_login_at=? WHERE id=? AND (locked_until IS NULL OR locked_until<=?)',t,user.id,t)!==1)throw new AppError(LOCKED,423);
+ if(await tx.run('UPDATE portal_sessions SET mfa_ok=1,mfa_at=COALESCE(mfa_at,?) WHERE id=?',t,s.sessionId)!==1)throw new AppError(SESSION_GONE,401);
  await portalAudit(tx,actorOf(user),{orgId:user.org_id,entity:'portal_user',entityId:user.id,action:'MFA confirmado',after:{metodo:method},ip});
- return true;
 }
 
 export async function sendLoginCode(s:PortalSession):Promise<{sentTo:string}>{
@@ -173,11 +173,11 @@ export async function verifyLoginCode(s:PortalSession,code:unknown,ip:string|nul
    return 'blocked' as const;
   }
   await tx.run('UPDATE portal_mfa_codes SET used_at=? WHERE session_id=?',iso,s.sessionId);
-  return await markMfa(tx,s,user,'email',ip,iso)?'ok' as const:'gone' as const;
+  await markMfa(tx,s,user,'email',ip,iso);
+  return 'ok' as const;
  });
  if(result==='locked')throw new AppError(LOCKED,423);
  if(result==='blocked')throw new AppError(BLOCKED_CODE,429);
- if(result==='gone')throw new AppError(SESSION_GONE,401);
  if(result!=='ok')throw new AppError(INVALID_CODE);
  return {ok:true};
 }
@@ -221,9 +221,9 @@ export async function confirmTotp(s:PortalSession,code:unknown,ip:string|null):P
   const n=await tx.run("UPDATE portal_users SET totp_confirmed=1,mfa_method='totp',totp_last_step=? WHERE id=? AND totp_secret=? AND totp_confirmed=0 AND (totp_last_step IS NULL OR totp_last_step<?)",step,user.id,row.totp_secret,step);
   if(n!==1)return 'invalid' as const;
   await portalAudit(tx,actorOf(user),{orgId:user.org_id,entity:'portal_user',entityId:user.id,action:'App autenticador ativado',ip});
-  return await markMfa(tx,s,user,'totp',ip,iso)?'ok' as const:'gone' as const;
+  await markMfa(tx,s,user,'totp',ip,iso);
+  return 'ok' as const;
  });
- if(result==='gone')throw new AppError(SESSION_GONE,401);
  if(result!=='ok')throw new AppError(INVALID_TOTP);
  return {ok:true};
 }
@@ -239,9 +239,9 @@ export async function verifyTotp(s:PortalSession,code:unknown,ip:string|null):Pr
   // Atualização condicional: duas requisições com o mesmo código não passam juntas.
   const n=await tx.run('UPDATE portal_users SET totp_last_step=? WHERE id=? AND totp_confirmed=1 AND (totp_last_step IS NULL OR totp_last_step<?)',step,user.id,step);
   if(n!==1)return 'invalid' as const;
-  return await markMfa(tx,s,user,'totp',ip,iso)?'ok' as const:'gone' as const;
+  await markMfa(tx,s,user,'totp',ip,iso);
+  return 'ok' as const;
  });
- if(result==='gone')throw new AppError(SESSION_GONE,401);
  if(result!=='ok')throw new AppError(INVALID_TOTP);
  return {ok:true};
 }
