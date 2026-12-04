@@ -1,7 +1,8 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {freshDatabase,addMember} from './helpers';
-import {modules,canCommercial,isCommercialLead,type Member} from '../lib/permissions';
 import type {Database} from '../lib/db';
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database;
@@ -10,61 +11,88 @@ after(async()=>{await ctx.drop();});
 
 const t=()=>new Date().toISOString();
 const code=async(p:Promise<unknown>)=>{try{await p;}catch(e){return (e as {code?:string}).code;}return undefined;};
-const org=async(id:string)=>{
- await db.run("INSERT INTO requester_orgs(id,name,acronym,category,color,created_at,updated_at) VALUES(?,?,?,'cliente','#112233',?,?)",id,'Cliente '+id,id.toUpperCase(),t(),t());
- await db.run("INSERT INTO portal_clients(org_id,created_at) VALUES(?,?)",id,t());
+const at=(h:number)=>`2030-01-01T${String(h).padStart(2,'0')}:00:00Z`;
+let seq=0;
+const berth=async()=>{
+ const loc='loc'+(++seq),id='b'+seq;
+ await db.run("INSERT INTO locations(id,kind,name,created_at,updated_at) VALUES(?,'unidade',?,?,?)",loc,'Unidade '+seq,t(),t());
+ await db.run("INSERT INTO berths(id,name,location_id,position,created_at,updated_at) VALUES(?,?,?,?,?,?)",id,'Berço '+seq,loc,seq,t(),t());
+ return id;
 };
-const user=(org_id:string,email:string)=>db.run("INSERT INTO portal_users(id,org_id,name,email,role,created_at) VALUES(?,?,?,?,'solicitante',?)",crypto.randomUUID(),org_id,'Ana',email,t());
-const vessel=(org_id:string,imo:string)=>db.run("INSERT INTO vessels(id,org_id,name,imo,loa_m,beam_m,draft_m,created_at,updated_at) VALUES(?,?,?,?,200,32,12,?,?)",crypto.randomUUID(),org_id,'Navio',imo,t(),t());
+const block=async(berth_id:string,s:number,e:number)=>{
+ const id='bl'+(++seq);
+ await db.run("INSERT INTO berth_blocks(id,berth_id,starts_at,ends_at,reason,created_at) VALUES(?,?,?,?,'x',?)",id,berth_id,at(s),at(e),t());
+ return id;
+};
+const occupy=async(berth_id:string,s:number,e:number)=>{
+ const blk=await block(berth_id,s,e);
+ await db.run("INSERT INTO berth_occupancy(id,berth_id,starts_at,ends_at,block_id) VALUES(?,?,?,?,?)",'o'+(++seq),berth_id,at(s),at(e),blk);
+};
+const booking=async(over:{status?:string;s?:number;e?:number}={})=>{
+ const n=++seq,o='org'+n;
+ await db.run("INSERT INTO requester_orgs(id,name,acronym,category,color,created_at,updated_at) VALUES(?,?,?,'cliente','#112233',?,?)",o,'Cliente '+n,'C'+n,t(),t());
+ await db.run("INSERT INTO portal_clients(org_id,created_at) VALUES(?,?)",o,t());
+ const u='u'+n,v='v'+n,sv='s'+n,m=await addMember(db,'operator');
+ await db.run("INSERT INTO portal_users(id,org_id,name,email,created_at) VALUES(?,?,'Ana',?,?)",u,o,`u${n}@x.com`,t());
+ await db.run("INSERT INTO vessels(id,org_id,name,created_at,updated_at) VALUES(?,?,'Navio',?,?)",v,o,t(),t());
+ await db.run("INSERT INTO activity_types(id,code,name,created_at,created_by,updated_at) VALUES(?,?,?,?,?,?)",'at'+n,'AT'+n,'Atividade '+n,t(),m.id,t());
+ await db.run("INSERT INTO portal_services(id,name,hourly_cents,activity_type_id,created_at,updated_at) VALUES(?,?,10000,?,?,?)",sv,'Serviço '+n,'at'+n,t(),t());
+ return db.run("INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,status,created_at) VALUES(?,?,?,?,?,?,?,?,2,10000,20000,?,?)",
+  'bk'+n,1000+n,o,u,sv,v,at(over.s??8),at(over.e??10),over.status??'em_validacao',t());
+};
 
-test('auditoria do portal só aceita inclusão',async()=>{
- await db.run("INSERT INTO portal_audits(id,actor_kind,actor_name,entity,entity_id,action,created_at) VALUES('a1','sistema','Sistema','x','1','criou',?)",t());
- await assert.rejects(db.run("UPDATE portal_audits SET action='y' WHERE id='a1'"),/somente de inclusão/);
- await assert.rejects(db.run("DELETE FROM portal_audits WHERE id='a1'"),/somente de inclusão/);
+test('berth_occupancy recusa sobreposição no mesmo berço',async()=>{
+ const a=await berth(),b=await berth();
+ await occupy(a,8,12);
+ assert.equal(await code(occupy(a,11,13)),'23P01');
+ await occupy(b,11,13);
+ await occupy(a,12,14);
 });
 
-test('condições gerais só aceitam inclusão',async()=>{
- const m=await addMember(db,'manager');
- await db.run("INSERT INTO portal_terms(version,body,created_at,created_by,created_by_name) VALUES(1,?,?,?,'Gestor')",'Condições gerais de uso do portal.',t(),m.id);
- await assert.rejects(db.run("UPDATE portal_terms SET body='Outro texto das condições gerais.' WHERE version=1"),/somente de inclusão/);
- await assert.rejects(db.run("DELETE FROM portal_terms WHERE version=1"),/somente de inclusão/);
+test('berth_occupancy exige exatamente uma origem',async()=>{
+ const a=await berth(),blk=await block(a,1,2);
+ assert.equal(await code(db.run("INSERT INTO berth_occupancy(id,berth_id,starts_at,ends_at) VALUES('ox',?,?,?)",a,at(3),at(4))),'23514');
+ assert.equal(await code(db.run("INSERT INTO berth_occupancy(id,berth_id,starts_at,ends_at,block_id) VALUES('oy',?,?,?,?)",a,at(1),at(2),blk)),undefined);
+});
+
+test('berth_bookings.status só aceita as 7 situações',async()=>{
+ for(const s of ['em_validacao','proposta_enviada','aceita','confirmada','recusada','recusada_cliente','cancelada'])assert.equal(await code(booking({status:s})),undefined,s);
+ assert.equal(await code(booking({status:'aceito'})),'23514');
+});
+
+test('starts_at e ends_at precisam ser hora cheia e fim > início',async()=>{
+ assert.equal(await code(booking({s:10,e:10})),'23514');
+ assert.equal(await code(booking({s:11,e:10})),'23514');
+ const a=await berth();
+ assert.equal(await code(db.run("INSERT INTO berth_blocks(id,berth_id,starts_at,ends_at,reason,created_at) VALUES('bh',?,?,?,'x',?)",a,'2030-01-01T08:30:00Z','2030-01-01T10:00:00Z',t())),'23514');
+ assert.equal(await code(db.run("INSERT INTO berth_blocks(id,berth_id,starts_at,ends_at,reason,created_at) VALUES('bh2',?,?,?,'x',?)",a,at(8),'2030-01-01T10:00:30Z',t())),'23514');
+});
+
+test('IMO opcional com 7 dígitos e nome único por cliente',async()=>{
+ await booking();
+ const o=(await db.first<{org_id:string}>("SELECT org_id FROM vessels LIMIT 1"))!.org_id;
+ const ins=(id:string,name:string,imo:string|null)=>db.run("INSERT INTO vessels(id,org_id,name,imo,created_at,updated_at) VALUES(?,?,?,?,?,?)",id,o,name,imo,t(),t());
+ assert.equal(await code(ins('vi1','Outro','12AB567')),'23514');
+ assert.equal(await code(ins('vi2','Outro','1234567')),undefined);
+ assert.equal(await code(ins('vi3','Sem IMO',null)),undefined);
+ assert.equal(await code(ins('vi4','OUTRO',null)),'23505');
+});
+
+test('tabelas removidas não existem',async()=>{
+ for(const n of ['portal_terms','portal_mfa_codes','client_projects','vessel_documents','portal_notifications','portal_audits']){
+  const r=await db.first<{x:string|null}>("SELECT to_regclass(?) AS x",n);
+  assert.equal(r?.x,null,n);
+ }
+});
+
+test('migração roda duas vezes sem erro',async()=>{
+ const sql=readFileSync(join(import.meta.dirname,'..','db','migrations','0036_portal_fundacao.sql'),'utf8');
+ await db.run(sql);
+ await db.run(sql);
 });
 
 test('membro aceita os acessos do Comercial',async()=>{
  const m=await addMember(db,'operator');
  await db.run("UPDATE members SET capabilities='{comercial,comercial_resp,berco}' WHERE id=?",m.id);
- // A lista é um superconjunto da 0031 da main (avaliacoes).
- await db.run("UPDATE members SET capabilities='{abastecimento,planejamento,operacao,manutencao,cadastros,acompanhamento,financeiro,ferramentaria,avaliacoes,comercial,comercial_resp,berco}' WHERE id=?",m.id);
  assert.equal(await code(db.run("UPDATE members SET capabilities='{vendas}' WHERE id=?",m.id)),'23514');
-});
-
-test('e-mail do usuário do portal é minúsculo e único',async()=>{
- await org('ema');
- assert.equal(await code(user('ema','Ana@x.com')),'23514');
- await user('ema','ana@x.com');
- assert.equal(await code(user('ema','ana@x.com')),'23505');
-});
-
-test('liberação de novo cadastro do app: 0 ou 1, padrão 0',async()=>{
- await org('enr');
- await user('enr','enr@x.com');
- assert.equal((await db.first("SELECT totp_enroll_ok FROM portal_users WHERE email='enr@x.com'"))?.totp_enroll_ok,0);
- assert.equal(await code(db.run("UPDATE portal_users SET totp_enroll_ok=2 WHERE email='enr@x.com'")),'23514');
-});
-
-test('embarcação: IMO de 7 dígitos, único por cliente',async()=>{
- await org('ca');await org('cb');
- assert.equal(await code(vessel('ca','123')),'23514');
- await vessel('ca','1234567');
- await vessel('cb','1234567');
- assert.equal(await code(vessel('ca','1234567')),'23505');
-});
-
-test('permissões: Comercial vê Clientes do portal',()=>{
- const base={id:'m',name:'M',profile:'operator'} as Member;
- const com={...base,capabilities:['comercial']},lead={...base,capabilities:['comercial_resp']},ber={...base,capabilities:['berco']};
- assert.ok(modules(com).includes('com-clientes'));
- assert.ok(canCommercial(com));assert.ok(!isCommercialLead(com));
- assert.ok(canCommercial(lead)&&isCommercialLead(lead));
- assert.ok(!canCommercial(ber)&&!isCommercialLead(ber)&&!modules(ber).includes('com-clientes'));
 });

@@ -1,57 +1,29 @@
--- NAUTILUS · Portal do cliente (M1, fundação): clientes, usuários, sessões, convites, MFA, projetos,
--- embarcações e documentos, notificações e auditoria. Acessos internos do Comercial e do Berço.
--- Condições gerais e auditoria só aceitam inclusão.
+-- NAUTILUS · Portal do cliente enxuto: reserva de berços. Clientes e usuários do portal, embarcações,
+-- berços, bloqueios, serviços, pedidos e ocupação. Acessos internos do Comercial e do Berço.
 SET LOCAL lock_timeout='15s';
 
 ALTER TABLE members DROP CONSTRAINT IF EXISTS member_capabilities;
 ALTER TABLE members ADD CONSTRAINT member_capabilities CHECK (capabilities <@ ARRAY['abastecimento','planejamento','operacao','manutencao','cadastros','acompanhamento','financeiro','ferramentaria','avaliacoes','comercial','comercial_resp','berco']::text[]);
 
-CREATE OR REPLACE FUNCTION nautilus_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  RAISE EXCEPTION 'Registro somente de inclusão';
-END $$;
 
-CREATE TABLE IF NOT EXISTS portal_terms (
-  version int PRIMARY KEY,
-  body text NOT NULL CHECK (length(body) BETWEEN 20 AND 50000),
+-- Portal enxuto: reserva de berços. Clientes, usuários, embarcações, berços, serviços, pedidos e ocupação.
+-- A sobreposição de períodos no mesmo berço é barrada por gatilho (btree_gist não está disponível).
+
+CREATE TABLE IF NOT EXISTS portal_clients (
+  org_id text PRIMARY KEY REFERENCES requester_orgs(id),
+  active int NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
   created_at text NOT NULL,
   created_by text REFERENCES members(id),
   created_by_name text NOT NULL DEFAULT ''
-);
-CREATE OR REPLACE TRIGGER portal_terms_append_only BEFORE UPDATE OR DELETE ON portal_terms
-  FOR EACH ROW EXECUTE FUNCTION nautilus_append_only();
-
--- terms_accepted_by referencia portal_users, que depende desta tabela: a chave é criada depois.
-CREATE TABLE IF NOT EXISTS portal_clients (
-  org_id text PRIMARY KEY REFERENCES requester_orgs(id),
-  status text NOT NULL DEFAULT 'em_analise' CHECK (status IN ('em_analise','aprovado','suspenso')),
-  suspended_reason text NOT NULL DEFAULT '',
-  created_at text NOT NULL,
-  created_by text REFERENCES members(id),
-  created_by_name text NOT NULL DEFAULT '',
-  approved_at text,
-  approved_by text REFERENCES members(id),
-  approved_by_name text,
-  terms_version int REFERENCES portal_terms(version),
-  terms_accepted_at text,
-  terms_accepted_by text,
-  version int NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS portal_users (
   id text PRIMARY KEY,
   org_id text NOT NULL REFERENCES portal_clients(org_id),
   name text NOT NULL,
-  email text NOT NULL UNIQUE CHECK (email = lower(email)),
-  role text NOT NULL CHECK (role IN ('solicitante','aprovador','financeiro','leitor')),
+  email text NOT NULL CHECK (email = lower(email)),
   password_hash text,
-  mfa_method text NOT NULL DEFAULT 'email' CHECK (mfa_method IN ('email','totp')),
-  totp_secret text,
-  totp_confirmed int NOT NULL DEFAULT 0 CHECK (totp_confirmed IN (0,1)),
-  totp_last_step bigint,
-  totp_enroll_ok int NOT NULL DEFAULT 0 CHECK (totp_enroll_ok IN (0,1)),  -- o Comercial redefiniu o MFA: pode cadastrar o app sem e-mail
   failed_attempts int NOT NULL DEFAULT 0,
-  mfa_failed int NOT NULL DEFAULT 0,
   locked_until text,
   active int NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
   created_at text NOT NULL,
@@ -59,23 +31,15 @@ CREATE TABLE IF NOT EXISTS portal_users (
   password_changed_at text,
   last_login_at text
 );
+CREATE UNIQUE INDEX IF NOT EXISTS portal_users_email_key ON portal_users (lower(email));
 CREATE INDEX IF NOT EXISTS portal_users_org_idx ON portal_users (org_id);
-
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'portal_clients_terms_accepted_by_fkey' AND conrelid = 'portal_clients'::regclass) THEN
-    ALTER TABLE portal_clients ADD CONSTRAINT portal_clients_terms_accepted_by_fkey FOREIGN KEY (terms_accepted_by) REFERENCES portal_users(id);
-  END IF;
-END $$;
 
 CREATE TABLE IF NOT EXISTS portal_sessions (
   id text PRIMARY KEY,
   user_id text NOT NULL REFERENCES portal_users(id) ON DELETE CASCADE,
   created_at text NOT NULL,
   expires_at text NOT NULL,
-  last_seen_at text NOT NULL,
-  mfa_ok int NOT NULL DEFAULT 0 CHECK (mfa_ok IN (0,1)),
-  mfa_at text,
-  mfa_sends int NOT NULL DEFAULT 0
+  last_seen_at text NOT NULL
 );
 CREATE INDEX IF NOT EXISTS portal_sessions_user_idx ON portal_sessions (user_id);
 CREATE INDEX IF NOT EXISTS portal_sessions_expires_idx ON portal_sessions (expires_at);
@@ -91,91 +55,124 @@ CREATE TABLE IF NOT EXISTS portal_invites (
 );
 CREATE INDEX IF NOT EXISTS portal_invites_user_idx ON portal_invites (user_id);
 
-CREATE TABLE IF NOT EXISTS portal_mfa_codes (
-  session_id text PRIMARY KEY REFERENCES portal_sessions(id) ON DELETE CASCADE,
-  code_hash text NOT NULL,
-  expires_at text NOT NULL,
-  attempts int NOT NULL DEFAULT 0,
-  used_at text,
-  created_at text NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS client_projects (
-  id text PRIMARY KEY,
-  org_id text NOT NULL REFERENCES portal_clients(org_id),
-  name text NOT NULL,
-  cost_center text NOT NULL DEFAULT '',
-  client_ref text NOT NULL DEFAULT '',
-  active int NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
-  created_at text NOT NULL,
-  created_by text,
-  created_by_name text NOT NULL DEFAULT ''
-);
-CREATE UNIQUE INDEX IF NOT EXISTS client_projects_org_name_key ON client_projects (org_id, lower(name));
-
 CREATE TABLE IF NOT EXISTS vessels (
   id text PRIMARY KEY,
   org_id text NOT NULL REFERENCES portal_clients(org_id),
   name text NOT NULL,
-  imo char(7) NOT NULL CHECK (imo ~ '^\d{7}$'),
-  mmsi text CHECK (mmsi ~ '^\d{9}$'),
+  imo char(7) CHECK (imo ~ '^\d{7}$'),
   flag text NOT NULL DEFAULT '',
-  loa_m numeric(6,2) NOT NULL CHECK (loa_m > 0),
-  beam_m numeric(5,2) NOT NULL CHECK (beam_m > 0),
-  draft_m numeric(5,2) NOT NULL CHECK (draft_m > 0),
-  vessel_type text NOT NULL DEFAULT '',
-  agency text NOT NULL DEFAULT '',
+  notes text NOT NULL DEFAULT '',
   active int NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
   created_at text NOT NULL,
   updated_at text NOT NULL,
-  version int NOT NULL DEFAULT 0,
-  UNIQUE (org_id, imo)
+  version int NOT NULL DEFAULT 0
 );
+CREATE UNIQUE INDEX IF NOT EXISTS vessels_org_name_key ON vessels (org_id, lower(name));
 
-CREATE TABLE IF NOT EXISTS vessel_documents (
+CREATE TABLE IF NOT EXISTS berths (
   id text PRIMARY KEY,
-  vessel_id text NOT NULL REFERENCES vessels(id),
-  doc_type text NOT NULL,
-  number text NOT NULL DEFAULT '',
-  valid_until text CHECK (valid_until ~ '^\d{4}-\d{2}-\d{2}$'),
-  file_name text,
-  content_type text CHECK (content_type IN ('application/pdf','image/jpeg','image/png')),
-  size_bytes int,
-  content bytea,
+  name text NOT NULL,
+  location_id text NOT NULL REFERENCES locations(id),
   active int NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
-  created_at text NOT NULL
-);
-CREATE INDEX IF NOT EXISTS vessel_documents_vessel_idx ON vessel_documents (vessel_id);
-
-CREATE TABLE IF NOT EXISTS portal_notifications (
-  id text PRIMARY KEY,
-  user_id text NOT NULL REFERENCES portal_users(id) ON DELETE CASCADE,
-  kind text NOT NULL,
-  title text NOT NULL,
-  body text NOT NULL,
-  link text NOT NULL DEFAULT '',
+  position int NOT NULL DEFAULT 0,
   created_at text NOT NULL,
-  read_at text
+  updated_at text NOT NULL,
+  version int NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS portal_notifications_user_read_idx ON portal_notifications (user_id, read_at);
+CREATE UNIQUE INDEX IF NOT EXISTS berths_name_key ON berths (lower(name));
 
-CREATE TABLE IF NOT EXISTS portal_audits (
+CREATE TABLE IF NOT EXISTS berth_blocks (
   id text PRIMARY KEY,
-  actor_kind text NOT NULL CHECK (actor_kind IN ('membro','portal','sistema')),
-  actor_id text,
-  actor_name text NOT NULL,
-  org_id text,
-  entity text NOT NULL,
-  entity_id text NOT NULL,
-  action text NOT NULL,
-  before jsonb,
-  after jsonb,
-  ip text,
-  created_at text NOT NULL
+  berth_id text NOT NULL REFERENCES berths(id),
+  starts_at timestamptz NOT NULL CHECK (date_trunc('hour', starts_at) = starts_at),
+  ends_at timestamptz NOT NULL CHECK (date_trunc('hour', ends_at) = ends_at),
+  reason text NOT NULL DEFAULT '',
+  created_at text NOT NULL,
+  created_by text REFERENCES members(id),
+  created_by_name text NOT NULL DEFAULT '',
+  removed_at text,
+  removed_by text REFERENCES members(id),
+  CHECK (ends_at > starts_at)
 );
-CREATE INDEX IF NOT EXISTS portal_audits_org_idx ON portal_audits (org_id, created_at);
-CREATE OR REPLACE TRIGGER portal_audits_append_only BEFORE UPDATE OR DELETE ON portal_audits
-  FOR EACH ROW EXECUTE FUNCTION nautilus_append_only();
+CREATE INDEX IF NOT EXISTS berth_blocks_berth_idx ON berth_blocks (berth_id, starts_at);
+
+CREATE TABLE IF NOT EXISTS portal_services (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  hourly_cents int NOT NULL CHECK (hourly_cents BETWEEN 0 AND 100000000),
+  activity_type_id text NOT NULL REFERENCES activity_types(id),
+  active int NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+  created_at text NOT NULL,
+  updated_at text NOT NULL,
+  version int NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS portal_services_name_key ON portal_services (lower(name));
+
+CREATE TABLE IF NOT EXISTS berth_bookings (
+  id text PRIMARY KEY,
+  os_number int NOT NULL UNIQUE,
+  org_id text NOT NULL REFERENCES portal_clients(org_id),
+  user_id text NOT NULL REFERENCES portal_users(id),
+  service_id text NOT NULL REFERENCES portal_services(id),
+  vessel_id text NOT NULL REFERENCES vessels(id),
+  starts_at timestamptz NOT NULL CHECK (date_trunc('hour', starts_at) = starts_at),
+  ends_at timestamptz NOT NULL CHECK (date_trunc('hour', ends_at) = ends_at),
+  hours int NOT NULL CHECK (hours > 0),
+  hourly_cents int NOT NULL CHECK (hourly_cents BETWEEN 0 AND 100000000),
+  computed_cents bigint NOT NULL CHECK (computed_cents >= 0),
+  proposed_cents bigint CHECK (proposed_cents >= 0),
+  proposal_text text NOT NULL DEFAULT '',
+  internal_note text NOT NULL DEFAULT '',
+  proposal_version int NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'em_validacao' CHECK (status IN ('em_validacao','proposta_enviada','aceita','confirmada','recusada','recusada_cliente','cancelada')),
+  berth_id text REFERENCES berths(id),
+  work_order_id text REFERENCES work_orders(id),
+  refuse_reason text NOT NULL DEFAULT '',
+  client_reason text NOT NULL DEFAULT '',
+  cancel_reason text NOT NULL DEFAULT '',
+  notes text NOT NULL DEFAULT '',
+  created_at text NOT NULL,
+  proposed_at text,
+  proposed_by text REFERENCES members(id),
+  proposed_by_name text,
+  answered_at text,
+  confirmed_at text,
+  confirmed_by text REFERENCES members(id),
+  confirmed_by_name text,
+  closed_at text,
+  closed_by text REFERENCES members(id),
+  closed_by_name text,
+  version int NOT NULL DEFAULT 0,
+  CHECK (ends_at > starts_at)
+);
+CREATE INDEX IF NOT EXISTS berth_bookings_org_idx ON berth_bookings (org_id, created_at);
+CREATE INDEX IF NOT EXISTS berth_bookings_status_idx ON berth_bookings (status);
+
+CREATE TABLE IF NOT EXISTS berth_occupancy (
+  id text PRIMARY KEY,
+  berth_id text NOT NULL REFERENCES berths(id),
+  starts_at timestamptz NOT NULL,
+  ends_at timestamptz NOT NULL,
+  booking_id text UNIQUE REFERENCES berth_bookings(id),
+  block_id text UNIQUE REFERENCES berth_blocks(id),
+  CHECK (ends_at > starts_at),
+  CHECK ((booking_id IS NULL) <> (block_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS berth_occupancy_berth_idx ON berth_occupancy (berth_id, starts_at);
+
+-- Trava a linha do berço e recusa período sobreposto no mesmo berço (períodos encostados são válidos).
+CREATE OR REPLACE FUNCTION nautilus_berth_occupancy_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM 1 FROM berths WHERE id = NEW.berth_id FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM berth_occupancy o WHERE o.berth_id = NEW.berth_id AND o.id <> NEW.id
+             AND o.starts_at < NEW.ends_at AND o.ends_at > NEW.starts_at) THEN
+    RAISE EXCEPTION 'Berço ocupado no período' USING ERRCODE = '23P01';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER berth_occupancy_guard BEFORE INSERT OR UPDATE ON berth_occupancy
+  FOR EACH ROW EXECUTE FUNCTION nautilus_berth_occupancy_guard();
 
 DO $$ DECLARE f regprocedure; BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
