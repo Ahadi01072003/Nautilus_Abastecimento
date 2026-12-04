@@ -35,13 +35,13 @@ const get=(path:string,token:string)=>GET(request('GET',path,{token}));
 const post=(path:string,o:Opts)=>POST(request('POST',path,o));
 const PDF=new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF');
 
-/** Aprovador com MFA por e-mail confirmado: o papel nunca mascara um vazamento como 403. */
+/** Aprovador com MFA por e-mail confirmado: o papel nunca mascara um vazamento como 403. O MFA troca o token. */
 async function approver(orgId:string){
  const u=await addPortalUser(db,orgId,{role:'aprovador'});
- const {token}=await portalLogin(u.email,u.password,null);
- const pending=(await portalSession(token,{allowPendingMfa:true}))!;
+ const login=await portalLogin(u.email,u.password,null);
+ const pending=(await portalSession(login.token,{allowPendingMfa:true}))!;
  await sendLoginCode(pending);
- await verifyLoginCode(pending,sent.at(-1)!.body.match(/\b(\d{6})\b/)![1],null);
+ const {token}=await verifyLoginCode(pending,sent.at(-1)!.body.match(/\b(\d{6})\b/)![1],null);
  const s=(await portalSession(token))!;
  assert.ok(s?.mfaOk);
  return {...u,token,s};

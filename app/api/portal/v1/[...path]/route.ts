@@ -69,7 +69,7 @@ async function mfaPost(req:Request,path:string){
  const token=tokenOf(req);
  if(path==='auth/logout'){
   // Sem limite: sair sempre apaga a sessão e o cookie.
-  await portalLogout(token);
+  await portalLogout(token,ipOf(req));
   return withCookie(req,json({ok:true}),'',0);
  }
  const s=await portalSession(token,{allowPendingMfa:true});
@@ -79,13 +79,16 @@ async function mfaPost(req:Request,path:string){
  if(path==='auth/totp/start'){
   // Com o acesso já confirmado, cadastrar o app pede a senha atual (cookie roubado não troca o MFA).
   // No primeiro acesso (sessão pendente), segue sem senha.
-  if(s.mfaOk)await confirmPassword(s,(await boundedJSON(req)).password);
-  return json(await startTotp(s));
+  // Senha errada conta para o bloqueio; no bloqueio, todas as sessões do usuário são encerradas (423).
+  if(s.mfaOk)await confirmPassword(s,(await boundedJSON(req)).password,ipOf(req));
+  return json(await startTotp(s,ipOf(req)));
  }
  const body=await boundedJSON(req),ip=ipOf(req);
- if(path==='auth/mfa/verify')return json(await verifyLoginCode(s,body.code,ip));
- if(path==='auth/totp/confirm')return json(await confirmTotp(s,body.code,ip));
- return json(await verifyTotp(s,body.code,ip));
+ // MFA confirmado troca o token da sessão: o novo vai só no cookie, o antigo deixa de valer.
+ const done=path==='auth/mfa/verify'?await verifyLoginCode(s,body.code,ip)
+  :path==='auth/totp/confirm'?await confirmTotp(s,body.code,ip)
+  :await verifyTotp(s,body.code,ip);
+ return withCookie(req,json({ok:done.ok}),done.token,PORTAL_MAX_MS/1000);
 }
 
 export async function GET(req:Request){try{

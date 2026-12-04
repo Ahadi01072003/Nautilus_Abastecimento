@@ -34,19 +34,20 @@ function request(method:'GET'|'POST',path:string,o:Opts={}){
 }
 const get=(path:string,o:Opts={})=>GET(request('GET',path,o));
 const post=(path:string,o:Opts={})=>POST(request('POST',path,o));
+const cookieOf=(r:Response)=>{const m=(r.headers.get('Set-Cookie')||'').match(/^nautilus_portal=([^;]*);/);return m?m[1]:null;};
 const lastCode=()=>{const m=sent.at(-1)?.body.match(/\b(\d{6})\b/);assert.ok(m,'código no e-mail');return m[1];};
 const today=(days=0)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
 const PDF=new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF');
 const IMO='9074729';
 const vesselBody={name:'Navio Teste',imo:IMO,loa:120.5,beam:20,draft:7.5};
 
-/** Usuário do portal com MFA por e-mail já confirmado. */
+/** Usuário do portal com MFA por e-mail já confirmado (o MFA troca o token: guarda o novo). */
 async function signedIn(orgId:string,role:PortalRole='solicitante'){
  const u=await addPortalUser(db,orgId,{role});
- const {token}=await portalLogin(u.email,u.password,null);
- const pending=(await portalSession(token,{allowPendingMfa:true}))!;
+ const login=await portalLogin(u.email,u.password,null);
+ const pending=(await portalSession(login.token,{allowPendingMfa:true}))!;
  await sendLoginCode(pending);
- await verifyLoginCode(pending,lastCode(),null);
+ const {token}=await verifyLoginCode(pending,lastCode(),null);
  const s=(await portalSession(token))!;
  assert.ok(s?.mfaOk);
  return {...u,token,s};
@@ -91,7 +92,7 @@ test('sessão sem MFA recebe MFA_REQUIRED fora das rotas de MFA',async()=>{
  const cookie=login.headers.get('Set-Cookie')||'';
  const m=cookie.match(/^nautilus_portal=([^;]+);/);
  assert.ok(m,cookie);
- const token=m[1];
+ let token=m[1];
  assert.match(cookie,/; HttpOnly/);assert.match(cookie,/; SameSite=Lax/);assert.match(cookie,/; Path=\//);assert.match(cookie,/; Max-Age=43200/);
  assert.doesNotMatch(cookie,/Secure/);
  const me=await get('me',{token});
@@ -100,7 +101,15 @@ test('sessão sem MFA recebe MFA_REQUIRED fora das rotas de MFA',async()=>{
  assert.equal((await post('vessels/save',{token,body:vesselBody})).status,401);
  const send=await post('auth/mfa/send',{token});
  assert.equal(send.status,200);
- assert.equal((await post('auth/mfa/verify',{token,body:{code:lastCode()}})).status,200);
+ const verified=await post('auth/mfa/verify',{token,body:{code:lastCode()}});
+ assert.equal(verified.status,200);
+ // O MFA troca o token: o novo vem só no cookie (nunca no corpo) e o antigo deixa de valer.
+ assert.deepEqual(await verified.json(),{ok:true});
+ const rotated=cookieOf(verified);
+ assert.ok(rotated&&rotated!==token,'cookie novo');
+ assert.match(verified.headers.get('Set-Cookie')||'',/; HttpOnly; SameSite=Lax; Max-Age=43200/);
+ assert.equal((await get('me',{token})).status,401);
+ token=rotated;
  const ok=await get('me',{token});
  assert.equal(ok.status,200);
  const body=await ok.json();
@@ -116,8 +125,22 @@ test('sessão sem MFA recebe MFA_REQUIRED fora das rotas de MFA',async()=>{
  const start=await post('auth/totp/start',{token,body:{password:u.password}});
  assert.equal(start.status,200);
  const {secret}=await start.json() as {secret:string};
- assert.equal((await post('auth/totp/confirm',{token,body:{code:totpCode(secret,Math.floor(Date.now()/30000))}})).status,200);
+ const confirmed=await post('auth/totp/confirm',{token,body:{code:totpCode(secret,Math.floor(Date.now()/30000))}});
+ assert.equal(confirmed.status,200);
+ const afterConfirm=cookieOf(confirmed);
+ assert.ok(afterConfirm&&afterConfirm!==token);
+ assert.equal((await get('me',{token})).status,401);
+ token=afterConfirm;
  assert.equal((await (await get('me',{token})).json()).user.mfaMethod,'totp');
+ // Entrar de novo com o app: auth/totp/verify também troca o cookie.
+ const again=await post('auth/login',{body:{email:u.email,password:u.password}});
+ const pendingToken=cookieOf(again)!;
+ const tv=await post('auth/totp/verify',{token:pendingToken,body:{code:totpCode(secret,Math.floor(Date.now()/30000)+1)}});
+ assert.equal(tv.status,200);
+ const viaApp=cookieOf(tv);
+ assert.ok(viaApp&&viaApp!==pendingToken);
+ assert.equal((await get('me',{token:pendingToken})).status,401);
+ assert.equal((await get('me',{token:viaApp})).status,200);
  assert.equal((await post('account/mfa',{token,body:{method:'email',password:'errada'}})).status,400);
  const back=await post('account/mfa',{token,body:{method:'email',password:u.password}});
  assert.deepEqual(await back.json(),{mfaMethod:'email'});
@@ -134,6 +157,29 @@ test('sessão sem MFA recebe MFA_REQUIRED fora das rotas de MFA',async()=>{
  assert.equal(logout.status,200);
  assert.match(logout.headers.get('Set-Cookie')||'',/^nautilus_portal=; .*Max-Age=0/);
  assert.equal((await get('me',{token})).status,401);
+ const out=await db.all("SELECT actor_id,ip FROM portal_audits WHERE entity_id=? AND action='Logout'",u.id);
+ assert.equal(out.length,1);assert.equal(out[0].actor_id,u.id);assert.ok(out[0].ip);
+});
+
+test('senha atual errada no cadastro do app conta para o bloqueio e encerra as sessões',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const a=await signedIn(orgId);
+ const other=await signedIn(orgId);
+ // Mesmo usuário em outra sessão: ela também cai no bloqueio.
+ const login=await portalLogin(a.email,a.password,null);
+ const pending=(await portalSession(login.token,{allowPendingMfa:true}))!;
+ await sendLoginCode(pending);
+ const second=(await verifyLoginCode(pending,lastCode(),null)).token;
+ // Erros somam entre o cadastro do app (auth/totp/start) e a troca de senha (account/password).
+ for(let i=1;i<5;i++)assert.equal((await post('auth/totp/start',{token:a.token,body:{password:'Errada2026'}})).status,400);
+ const locked=await post('account/password',{token:a.token,body:{currentPassword:'Errada2026',newPassword:'Navio2027z'}});
+ assert.equal(locked.status,423);
+ assert.match((await locked.json()).error,/15 minutos/);
+ assert.equal((await get('me',{token:a.token})).status,401);
+ assert.equal((await get('me',{token:second})).status,401);
+ assert.equal((await get('me',{token:other.token})).status,200,'outro usuário segue');
+ const audit=await db.all("SELECT ip FROM portal_audits WHERE entity_id=? AND action='Acesso bloqueado por senha errada'",a.id);
+ assert.equal(audit.length,1);assert.ok(audit[0].ip);
 });
 
 test('Leitor não cadastra embarcação; Solicitante cadastra',async()=>{
@@ -202,8 +248,13 @@ test('documento: tipo conferido pelo conteúdo e limite de 4 MB',async()=>{
  assert.equal(file.status,200);
  assert.match(file.headers.get('Content-Disposition')||'',/^attachment;/);
  assert.deepEqual(new Uint8Array(await file.arrayBuffer()),PDF);
+ // O download fica na trilha de acesso, com quem baixou e o IP.
+ const dl=await db.all("SELECT actor_kind,actor_id,org_id,ip FROM portal_audits WHERE entity='vessel_document' AND entity_id=? AND action='Documento baixado'",id);
+ assert.equal(dl.length,1);
+ assert.deepEqual({...dl[0],ip:!!dl[0].ip},{actor_kind:'portal',actor_id:sol.id,org_id:orgId,ip:true});
  const outsider=await signedIn(other.orgId,'aprovador');
  assert.equal((await get(`vessel-document?id=${id}`,{token:outsider.token})).status,404);
+ assert.equal((await db.all("SELECT 1 FROM portal_audits WHERE entity_id=? AND action='Documento baixado'",id)).length,1,'404 não registra download');
  assert.equal((await post(q(vesselId),{token:outsider.token,bytes:PDF})).status,404);
  assert.equal((await post('vessel-documents/remove',{token:outsider.token,body:{id}})).status,404);
  // Leitor não envia nem remove.

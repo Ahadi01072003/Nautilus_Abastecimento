@@ -2,7 +2,7 @@ import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase,addPortalClient,addPortalUser} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
-import {portalLogin,portalSession,sendLoginCode,verifyLoginCode,startTotp,confirmTotp,verifyTotp,createInvite,inviteInfo,acceptInvite,requestPasswordReset,changePortalPassword,MFA_MAX_FAILED,CODE_SENDS} from '../lib/portal-auth';
+import {portalLogin,portalSession,portalLogout,sendLoginCode,verifyLoginCode,startTotp,confirmTotp,verifyTotp,createInvite,inviteInfo,acceptInvite,requestPasswordReset,changePortalPassword,MFA_MAX_FAILED,MAX_FAILED,CODE_SENDS} from '../lib/portal-auth';
 import {totpCode} from '../lib/portal-rules';
 import type {Database} from '../lib/db';
 
@@ -27,12 +27,12 @@ async function ana(){
  if(!anaUser){const {orgId}=await addPortalClient(db);anaUser=await addPortalUser(db,orgId,{email:'ana@cliente.com'});}
  return anaUser;
 }
-/** Login completo com o código por e-mail. */
+/** Login completo com o código por e-mail. O MFA troca o token: devolve o novo. */
 async function signIn(mail:string,password:string){
- const {token}=await portalLogin(mail,password,null);
- const pending=(await portalSession(token,{allowPendingMfa:true}))!;
+ const login=await portalLogin(mail,password,null);
+ const pending=(await portalSession(login.token,{allowPendingMfa:true}))!;
  await sendLoginCode(pending);
- await verifyLoginCode(pending,lastCode(),null);
+ const {token}=await verifyLoginCode(pending,lastCode(),null);
  return {token,s:(await portalSession(token))!};
 }
 
@@ -43,7 +43,7 @@ async function withTotp(){
  const before=mailOn;mailOn=false;
  const {token}=await portalLogin(u.email,u.password,null);
  const s=(await portalSession(token,{allowPendingMfa:true}))!;
- const {secret}=await startTotp(s);
+ const {secret}=await startTotp(s,null);
  await confirmTotp(s,totpCode(secret,Math.floor(Date.now()/30000)),null);
  mailOn=before;
  return {...u,orgId,secret};
@@ -122,8 +122,10 @@ test('código por e-mail: uma vez, 10 min, 5 tentativas',async()=>{
  await rejects(verifyLoginCode(s,first,null),400);
  await sendLoginCode(s);
  const code=lastCode();
- assert.deepEqual(await verifyLoginCode(s,code,null),{ok:true});
- assert.equal((await portalSession(token))?.mfaOk,true);
+ const ok=await verifyLoginCode(s,code,null);
+ assert.equal(ok.ok,true);
+ assert.equal((await portalSession(ok.token))?.mfaOk,true);
+ assert.equal(await portalSession(token,{allowPendingMfa:true}),null);
  await rejects(verifyLoginCode(s,code,null),400);
  // Código vencido também não vale.
  const other=await portalLogin(u.email,u.password,null);
@@ -154,12 +156,13 @@ test('sem e-mail, o primeiro acesso exige o app autenticador',async()=>{
  assert.equal(next,'totp_enroll');
  const s=(await portalSession(token,{allowPendingMfa:true}))!;
  await rejects(sendLoginCode(s),409,/^Envio de e-mail indisponível: use o app autenticador\.$/);
- const {secret,uri,qrSvg}=await startTotp(s);
+ const {secret,uri,qrSvg}=await startTotp(s,null);
  assert.match(uri,/^otpauth:\/\/totp\//);
  assert.match(qrSvg,/<svg/);
  const code=totpCode(secret,Math.floor(Date.now()/30000));
- assert.deepEqual(await confirmTotp(s,code,null),{ok:true});
- const full=await portalSession(token);
+ const confirmed=await confirmTotp(s,code,null);
+ assert.equal(confirmed.ok,true);
+ const full=await portalSession(confirmed.token);
  assert.equal(full?.mfaOk,true);
  assert.equal(full?.user.mfa_method,'totp');
  assert.equal(full?.user.totp_confirmed,1);
@@ -175,7 +178,7 @@ test('segredo TOTP fica cifrado no banco',async()=>{
  const {orgId}=await addPortalClient(db);
  const u=await addPortalUser(db,orgId);
  const {token}=await portalLogin(u.email,u.password,null);
- const {secret}=await startTotp((await portalSession(token,{allowPendingMfa:true}))!);
+ const {secret}=await startTotp((await portalSession(token,{allowPendingMfa:true}))!,null);
  const row=await db.first<{totp_secret:string}>('SELECT totp_secret FROM portal_users WHERE id=?',u.id);
  assert.ok(row!.totp_secret.startsWith('v1.'));
  assert.ok(!row!.totp_secret.includes(secret));
@@ -303,14 +306,14 @@ test('sem e-mail, só o primeiro acesso cadastra o app autenticador',async()=>{
  const pending=await pendingLogin(old.email,old.password); // sessão aberta antes de o e-mail cair
  mailOn=false;
  await rejects(portalLogin(old.email,old.password,null),409,/^Código por e-mail indisponível\. Fale com o Comercial da Nautilus\.$/);
- await rejects(startTotp(pending.s),409,/Fale com o Comercial/);
+ await rejects(startTotp(pending.s,null),409,/Fale com o Comercial/);
  const fresh=await addPortalUser(db,orgId);
  const {token,next}=await portalLogin(fresh.email,fresh.password,null);
  assert.equal(next,'totp_enroll');
  const s=(await portalSession(token,{allowPendingMfa:true}))!;
- const {secret}=await startTotp(s);
- await confirmTotp(s,totpCode(secret,Math.floor(Date.now()/30000)),null);
- assert.equal((await portalSession(token))?.mfaOk,true);
+ const {secret}=await startTotp(s,null);
+ const c=await confirmTotp(s,totpCode(secret,Math.floor(Date.now()/30000)),null);
+ assert.equal((await portalSession(c.token))?.mfaOk,true);
 });
 
 test('MFA certo não passa com o usuário bloqueado',async()=>{
@@ -351,4 +354,106 @@ test('MFA certo não passa com o usuário bloqueado',async()=>{
  assert.equal(await mfaOk(pe.s.sessionId),0);
  assert.equal(await portalSession(pt.token),null);
  assert.equal(await portalSession(pe.token),null);
+});
+
+test('MFA confirmado troca o token da sessão',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const u=await addPortalUser(db,orgId);
+ const {token:old}=await portalLogin(u.email,u.password,null);
+ const pending=(await portalSession(old,{allowPendingMfa:true}))!;
+ await sendLoginCode(pending);
+ const r=await verifyLoginCode(pending,lastCode(),null) as {ok:true;token?:string};
+ assert.ok(r.token&&r.token!==old,'token novo');
+ assert.equal(await portalSession(old,{allowPendingMfa:true}),null,'token antigo não vale mais');
+ const s=(await portalSession(r.token))!;
+ assert.equal(s.mfaOk,true);
+ // App: confirmar o cadastro (primeiro acesso) e confirmar o acesso também trocam o token.
+ mailOn=false;
+ const f=await addPortalUser(db,orgId);
+ const a=await pendingLogin(f.email,f.password);
+ const {secret}=await startTotp(a.s,null);
+ const c=await confirmTotp(a.s,totpCode(secret,Math.floor(Date.now()/30000)),null) as {ok:true;token?:string};
+ assert.ok(c.token&&c.token!==a.token);
+ assert.equal(await portalSession(a.token,{allowPendingMfa:true}),null);
+ assert.equal((await portalSession(c.token))?.mfaOk,true);
+ const b=await pendingLogin(f.email,f.password);
+ const v=await verifyTotp(b.s,totpCode(secret,Math.floor(Date.now()/30000)+1),null) as {ok:true;token?:string};
+ assert.ok(v.token&&v.token!==b.token);
+ assert.equal(await portalSession(b.token,{allowPendingMfa:true}),null);
+ assert.equal((await portalSession(v.token))?.mfaOk,true);
+});
+
+test('redefinir a senha não tira o bloqueio do MFA',async()=>{
+ const u=await withTotp();
+ const {s}=await pendingLogin(u.email,u.password);
+ for(let i=1;i<MFA_MAX_FAILED;i++)await rejects(verifyTotp(s,wrongTotp(u.secret),null),400);
+ await rejects(verifyTotp(s,wrongTotp(u.secret),null),423);
+ const before=await db.first<{locked_until:string;mfa_failed:number}>('SELECT locked_until,mfa_failed FROM portal_users WHERE id=?',u.id);
+ const link=await createInvite(db,u.id,'senha',null);
+ await acceptInvite(link,'Ancora2029q',null);
+ const after=await db.first<{locked_until:string;mfa_failed:number}>('SELECT locked_until,mfa_failed FROM portal_users WHERE id=?',u.id);
+ assert.equal(after!.locked_until,before!.locked_until,'bloqueio do MFA continua');
+ assert.equal(after!.mfa_failed,before!.mfa_failed);
+ await rejects(portalLogin(u.email,'Ancora2029q',null),423,/15 minutos/);
+ // Quando o bloqueio vence, a senha nova entra.
+ await db.run('UPDATE portal_users SET locked_until=? WHERE id=?',ago(1000),u.id);
+ assert.equal((await portalLogin(u.email,'Ancora2029q',null)).next,'mfa_totp');
+});
+
+test('senha atual errada na troca de senha conta para o bloqueio e encerra as sessões',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const u=await addPortalUser(db,orgId);
+ const a=await signIn(u.email,u.password);
+ const other=await signIn(u.email,u.password);
+ for(let i=1;i<MAX_FAILED;i++){
+  await rejects(changePortalPassword(a.s,'Errada2026','Navio2027z','10.0.0.7'),400,/senha atual/);
+  // Senha certa em outro lugar não zera o contador aqui (só o login concluído zera).
+  if(i===2)await rejects(changePortalPassword(a.s,u.password,'curta','10.0.0.7'),400);
+ }
+ await rejects(changePortalPassword(a.s,'Errada2026','Navio2027z','10.0.0.7'),423,/15 minutos/);
+ assert.equal(await portalSession(a.token),null,'sessão encerrada');
+ assert.equal(await portalSession(other.token),null,'todas as sessões');
+ await rejects(portalLogin(u.email,u.password,null),423);
+ const lock=await db.all("SELECT ip,after FROM portal_audits WHERE entity_id=? AND action='Acesso bloqueado por senha errada'",u.id);
+ assert.equal(lock.length,1);assert.equal(lock[0].ip,'10.0.0.7');
+});
+
+test('bloqueios por senha e por MFA ficam na auditoria, uma vez cada',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const p=await addPortalUser(db,orgId);
+ for(let i=1;i<MAX_FAILED;i++)await rejects(portalLogin(p.email,'Errada2026','10.0.0.5'),401);
+ await rejects(portalLogin(p.email,'Errada2026','10.0.0.5'),423);
+ await rejects(portalLogin(p.email,'Errada2026','10.0.0.5'),423); // já bloqueado: não grava de novo
+ const pl=await db.all("SELECT actor_kind,org_id,ip,after FROM portal_audits WHERE entity_id=? AND action='Acesso bloqueado por senha errada'",p.id);
+ assert.equal(pl.length,1);
+ assert.equal(pl[0].org_id,orgId);assert.equal(pl[0].ip,'10.0.0.5');assert.ok(pl[0].after.locked_until);
+ // Tentativas com e-mail desconhecido não geram linha.
+ await rejects(portalLogin('ninguem@desconhecido.com','Errada2026','10.0.0.5'),401);
+ assert.equal((await db.all("SELECT 1 FROM portal_audits WHERE ip='10.0.0.5' AND entity_id<>?",p.id)).length,0);
+ const t=await withTotp();
+ const {s}=await pendingLogin(t.email,t.password);
+ for(let i=1;i<MFA_MAX_FAILED;i++)await rejects(verifyTotp(s,wrongTotp(t.secret),'10.0.0.6'),400);
+ await rejects(verifyTotp(s,wrongTotp(t.secret),'10.0.0.6'),423);
+ const ml=await db.all("SELECT org_id,ip,after FROM portal_audits WHERE entity_id=? AND action='Acesso bloqueado por erros no MFA'",t.id);
+ assert.equal(ml.length,1);
+ assert.equal(ml[0].org_id,t.orgId);assert.equal(ml[0].ip,'10.0.0.6');assert.ok(ml[0].after.locked_until);
+});
+
+test('cadastro do app iniciado e logout ficam na auditoria, sem segredo',async()=>{
+ mailOn=false;
+ const {orgId}=await addPortalClient(db);
+ const u=await addPortalUser(db,orgId);
+ const {token,s}=await pendingLogin(u.email,u.password);
+ const {secret}=await startTotp(s,'10.0.0.8');
+ const start=await db.all("SELECT ip,before,after FROM portal_audits WHERE entity_id=? AND action='Cadastro do app iniciado'",u.id);
+ assert.equal(start.length,1);assert.equal(start[0].ip,'10.0.0.8');
+ const c=await confirmTotp(s,totpCode(secret,Math.floor(Date.now()/30000)),null) as {ok:true;token?:string};
+ await portalLogout(c.token??token,'10.0.0.9');
+ const out=await db.all("SELECT actor_kind,actor_id,org_id,ip FROM portal_audits WHERE entity_id=? AND action='Logout'",u.id);
+ assert.equal(out.length,1);
+ assert.deepEqual({...out[0]},{actor_kind:'portal',actor_id:u.id,org_id:orgId,ip:'10.0.0.9'});
+ await portalLogout(c.token??token,'10.0.0.9'); // sessão que não existe mais: nada a registrar
+ assert.equal((await db.all("SELECT 1 FROM portal_audits WHERE entity_id=? AND action='Logout'",u.id)).length,1);
+ const all=JSON.stringify(await db.all('SELECT * FROM portal_audits WHERE entity_id=?',u.id));
+ assert.ok(!all.includes(secret));
 });

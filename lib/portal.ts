@@ -2,10 +2,10 @@
 // A org vem sempre da sessão (s.user.org_id), nunca do corpo ou da URL; id de outra org responde 404.
 import {db,env,type Row} from './db';
 import {AppError,required} from './domain';
-import {verifyPassword} from './auth';
 import {portalAudit,type AuditActor} from './portal-audit';
 import {portalMailer} from './portal-mail';
-import {changePortalPassword,type PortalSession,type PortalRole} from './portal-auth';
+import {changePortalPassword,checkCurrentPassword,type PortalSession,type PortalRole} from './portal-auth';
+import {saoPauloDate} from './sp-date';
 import {listVessels,saveVessel,saveVesselDocument,removeVesselDocument,vesselDocumentFile,type VesselInput} from './vessels';
 
 /** origin: base confiável para links (APP_URL; fora da produção, a origem da requisição). Vazia em produção sem APP_URL. */
@@ -42,14 +42,11 @@ export function trustedOrigin(req:Request):string|null{
  return process.env.NODE_ENV==='production'?null:new URL(req.url).origin;
 }
 
-/** Senha atual do usuário, exigida para mudar o MFA com a sessão já confirmada. */
-export async function confirmPassword(s:PortalSession,password:unknown){
- const row=await db().first<{password_hash:string|null}>('SELECT password_hash FROM portal_users WHERE id=? AND active=1',s.user.id);
- if(!row)throw new AppError('Sua sessão terminou. Entre novamente.',401);
- if(typeof password!=='string'||!await verifyPassword(password.slice(0,200),row.password_hash))throw new AppError('A senha atual não confere.');
-}
+/** Senha atual do usuário, exigida para mudar o MFA com a sessão já confirmada. Errada conta para o bloqueio. */
+export const confirmPassword=checkCurrentPassword;
 
-const today=()=>new Date().toISOString().slice(0,10);
+/** Hoje no calendário de São Paulo: a validade dos documentos não vira um dia antes depois das 21h. */
+const today=()=>saoPauloDate();
 const actorOf=(s:PortalSession):AuditActor=>({kind:'portal',id:s.user.id,name:s.user.name});
 const idParam=(url:URL)=>{const v=url.searchParams.get('id')||'';if(!v||v.length>100)throw new AppError(NOT_FOUND,404);return v;};
 const currentTerms=()=>db().first<{version:number;body:string}>('SELECT version,body FROM portal_terms ORDER BY version DESC LIMIT 1');
@@ -86,7 +83,13 @@ const reads:Record<string,Get>={
   if(!v)throw new AppError(NOT_FOUND,404);
   return v;
  },
- 'vessel-document':({s},url)=>vesselDocumentFile(db(),s.user.org_id,idParam(url)),
+ // Download do arquivo: fica na trilha de acesso (sem o conteúdo).
+ async 'vessel-document'({s,ip},url){
+  const id=idParam(url);
+  const file=await vesselDocumentFile(db(),s.user.org_id,id);
+  await portalAudit(db(),actorOf(s),{orgId:s.user.org_id,entity:'vessel_document',entityId:id,action:'Documento baixado',ip});
+  return file;
+ },
  projects:({s})=>db().all('SELECT id,name,cost_center,client_ref FROM client_projects WHERE org_id=? AND active=1 ORDER BY lower(name)',s.user.org_id),
  notifications:({s})=>db().all('SELECT id,kind,title,body,link,created_at,(read_at IS NOT NULL) AS read FROM portal_notifications WHERE user_id=? ORDER BY created_at DESC,id LIMIT 50',s.user.id),
  async terms({s}){
@@ -133,7 +136,7 @@ const actions:Record<string,Post>={
   }
   if(!row.totp_confirmed)return {mfaMethod:'email'};
   if(!portalMailer().available())throw new AppError('Envio de e-mail indisponível: o app autenticador continua obrigatório.',409);
-  await confirmPassword(s,b.password);
+  await confirmPassword(s,b.password,ip);
   await db().tx(async tx=>{
    await tx.run("UPDATE portal_users SET totp_secret=NULL,totp_confirmed=0,totp_last_step=NULL,mfa_method='email' WHERE id=?",s.user.id);
    await portalAudit(tx,actorOf(s),{orgId:s.user.org_id,entity:'portal_user',entityId:s.user.id,action:'Método de MFA alterado',before:{mfa_method:'totp'},after:{mfa_method:'email'},ip});
