@@ -3,7 +3,7 @@
 // embarcações e condições gerais. O servidor revalida cada ação; "lead" só esconde o que
 // seria recusado (Aprovar, Suspender, Reativar e Publicar condições gerais).
 import {useCallback,useEffect,useState,FormEvent,ReactNode} from 'react';
-import {Briefcase,Plus,Pencil,AlertTriangle,LoaderCircle,Copy,KeyRound,Unlock,Mail,ArrowLeft,Building2} from 'lucide-react';
+import {Briefcase,Plus,Pencil,AlertTriangle,LoaderCircle,Copy,KeyRound,LockKeyhole,Unlock,Mail,ArrowLeft,Building2} from 'lucide-react';
 import {toast} from 'sonner';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from '@/components/ui/tabs';
@@ -21,6 +21,8 @@ const DOC_STATUS:Record<string,[string,string]>={ok:['Em dia','success'],vencend
 const statusBadge=(s:string)=>{const [l,t]=STATUS[s]||[s,'muted'];return <Badge tone={t}>{l}</Badge>};
 const isLocked=(u:R)=>!!u.locked_until&&Date.parse(u.locked_until)>Date.now();
 type Modal={kind:string,item?:R}|null;
+/** Link para entrega manual (sem e-mail): convite (7 dias) ou nova senha (1 hora). */
+type ManualLink={url:string,purpose:'convite'|'senha'};
 
 function Panel({title,subtitle,action,children}:{title:string,subtitle?:string,action?:ReactNode,children:ReactNode}){
  return <section className="n-panel"><div className="panel-heading"><div><h2>{title}</h2>{subtitle&&<p>{subtitle}</p>}</div>{action}</div>{children}</section>;
@@ -28,7 +30,7 @@ function Panel({title,subtitle,action,children}:{title:string,subtitle?:string,a
 
 export default function CommercialClients({refreshKey,lead}:{refreshKey:number,lead:boolean}){
  const [list,setList]=useState<R[]|null>(null),[detail,setDetail]=useState<R|null>(null),[orgId,setOrgId]=useState<string|null>(null),[terms,setTerms]=useState<R|null>(null),[error,setError]=useState('');
- const [modal,setModal]=useState<Modal>(null),[form,setForm]=useState<R>({}),[saving,setSaving]=useState(false),[formError,setFormError]=useState(''),[link,setLink]=useState<string|null>(null);
+ const [modal,setModal]=useState<Modal>(null),[form,setForm]=useState<R>({}),[saving,setSaving]=useState(false),[formError,setFormError]=useState(''),[link,setLink]=useState<ManualLink|null>(null);
  const set=(k:string,v:unknown)=>setForm(f=>({...f,[k]:v}));
 
  const refresh=useCallback(async()=>{
@@ -59,10 +61,13 @@ export default function CommercialClients({refreshKey,lead}:{refreshKey:number,l
   try{
    if(modal.kind==='invite'){
     const r=await post('commercial/users/invite',{orgId,...form});
-    setModal(null);if(r.sent)toast.success('Convite enviado por e-mail.');else setLink(r.link);
+    setModal(null);if(r.sent)toast.success('Convite enviado por e-mail.');else setLink({url:r.link,purpose:'convite'});
    }else if(modal.kind==='reinvite'){
     const r=await post('commercial/users/reinvite',{userId:it!.id});
-    setModal(null);if(r.sent)toast.success('Convite reenviado por e-mail.');else setLink(r.link);
+    setModal(null);if(r.sent)toast.success('Convite reenviado por e-mail.');else setLink({url:r.link,purpose:'convite'});
+   }else if(modal.kind==='passwordLink'){
+    const r=await post('commercial/users/password-link',{userId:it!.id});
+    setModal(null);if(r.sent)toast.success('Link de nova senha enviado por e-mail.');else setLink({url:r.link,purpose:'senha'});
    }else{
     if(modal.kind==='user')await post('commercial/users/update',{userId:it!.id,name:form.name,role:form.role,active:form.active?1:0});
     else if(modal.kind==='resetMfa')await post('commercial/users/reset-mfa',{userId:it!.id,reason:form.reason});
@@ -70,18 +75,18 @@ export default function CommercialClients({refreshKey,lead}:{refreshKey:number,l
     else if(modal.kind==='project')await post('commercial/projects/save',{orgId,id:it?.id,name:form.name,costCenter:form.costCenter,clientRef:form.clientRef,active:form.active?1:0});
     else if(modal.kind==='vessel')await post('commercial/vessels/save',{orgId,id:it?.id,version:it?.version,...form,active:form.active?1:0});
     else if(modal.kind==='terms')await post('commercial/terms/publish',{body:form.body});
-    setModal(null);toast.success(modal.kind==='resetMfa'?'Autenticador redefinido. O usuário cadastra um novo no próximo acesso.':'Salvo com sucesso.');
+    setModal(null);toast.success(modal.kind==='resetMfa'?'Autenticador redefinido. No próximo acesso, o usuário confirma pelo código enviado por e-mail ou, sem e-mail disponível, cadastra o app de novo.':'Salvo com sucesso.');
    }
    await refresh();
   }catch(err){setFormError((err as Error).message)}finally{setSaving(false)}
  }
- async function copy(){try{await navigator.clipboard.writeText(link||'');toast.success('Link copiado.')}catch{toast.error('Não foi possível copiar. Selecione o link e copie manualmente.')}}
+ async function copy(){try{await navigator.clipboard.writeText(link?.url||'');toast.success('Link copiado.')}catch{toast.error('Não foi possível copiar. Selecione o link e copie manualmente.')}}
 
  if(error&&!list)return <div className="error-panel"><AlertTriangle/><h2>Não foi possível acessar os dados</h2><p>{error}</p><Button onClick={()=>void refresh()}>Tentar novamente</Button></div>;
  if(!list)return <div className="loading-grid"><Skeleton className="h-64 rounded-xl"/></div>;
 
  const c=detail?.client;
- const title={invite:'Convidar usuário',reinvite:'Reenviar convite',user:'Alterar usuário',resetMfa:'Redefinir autenticador',suspend:'Suspender cliente',project:it(modal,'Projeto'),vessel:it(modal,'Embarcação'),terms:'Publicar condições gerais'}[modal?.kind||'']||'';
+ const title={invite:'Convidar usuário',reinvite:'Reenviar convite',passwordLink:'Gerar link de nova senha',user:'Alterar usuário',resetMfa:'Redefinir autenticador',suspend:'Suspender cliente',project:it(modal,'Projeto'),vessel:it(modal,'Embarcação'),terms:'Publicar condições gerais'}[modal?.kind||'']||'';
  function it(m:Modal,n:string){return m?.item?`${n} · edição`:n}
 
  return <>
@@ -119,6 +124,7 @@ export default function CommercialClients({refreshKey,lead}:{refreshKey:number,l
        <TableCell><div className="row-actions" style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
         <button className="icon-action" aria-label={`Alterar ${u.name}`} title="Alterar" onClick={()=>open('user',u)}><Pencil size={16}/></button>
         {!u.has_password&&u.active&&c.status==='aprovado'&&<button className="icon-action" aria-label={`Reenviar convite de ${u.name}`} title="Reenviar convite" onClick={()=>open('reinvite',u)}><Mail size={16}/></button>}
+        {!!u.has_password&&!!u.active&&c.status==='aprovado'&&<button className="icon-action" aria-label={`Gerar link de nova senha de ${u.name}`} title="Gerar link de nova senha" onClick={()=>open('passwordLink',u)}><LockKeyhole size={16}/></button>}
         <button className="icon-action" aria-label={`Redefinir autenticador de ${u.name}`} title="Redefinir autenticador" onClick={()=>open('resetMfa',u)}><KeyRound size={16}/></button>
         {(isLocked(u)||u.failed_attempts>0||u.mfa_failed>0)&&<Button size="sm" variant="outline" onClick={()=>void act('commercial/users/unlock',{userId:u.id},'Usuário desbloqueado.')}><Unlock size={14}/> Desbloquear</Button>}
        </div></TableCell></TableRow>)}
@@ -153,21 +159,21 @@ export default function CommercialClients({refreshKey,lead}:{refreshKey:number,l
    </Tabs>
   </>}
 
-  <Dialog open={!!modal} onOpenChange={v=>{if(!saving&&!v)setModal(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Briefcase size={16}/> COMERCIAL</div><DialogTitle>{title}</DialogTitle><DialogDescription>{{invite:'O convite vale por 7 dias e uma única vez.',reinvite:`Gera um novo link para ${modal?.item?.name||'o usuário'}. O link anterior deixa de valer.`,resetMfa:'O usuário perde as sessões abertas e cadastra um novo autenticador no próximo acesso.',suspend:'O cliente perde o acesso ao portal imediatamente. A reativação é feita pelo Responsável.',terms:'Todos os clientes terão de aceitar a nova versão.'}[modal?.kind||'']||'Confira os dados e salve.'}</DialogDescription></DialogHeader>
+  <Dialog open={!!modal} onOpenChange={v=>{if(!saving&&!v)setModal(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Briefcase size={16}/> COMERCIAL</div><DialogTitle>{title}</DialogTitle><DialogDescription>{{invite:'O convite vale por 7 dias e uma única vez.',reinvite:`Gera um novo link para ${modal?.item?.name||'o usuário'}. O link anterior deixa de valer.`,passwordLink:`Gera um link para ${modal?.item?.name||'o usuário'} definir uma senha nova. Vale 1 hora e uma única vez; um link anterior deixa de valer. Ao usar, as sessões abertas são encerradas.`,resetMfa:'O usuário perde as sessões abertas. No próximo acesso, confirma pelo código enviado por e-mail ou, sem e-mail disponível, cadastra o app autenticador de novo.',suspend:'O cliente perde o acesso ao portal imediatamente. A reativação é feita pelo Responsável.',terms:'Todos os clientes terão de aceitar a nova versão.'}[modal?.kind||'']||'Confira os dados e salve.'}</DialogDescription></DialogHeader>
    <form onSubmit={submit}><div className="form-grid">
     {modal?.kind==='invite'&&<><Field label="Nome *" wide><Input required maxLength={120} value={form.name} onChange={e=>set('name',e.target.value)}/></Field><Field label="E-mail *" wide><Input required type="email" maxLength={254} value={form.email} onChange={e=>set('email',e.target.value)}/></Field><Field label="Perfil de acesso *" wide><Choice value={form.role} onChange={v=>set('role',v)} options={ROLES}/></Field></>}
-    {modal?.kind==='reinvite'&&<div className="notice wide"><Mail size={17}/><span>{modal.item?.email}</span></div>}
+    {(modal?.kind==='reinvite'||modal?.kind==='passwordLink')&&<div className="notice wide"><Mail size={17}/><span>{modal.item?.email}</span></div>}
     {modal?.kind==='user'&&<><Field label="Nome *" wide><Input required maxLength={120} value={form.name} onChange={e=>set('name',e.target.value)}/></Field><Field label="Perfil de acesso *" wide><Choice value={form.role} onChange={v=>set('role',v)} options={ROLES}/></Field><Toggle title="Acesso ativo" description="Desativar encerra as sessões do usuário." checked={!!form.active} onChange={v=>set('active',v)}/></>}
     {(modal?.kind==='resetMfa'||modal?.kind==='suspend')&&<Field label="Motivo *" wide hint="Mínimo de 5 caracteres. Fica no histórico."><Textarea required minLength={5} maxLength={300} value={form.reason} onChange={e=>set('reason',e.target.value)}/></Field>}
     {modal?.kind==='project'&&<><Field label="Nome *" wide><Input required maxLength={120} value={form.name} onChange={e=>set('name',e.target.value)}/></Field><Field label="Centro de custo"><Input maxLength={60} value={form.costCenter} onChange={e=>set('costCenter',e.target.value)}/></Field><Field label="Referência do cliente"><Input maxLength={120} value={form.clientRef} onChange={e=>set('clientRef',e.target.value)}/></Field><Toggle title="Projeto ativo" checked={!!form.active} onChange={v=>set('active',v)}/></>}
     {modal?.kind==='vessel'&&<><Field label="Nome *" wide><Input required maxLength={120} value={form.name} onChange={e=>set('name',e.target.value)}/></Field><Field label="IMO *" hint="7 dígitos."><Input required inputMode="numeric" maxLength={10} value={form.imo} onChange={e=>set('imo',e.target.value)}/></Field><Field label="MMSI" hint="9 dígitos."><Input inputMode="numeric" maxLength={9} value={form.mmsi} onChange={e=>set('mmsi',e.target.value)}/></Field><Field label="LOA (m) *"><Input required inputMode="decimal" value={form.loa} onChange={e=>set('loa',e.target.value)}/></Field><Field label="Boca (m) *"><Input required inputMode="decimal" value={form.beam} onChange={e=>set('beam',e.target.value)}/></Field><Field label="Calado (m) *"><Input required inputMode="decimal" value={form.draft} onChange={e=>set('draft',e.target.value)}/></Field><Field label="Bandeira"><Input maxLength={60} value={form.flag} onChange={e=>set('flag',e.target.value)}/></Field><Field label="Tipo"><Input maxLength={60} value={form.vesselType} onChange={e=>set('vesselType',e.target.value)}/></Field><Field label="Agência" wide><Input maxLength={120} value={form.agency} onChange={e=>set('agency',e.target.value)}/></Field><Toggle title="Embarcação ativa" checked={!!form.active} onChange={v=>set('active',v)}/></>}
     {modal?.kind==='terms'&&<Field label="Texto *" wide><Textarea required minLength={20} maxLength={50000} rows={12} value={form.body} onChange={e=>set('body',e.target.value)}/></Field>}
-   </div>{formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}<div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setModal(null)} disabled={saving}>Voltar</Button><Button type="submit" className="primary-action" disabled={saving}>{saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:{invite:'Gerar convite',reinvite:'Gerar convite',resetMfa:'Redefinir',suspend:'Suspender',terms:'Publicar'}[modal?.kind||'']||'Salvar'}</Button></div></form>
+   </div>{formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}<div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setModal(null)} disabled={saving}>Voltar</Button><Button type="submit" className="primary-action" disabled={saving}>{saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:{invite:'Gerar convite',reinvite:'Gerar convite',passwordLink:'Gerar link',resetMfa:'Redefinir',suspend:'Suspender',terms:'Publicar'}[modal?.kind||'']||'Salvar'}</Button></div></form>
   </DialogContent></Dialog>
 
-  <Dialog open={link!==null} onOpenChange={v=>{if(!v)setLink(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Mail size={16}/> CONVITE</div><DialogTitle>Link do convite</DialogTitle><DialogDescription>Não foi possível enviar o e-mail; entregue o link manualmente.</DialogDescription></DialogHeader>
-   <div className="notice warn"><AlertTriangle size={17}/><span>Entregue este link só ao próprio usuário. Ele vale 7 dias e uma única vez.</span></div>
-   <Input readOnly aria-label="Link do convite" value={link||''} onFocus={e=>e.currentTarget.select()}/>
+  <Dialog open={link!==null} onOpenChange={v=>{if(!v)setLink(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow">{link?.purpose==='senha'?<><LockKeyhole size={16}/> NOVA SENHA</>:<><Mail size={16}/> CONVITE</>}</div><DialogTitle>{link?.purpose==='senha'?'Link de nova senha':'Link do convite'}</DialogTitle><DialogDescription>Não foi possível enviar o e-mail; entregue o link manualmente.</DialogDescription></DialogHeader>
+   <div className="notice warn"><AlertTriangle size={17}/><span>{link?.purpose==='senha'?'Entregue este link só ao próprio usuário, por um canal confiável. Ele vale 1 hora e uma única vez; quem o tiver define a senha da conta.':'Entregue este link só ao próprio usuário. Ele vale 7 dias e uma única vez.'}</span></div>
+   <Input readOnly aria-label={link?.purpose==='senha'?'Link de nova senha':'Link do convite'} value={link?.url||''} onFocus={e=>e.currentTarget.select()}/>
    <div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setLink(null)}>Fechar</Button><Button type="button" className="primary-action" onClick={()=>void copy()}><Copy size={16}/> Copiar</Button></div>
   </DialogContent></Dialog>
  </>;
