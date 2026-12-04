@@ -64,6 +64,8 @@ lançada → escala → Boletim de Medição (BM) assinado → pré-fatura.
 | Ordem | A linha do tempo da OS veio primeiro (entregue). Agora o M1 marítimo |
 | Base de construção | Em cima do `teste`, que tem o planejamento pausado (reservas de equipamento por dia). Para o módulo ir à produção, o planejamento precisa ser concluído e publicado antes |
 | OS no aceite | O aceite confirma o berço e congela os preços na hora, e abre um **rascunho de planejamento** já preenchido. O planejador ajusta as etapas e lança a OS, pelas regras de hoje |
+| Metodologia de planejamento | Terceiro modo de planejamento, **por hora**, ao lado de "planejada" (por dia) e "atividade realizada". O rascunho do aceite nasce nesse modo, com data e hora em cada etapa. O resto do planejamento continua por dia |
+| Equipamento nos dois modos | Os mesmos equipamentos servem os dois modos. Entre OS por hora, não pode haver sobreposição de horário, e o equipamento pode rodar 24 h. Com OS por dia, as horas da OS por hora entre 08h e 20h somam com as horas/dia do planejamento, até 12 h no dia. O que cai à noite não disputa com o planejamento por dia |
 | Impostos | Valores sem impostos. Proposta e BM trazem o aviso "Impostos conforme a legislação, destacados na nota fiscal". Nenhum cálculo fiscal no sistema |
 
 ## 4. Abordagens consideradas
@@ -86,7 +88,8 @@ lançada → escala → Boletim de Medição (BM) assinado → pré-fatura.
 - **Área interna:** dois módulos novos no menu do Nautilus.
   - **Comercial:** fila de solicitações, orçamentos, propostas, contratos, tabelas, cláusulas, clientes do portal e BM.
   - **Berço:** agenda (Gantt) dos berços, cadastro de berços e bloqueios.
-  - O **Planejamento** recebe o rascunho gerado no aceite, marcado com a origem (proposta e cliente), e lança a OS.
+  - O **Planejamento** recebe o rascunho gerado no aceite, em modo **por hora** e marcado com a origem
+  (proposta e cliente), e lança a OS.
   - A execução continua em **Operação › Apontamentos**, nessa OS, com a faixa de eventos da escala.
 - **Serviços (`lib/`):** `portal-auth.ts` (login, MFA, convite), `portal.ts` (API do portal com filtro
   por cliente), `berths.ts` (berços, bloqueios, disponibilidade), `bookings.ts` (reservas e
@@ -207,6 +210,13 @@ A tabela só recebe linhas novas: nada é alterado nem apagado.
 - `proposals`: orçamento aprovado, número (`PROP-AAAA-NNNN`), versão, validade, PDF (bytes ou arquivo), hash, emitida e assinada por, status, e aceite ou recusa (quem, quando, IP e motivo).
 - `signatures`: documento (tipo e id), signatário (usuário do portal ou membro), papel, hash SHA-256 do PDF, carimbo de hora, IP, user agent e método do MFA confirmado no ato.
 - `plans` ganha `proposal_id` e `booking_id`. É o rascunho aberto no aceite.
+- `plans.mode` ganha o valor `por_hora` (a trava passa a aceitar `planejada`, `realizada` e
+  `por_hora`). Num plano por hora:
+  - o plano, as etapas e as reservas de equipamento guardam data e hora reais, como na atividade
+    realizada;
+  - `hours_per_day` não se aplica: a reserva vale pelo intervalo exato.
+- A trava de reserva (`nautilus_reservation_guard`) é reescrita para os três modos, com a regra da
+  seção 9.
 - `work_orders` ganha `proposal_id` e `booking_id`, preenchidos no lançamento a partir do rascunho.
 - Os preços congelados ficam em `accepted_prices`, uma cópia imutável das linhas aceitas, ligada à
   proposta. A OS lê por `proposal_id`. Assim os preços existem desde o aceite, antes de a OS ser lançada.
@@ -304,15 +314,27 @@ O PDF não diz o que fazer quando uma validação falha (L20). A divisão acima 
 
 **Equipamentos:**
 - O equipamento pedido é reservado na mesma transação.
-- Uma restrição só vale dentro de uma tabela. Por isso, o cruzamento com as reservas do Planejamento
-  (`reservations`) e com a manutenção (OS de manutenção aberta ou impedimento) é feito na aplicação,
-  sob trava consultiva por equipamento (`pg_advisory_xact_lock`).
-- Esse cruzamento fica numa única função, `equipmentBusy`, escrita contra o modelo do `teste`:
-  - reserva em **horas por dia** (`hours_per_day`, até 12 h por equipamento por dia);
-  - rascunho não segura equipamento; só OS lançada disputa.
-  - Uma reserva do portal conta, em cada dia de Brasília que toca, as horas que ocupa nesse dia. O
-    equipamento está ocupado quando essa soma, mais as horas do Planejamento no dia, passa de 12 h
-    (decisão do construtor).
+- A restrição de exclusão só vale dentro de `booking_slots`. O cruzamento com as reservas do
+  Planejamento (`reservations`) e com a manutenção (OS de manutenção aberta ou impedimento) fica nas
+  travas descritas abaixo.
+- No M2, a trava de `booking_slots` já cruza com o planejamento por dia. No M3 entra o modo por hora.
+- **Regra de cruzamento (usuário).** Valem três tipos de ocupação de equipamento:
+  - **por hora:** reserva de plano `por_hora` e linha de equipamento da reserva do portal, sempre
+    pelo intervalo exato;
+  - **por dia:** reserva de plano `planejada`, com `hours_per_day` (até 12 h por dia);
+  - **atividade realizada:** não disputa, como hoje.
+- Regras entre eles:
+  - **por hora × por hora:** não pode haver sobreposição de horário. O equipamento pode rodar 24 h.
+  - **por hora × por dia,** em cada dia de Brasília: as horas por dia do planejamento, mais as horas
+    das ocupações por hora que caem **entre 08h e 20h**, não passam de 12 h. As horas fora desse
+    horário não disputam com o planejamento por dia, que não tem turno noturno.
+  - Como hoje, rascunho do Planejamento não segura equipamento: só OS lançada disputa, e no mesmo
+    plano todas contam. A reserva do portal segura desde o envio.
+- **Onde a regra mora:** no banco, não na tela. As travas de `reservations` e de `booking_slots`
+  aplicam a mesma regra e travam a linha do equipamento (`FOR UPDATE`), como a trava atual já faz.
+  Assim duas gravações ao mesmo tempo, uma no portal e outra no Planejamento, nunca passam juntas
+  (decisão do construtor). Uma única função de leitura, `equipmentBusy`, usa a mesma regra para a
+  agenda e para as alternativas.
 - Equipamento em manutenção não pode ser reservado (PDF, critério 7).
 
 **Bloqueio novo sobre reserva:** a reserva é marcada "reacomodar", o Responsável Comercial é avisado e
@@ -379,14 +401,15 @@ Com mínimo de 10 h: faltam 2,5 h, que entram como 3 h normais (R$ 3.000,00), e 
 6. Abre o **rascunho de planejamento** (usuário), sem lançar:
    - autor: o Responsável Comercial que emitiu a proposta (o rascunho exige um membro interno);
    - cliente, local do berço, descrição com o número da proposta e da solicitação;
-   - fluxo-modelo do serviço, com os dias da janela;
+   - modo `por_hora`, com início e fim da janela em data e hora;
+   - fluxo-modelo do serviço, com as etapas distribuídas na janela;
    - necessidades de equipamento a partir dos recursos reservados;
    - `proposal_id` e `booking_id`.
 7. Avisa o cliente, o Responsável Comercial e quem tem Planejamento ("rascunho de escala aguardando
    lançamento"). A mesma chave devolve o mesmo resultado, sem duplicar o rascunho.
 
-**Depois, no Planejamento:** o planejador ajusta os horários das etapas, escolhe equipamentos e equipe
-e lança, como hoje. No lançamento:
+**Depois, no Planejamento:** o planejador ajusta os horários das etapas (em data e hora), escolhe
+equipamentos e equipe e lança, na mesma tela de hoje. No lançamento:
 - a OS herda `proposal_id` e `booking_id`;
 - as linhas de equipamento da reserva do portal passam a `transferida`: a reserva do Planejamento
   assume a partir daí, e a restrição de exclusão deixa de contar essas linhas (decisão do construtor);
@@ -538,7 +561,7 @@ frequente (decisão do construtor):
 |---|---|---|
 | **M1 Fundação** | Acessos internos novos; clientes do portal com aprovação e condições gerais; usuários por convite; login com MFA (e-mail e TOTP, com TOTP obrigatório sem e-mail); redefinição de MFA; projetos; embarcações e documentos; casca do portal (layout, Início, Cadastros, Notificações); `portal_audits`; teste de vazamento | Dois clientes cadastrados, cada um com usuário e MFA, sem nenhum vazamento entre eles |
 | **M2 Berço, contrato e orçamento** | Berços (com local), bloqueios e feriados na tabela existente; reservas com exclusão no banco; agenda do portal; assistente; validações; vencimento, avisos e prorrogação; contratos, tabelas, cláusulas e motor de cálculo; orçamento automático; fila do Comercial; Gantt; reacomodar | Dois envios no mesmo minuto: só um reserva, o outro recebe alternativas. O orçamento bate com o exemplo da seção 10 |
-| **M3 Proposta, aceite e OS** | Aprovação do orçamento; proposta em PDF assinada, com aviso de impostos; aceite com MFA (transação única) e recusa; rascunho no Planejamento; lançamento ligando a OS à proposta; notificações | O portal aceita uma proposta, o rascunho aparece no Planejamento, o planejador lança e a OS aparece em Operação com os preços congelados. Mudar o contrato depois não muda nada |
+| **M3 Proposta, aceite e OS** | Aprovação do orçamento; proposta em PDF assinada, com aviso de impostos; aceite com MFA (transação única) e recusa; modo de planejamento por hora e trava de cruzamento; rascunho no Planejamento; lançamento ligando a OS à proposta; telas por dia mostrando OS por hora; notificações | O portal aceita uma proposta, o rascunho por hora aparece no Planejamento, o planejador lança e a OS aparece em Operação com os preços congelados. Mudar o contrato depois não muda nada. Um guindaste numa OS por hora das 18h às 06h e numa OS por dia de 10 h no mesmo dia passa; com 11 h no dia, a segunda é recusada |
 | **M4 Escala e fechamento** | Eventos da escala; extras com decisão do cliente; alertas 80/100%; encerramento; BM, assinatura e contestação por linha; complementar; pré-fatura em Excel/CSV | Um BM é assinado e outro é contestado e resolvido com complementar; a pré-fatura sai só com as linhas sem disputa |
 
 Cada fase vai ao site de teste (`teste`, esquema `nautilus_teste`) e espera a validação do usuário
@@ -549,11 +572,13 @@ antes da próxima. Produção só com aprovação explícita.
 - **Dependência do planejamento pausado:** o módulo nasce sobre o `teste` (usuário). Enquanto o
   planejamento não for concluído e publicado, o módulo não vai à produção. Se o planejamento mudar
   de novo o modelo de reserva, só `equipmentBusy` e a abertura do rascunho mudam.
-- **Teto de 12 h por dia do equipamento:** o planejamento limita cada equipamento a 12 h por dia, e o
-  berço opera 24 h. Uma escala que precise do mesmo guindaste mais de 12 h num dia não cabe numa
-  reserva só. Por ora a agenda mostra "sob consulta" e o Comercial resolve com outro equipamento
-  igual. Se isso for comum, o teto precisa virar parâmetro por equipamento, o que é uma mudança no
-  planejamento.
+- **Telas por dia com OS por hora:** Gantt, agenda de equipamentos, TV, D+1 e Programação do dia
+  foram feitos para dias inteiros. Algumas partes já aceitam período com hora (o previsto do
+  Financeiro e a janela de reserva), mas cada tela precisa ser conferida para mostrar uma OS por hora
+  sem arredondar para o dia, e para somar as horas certas na demanda do dia. Isso entra no M3, com
+  teste por tela.
+- **Turno noturno no planejamento por dia:** a regra de cruzamento supõe que o planejamento por dia
+  só opera das 08h às 20h, como o código diz hoje. Se um dia ele ganhar turno noturno, a regra muda.
 - **Aceite sem OS:** se o rascunho ficar parado, o berço segue confirmado sem OS. A tarefa "aceite sem
   OS" e o aviso ao Planejamento cobrem isso; o Gantt mostra a reserva confirmada sem OS em destaque.
 - **Supabase compartilhado:** produção e teste ficam no mesmo projeto. `btree_gist` é extensão do banco
@@ -567,5 +592,5 @@ antes da próxima. Produção só com aprovação explícita.
 
 Nomes de rotas e componentes, layout fino das telas, textos de e-mail, o esquema exato do jsonb das
 cláusulas, o algoritmo das alternativas dentro da regra da seção 9, o desenho do PDF da proposta e do
-BM, os índices, e como distribuir as horas do fluxo-modelo pelos dias da janela no rascunho (o
+BM, os índices, e como distribuir as etapas do fluxo-modelo dentro da janela no rascunho (o
 planejador revisa antes de lançar).
