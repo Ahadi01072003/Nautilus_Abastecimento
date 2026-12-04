@@ -54,3 +54,37 @@ export async function addPortalUser(database:Database,orgId:string,opts:{email?:
  await database.run('INSERT INTO portal_users(id,org_id,name,email,password_hash,created_at,password_changed_at) VALUES(?,?,?,?,?,?,?)',id,orgId,'Pessoa '+mail.split('@')[0],mail,password===null?null:await hashPassword(password),new Date().toISOString(),password===null?null:new Date().toISOString());
  return {id,email:mail,password:password??''};
 }
+
+/** Unidade (local raiz) mínima, para berços. */
+export async function addLocation(database:Database,name?:string){
+ const id=crypto.randomUUID(),t=new Date().toISOString();
+ await database.run("INSERT INTO locations(id,kind,name,created_at,updated_at) VALUES(?,'unidade',?,?,?)",id,name||`Unidade ${++counter}`,t,t);
+ return id;
+}
+/** Tipo de atividade mínimo (ativo por padrão). Precisa de um membro existente como autor. */
+export async function addActivityType(database:Database,opts:{active?:boolean}={}){
+ const n=++counter,id='at'+crypto.randomUUID().slice(0,8),t=new Date().toISOString(),author=await addMember(database,'manager');
+ await database.run('INSERT INTO activity_types(id,code,name,active,created_at,created_by,updated_at) VALUES(?,?,?,?,?,?,?)',id,'AT'+n,'Atividade '+n,opts.active===false?0:1,t,author.id,t);
+ return id;
+}
+let osCounter=1000;
+/** Pedido mínimo (berth_bookings) que satisfaz CHECKs e FKs: cliente, usuário, serviço, atividade e embarcação.
+ *  Não cria ocupação: quem testa insere em berth_occupancy. Datas em ISO (hora cheia). */
+export async function seedBooking(database:Database,opts:{startsAt:string;endsAt:string;status?:string;berthId?:string|null;orgId?:string;userId?:string;serviceId?:string;vesselId?:string}){
+ const t=new Date().toISOString(),id=crypto.randomUUID();
+ const orgId=opts.orgId||(await addPortalClient(database)).orgId;
+ const userId=opts.userId||(await addPortalUser(database,orgId)).id;
+ let serviceId=opts.serviceId;
+ if(!serviceId){
+  serviceId=crypto.randomUUID();
+  await database.run('INSERT INTO portal_services(id,name,hourly_cents,activity_type_id,created_at,updated_at) VALUES(?,?,?,?,?,?)',serviceId,'Serviço '+serviceId.slice(0,6),10000,await addActivityType(database),t,t);
+ }
+ let vesselId=opts.vesselId;
+ if(!vesselId){
+  vesselId=crypto.randomUUID();
+  await database.run('INSERT INTO vessels(id,org_id,name,created_at,updated_at) VALUES(?,?,?,?,?)',vesselId,orgId,'Barco '+vesselId.slice(0,6),t,t);
+ }
+ const hours=(Date.parse(opts.endsAt)-Date.parse(opts.startsAt))/3600000,osNumber=++osCounter;
+ await database.run('INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,status,berth_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,osNumber,orgId,userId,serviceId,vesselId,opts.startsAt,opts.endsAt,hours,10000,hours*10000,opts.status||'confirmada',opts.berthId??null,t);
+ return {id,osNumber,orgId,userId,serviceId,vesselId};
+}
