@@ -35,6 +35,11 @@ function spMidnight(date:string):number{
  if(saoPauloDate(new Date(ms))!==date)throw new AppError('Data inválida.');
  return ms;
 }
+/** Janela reservável (a mesma da grade): de agora até a 00h de São Paulo de hoje + 90 dias (exclusivo).
+ *  Uma hora vale se começa em `from` ou depois e termina até `until`; a hora em andamento já não vale. */
+export function bookingWindow(nowMs:number=Date.now()):{from:number;until:number}{
+ return {from:nowMs,until:spMidnight(saoPauloDate(new Date(nowMs)))+MAX_DAYS*DAY};
+}
 const clampDays=(days:number)=>Math.min(31,Math.max(1,Math.trunc(Number(days))||1));
 
 export async function saveBerth(ex:Executor,actor:Member,input:{id?:string;name:unknown;locationId:unknown;active:boolean;position?:number;version?:number}):Promise<{id:string}>{
@@ -95,7 +100,7 @@ export async function removeBlock(ex:Executor,actor:Member,blockId:string):Promi
 /** Grade de 24 horas por dia (SP). Verde = algum berço ativo livre; passado e fora do horizonte de 90 dias = false. */
 export async function availability(ex:Executor,fromDate:string,days:number,nowMs:number=Date.now()):Promise<{from:string;days:{date:string;free:boolean[]}[]}>{
  const n=clampDays(days),start=spMidnight(fromDate),end=start+n*DAY;
- const horizon=spMidnight(saoPauloDate(new Date(nowMs)))+MAX_DAYS*DAY;
+ const horizon=bookingWindow(nowMs).until;
  const active=(await ex.first<{n:number}>('SELECT count(*)::int n FROM berths WHERE active=1'))?.n??0;
  const rows=await ex.all<{berth_id:string;s:string;e:string}>(
   `SELECT o.berth_id,o.starts_at s,o.ends_at e FROM berth_occupancy o JOIN berths b ON b.id=o.berth_id
