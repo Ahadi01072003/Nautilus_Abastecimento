@@ -13,7 +13,7 @@ info:
     - Sem sessão: 401 `AUTH_REQUIRED`. Sessão sem MFA confirmado: 401 `MFA_REQUIRED`
       (só as rotas `auth/mfa/*`, `auth/totp/*` e `auth/logout` aceitam essa sessão).
     - Limites por minuto: público 10 por endereço (`portal_login`), mais 3 por e-mail na recuperação de senha
-      (`portal_reset`); MFA 10 por sessão; leitura 120 e escrita 60 por usuário. Acima disso, 429.
+      (`portal_reset`); MFA 10 por sessão (exceto `auth/logout`); leitura 120 e escrita 60 por usuário. Acima disso, 429.
     - Nenhuma resposta traz preço ou valor.
     - Respostas com `Cache-Control: no-store`.
 servers:
@@ -109,7 +109,9 @@ paths:
     post:
       tags: [Acesso]
       summary: Pedir o link de nova senha
-      description: A resposta é a mesma, exista o e-mail ou não. O envio acontece depois da resposta.
+      description: |
+        A resposta é a mesma, exista o e-mail ou não. O envio acontece depois da resposta. O link usa só
+        `APP_URL`; em produção sem `APP_URL`, responde 503 (o Host da requisição nunca vira link).
       security: []
       requestBody:
         required: true
@@ -128,6 +130,9 @@ paths:
           description: Envio de e-mail indisponível no ambiente.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '429': {$ref: '#/components/responses/Error'}
+        '503':
+          description: Recuperação de senha indisponível (APP_URL ausente em produção).
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /auth/mfa/send:
     post:
       tags: [Acesso]
@@ -160,7 +165,17 @@ paths:
     post:
       tags: [Acesso]
       summary: Gerar o segredo e o QR code do app autenticador
-      description: No primeiro acesso sem e-mail (sessão pendente) ou com MFA já confirmado.
+      description: |
+        No primeiro acesso sem e-mail (sessão pendente), sem corpo. Com o MFA já confirmado, exige a senha
+        atual em `{password}`; senha errada ou ausente responde 400.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password: {type: string, description: Obrigatória com o MFA já confirmado}
       responses:
         '200':
           description: Segredo para cadastro no app.
@@ -172,8 +187,10 @@ paths:
                   secret: {type: string}
                   uri: {type: string}
                   qrSvg: {type: string}
+        '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/Error'}
   /auth/totp/confirm:
     post:
@@ -203,7 +220,7 @@ paths:
     post:
       tags: [Acesso]
       summary: Sair
-      description: Encerra a sessão e apaga o cookie (Max-Age=0).
+      description: Encerra a sessão e apaga o cookie (Max-Age=0). Sem limite de requisições.
       responses:
         '200': {$ref: '#/components/responses/Ok'}
         '403': {$ref: '#/components/responses/Error'}

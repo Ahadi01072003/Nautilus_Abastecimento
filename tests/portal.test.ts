@@ -1,11 +1,12 @@
 import {test,before,after,beforeEach} from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {freshDatabase,addMember,addPortalClient,addPortalUser} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {portalLogin,portalSession,sendLoginCode,verifyLoginCode,type PortalRole} from '../lib/portal-auth';
 import {createSession} from '../lib/auth';
 import {totpCode} from '../lib/portal-rules';
-import {PORTAL_GET,type Ctx} from '../lib/portal';
+import {PORTAL_GET,trustedOrigin,type Ctx} from '../lib/portal';
 import {GET,POST} from '../app/api/portal/v1/[...path]/route';
 import type {Database} from '../lib/db';
 
@@ -108,7 +109,11 @@ test('sessão sem MFA recebe MFA_REQUIRED fora das rotas de MFA',async()=>{
  assert.equal(body.client.status,'aprovado');
  // Método de MFA: o app só depois do cadastro; voltar ao e-mail pede a senha e desliga o app.
  assert.equal((await post('account/mfa',{token,body:{method:'totp'}})).status,409);
- const start=await post('auth/totp/start',{token});
+ // Com o acesso confirmado, cadastrar o app pede a senha atual.
+ assert.equal((await post('auth/totp/start',{token})).status,415);
+ assert.equal((await post('auth/totp/start',{token,body:{}})).status,400);
+ assert.equal((await post('auth/totp/start',{token,body:{password:'errada'}})).status,400);
+ const start=await post('auth/totp/start',{token,body:{password:u.password}});
  assert.equal(start.status,200);
  const {secret}=await start.json() as {secret:string};
  assert.equal((await post('auth/totp/confirm',{token,body:{code:totpCode(secret,Math.floor(Date.now()/30000))}})).status,200);
@@ -121,6 +126,10 @@ test('sessão sem MFA recebe MFA_REQUIRED fora das rotas de MFA',async()=>{
  const u2=await addPortalUser(db,orgId);
  const secure=await POST(new Request('https://portal.test/api/portal/v1/auth/login',{method:'POST',headers:{Origin:'https://portal.test','Content-Type':'application/json'},body:JSON.stringify({email:u2.email,password:u2.password})}));
  assert.match(secure.headers.get('Set-Cookie')||'',/; Secure/);
+ // Sair funciona mesmo com o limite do MFA esgotado para a sessão.
+ const sessionId=createHash('sha256').update(token).digest('hex');
+ await db.run('INSERT INTO rate_limits(key,window_start,hits) VALUES(?,?,1000) ON CONFLICT(key) DO UPDATE SET window_start=excluded.window_start,hits=1000',sessionId+':portal_mfa',Math.floor(Date.now()/60000));
+ assert.equal((await post('auth/mfa/send',{token})).status,429);
  const logout=await post('auth/logout',{token});
  assert.equal(logout.status,200);
  assert.match(logout.headers.get('Set-Cookie')||'',/^nautilus_portal=; .*Max-Age=0/);
@@ -273,4 +282,33 @@ test('nenhuma resposta traz preço',async()=>{
  }
  const projects=await PORTAL_GET.projects(c,new URL(BASE+'projects')) as {name:string}[];
  assert.deepEqual(projects.map(p=>p.name),['Projeto Norte']);
+});
+
+test('link de nova senha só usa APP_URL; em produção sem APP_URL, recusa',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const u=await addPortalUser(db,orgId);
+ const e=process.env as Record<string,string|undefined>,saved={app:e.APP_URL,node:e.NODE_ENV};
+ // Host e Origin forjados passam pelo sameOrigin (mesma origem), mas o link nasce de APP_URL.
+ const forged=()=>POST(new Request('http://evil.example/api/portal/v1/auth/password/forgot',{method:'POST',headers:{Host:'evil.example',Origin:'http://evil.example','Content-Type':'application/json','x-forwarded-for':`10.9.0.${++ipCounter}`},body:JSON.stringify({email:u.email})}));
+ try{
+  e.APP_URL='https://portal.nautilus.test';
+  assert.equal((await forged()).status,200);
+  const mail=sent.find(m=>m.to===u.email&&/nova senha/i.test(m.subject));
+  assert.ok(mail);
+  assert.match(mail.body,/https:\/\/portal\.nautilus\.test\/portal\/senha\//);
+  assert.doesNotMatch(mail.body,/evil/);
+  delete e.APP_URL;e.NODE_ENV='production';
+  const req=new Request('http://evil.example/x');
+  assert.equal(trustedOrigin(req),null);
+  sent=[];
+  const r=await forged();
+  assert.equal(r.status,503);
+  assert.match((await r.json()).error,/Recuperação de senha indisponível/);
+  assert.equal(sent.length,0);
+  e.NODE_ENV='test';
+  assert.equal(trustedOrigin(req),'http://evil.example');
+ }finally{
+  if(saved.app===undefined)delete e.APP_URL;else e.APP_URL=saved.app;
+  if(saved.node===undefined)delete e.NODE_ENV;else e.NODE_ENV=saved.node;
+ }
 });

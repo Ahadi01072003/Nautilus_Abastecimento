@@ -1,6 +1,6 @@
 // Portal do cliente · API v1: leituras e ações do usuário do portal.
 // A org vem sempre da sessão (s.user.org_id), nunca do corpo ou da URL; id de outra org responde 404.
-import {db,type Row} from './db';
+import {db,env,type Row} from './db';
 import {AppError,required} from './domain';
 import {verifyPassword} from './auth';
 import {portalAudit,type AuditActor} from './portal-audit';
@@ -8,6 +8,7 @@ import {portalMailer} from './portal-mail';
 import {changePortalPassword,type PortalSession,type PortalRole} from './portal-auth';
 import {listVessels,saveVessel,saveVesselDocument,removeVesselDocument,vesselDocumentFile,type VesselInput} from './vessels';
 
+/** origin: base confiável para links (APP_URL; fora da produção, a origem da requisição). Vazia em produção sem APP_URL. */
 export type Ctx={s:PortalSession;ip:string|null;origin:string};
 type Get=(ctx:Ctx,url:URL)=>Promise<unknown>;
 type Post=(ctx:Ctx,body:Row)=>Promise<unknown>;
@@ -32,6 +33,20 @@ function requireMfa(s:PortalSession){
 export function allowAction(s:PortalSession,action:string){
  requireMfa(s);
  if(!PORTAL_ACTION_ROLES[action]?.includes(s.user.role))throw new AppError('Seu perfil no portal não permite esta ação.',403);
+}
+
+/** Base dos links enviados por e-mail: só APP_URL. A origem da requisição (Host, que o cliente controla) só vale fora da produção. */
+export function trustedOrigin(req:Request):string|null{
+ const app=env().APP_URL;
+ if(app)return app.replace(/\/+$/,'');
+ return process.env.NODE_ENV==='production'?null:new URL(req.url).origin;
+}
+
+/** Senha atual do usuário, exigida para mudar o MFA com a sessão já confirmada. */
+export async function confirmPassword(s:PortalSession,password:unknown){
+ const row=await db().first<{password_hash:string|null}>('SELECT password_hash FROM portal_users WHERE id=? AND active=1',s.user.id);
+ if(!row)throw new AppError('Sua sessão terminou. Entre novamente.',401);
+ if(typeof password!=='string'||!await verifyPassword(password.slice(0,200),row.password_hash))throw new AppError('A senha atual não confere.');
 }
 
 const today=()=>new Date().toISOString().slice(0,10);
@@ -110,7 +125,7 @@ const actions:Record<string,Post>={
  async 'account/mfa'({s,ip},b){
   // Ativar o app é pelo cadastro (auth/totp/start e confirm). Aqui só se volta ao código por e-mail, com a senha.
   if(b.method!=='email'&&b.method!=='totp')throw new AppError('Método de confirmação inválido.');
-  const row=await db().first<{totp_confirmed:number;password_hash:string|null}>('SELECT totp_confirmed,password_hash FROM portal_users WHERE id=? AND active=1',s.user.id);
+  const row=await db().first<{totp_confirmed:number}>('SELECT totp_confirmed FROM portal_users WHERE id=? AND active=1',s.user.id);
   if(!row)throw new AppError('Sua sessão terminou. Entre novamente.',401);
   if(b.method==='totp'){
    if(!row.totp_confirmed)throw new AppError('Cadastre o app autenticador antes de escolhê-lo.',409);
@@ -118,7 +133,7 @@ const actions:Record<string,Post>={
   }
   if(!row.totp_confirmed)return {mfaMethod:'email'};
   if(!portalMailer().available())throw new AppError('Envio de e-mail indisponível: o app autenticador continua obrigatório.',409);
-  if(typeof b.password!=='string'||!await verifyPassword(b.password.slice(0,200),row.password_hash))throw new AppError('A senha atual não confere.');
+  await confirmPassword(s,b.password);
   await db().tx(async tx=>{
    await tx.run("UPDATE portal_users SET totp_secret=NULL,totp_confirmed=0,totp_last_step=NULL,mfa_method='email' WHERE id=?",s.user.id);
    await portalAudit(tx,actorOf(s),{orgId:s.user.org_id,entity:'portal_user',entityId:s.user.id,action:'Método de MFA alterado',before:{mfa_method:'totp'},after:{mfa_method:'email'},ip});

@@ -3,16 +3,16 @@
 import {createHash} from 'node:crypto';
 import {after} from 'next/server';
 import {AppError} from '@/lib/domain';
-import {env} from '@/lib/db';
 import {json,error} from '@/lib/api-error';
 import {boundedJSON,sameOrigin,rateLimit,clientKey,ipOf} from '@/lib/security';
 import {readAttachmentBody} from '@/lib/finance-files';
 import {portalMailer} from '@/lib/portal-mail';
 import {normalizeEmail} from '@/lib/portal-rules';
 import {PORTAL_COOKIE,PORTAL_MAX_MS,portalLogin,portalSession,portalLogout,sendLoginCode,verifyLoginCode,startTotp,confirmTotp,verifyTotp,inviteInfo,acceptInvite,requestPasswordReset,type PortalSession} from '@/lib/portal-auth';
-import {PORTAL_GET,PORTAL_POST,allowAction,uploadVesselDocument,type Ctx} from '@/lib/portal';
+import {PORTAL_GET,PORTAL_POST,allowAction,confirmPassword,trustedOrigin,uploadVesselDocument,type Ctx} from '@/lib/portal';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
+export const maxDuration=30;
 
 const PUBLIC_POST=new Set(['auth/login','auth/invite/accept','auth/password/forgot','auth/password/reset']);
 const MFA_POST=new Set(['auth/mfa/send','auth/mfa/verify','auth/totp/start','auth/totp/confirm','auth/totp/verify','auth/logout']);
@@ -32,8 +32,7 @@ function withCookie(req:Request,res:Response,value:string,maxAge:number){
  res.headers.append('Set-Cookie',`${PORTAL_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req)?'; Secure':''}`);
  return res;
 }
-const origin=(req:Request)=>env().APP_URL||new URL(req.url).origin;
-const ctxOf=(req:Request,s:PortalSession):Ctx=>({s,ip:ipOf(req),origin:origin(req)});
+const ctxOf=(req:Request,s:PortalSession):Ctx=>({s,ip:ipOf(req),origin:trustedOrigin(req)||''});
 
 async function fullSession(req:Request){
  const s=await portalSession(tokenOf(req),{allowPendingMfa:true});
@@ -58,23 +57,31 @@ async function publicPost(req:Request,path:string){
  // auth/password/forgot: também limitado por e-mail; a resposta é a mesma, exista o e-mail ou não.
  const mail=normalizeEmail(body.email);
  await rateLimit('reset_'+createHash('sha256').update(mail).digest('hex').slice(0,32),'portal_reset');
- const reset=()=>requestPasswordReset(mail,origin(req));
+ const base=trustedOrigin(req);
+ if(!base)throw new AppError('Recuperação de senha indisponível no momento. Fale com o Comercial da Nautilus.',503);
+ const reset=()=>requestPasswordReset(mail,base);
  if(!portalMailer().available())return json(await reset());
  await afterResponse(reset);
  return json({ok:true});
 }
 
 async function mfaPost(req:Request,path:string){
- const token=tokenOf(req),s=await portalSession(token,{allowPendingMfa:true});
+ const token=tokenOf(req);
  if(path==='auth/logout'){
-  if(s)await rateLimit(s.sessionId,'portal_mfa');
+  // Sem limite: sair sempre apaga a sessão e o cookie.
   await portalLogout(token);
   return withCookie(req,json({ok:true}),'',0);
  }
+ const s=await portalSession(token,{allowPendingMfa:true});
  if(!s)throw new AppError('Sua sessão expirou. Entre novamente.',401,'AUTH_REQUIRED');
  await rateLimit(s.sessionId,'portal_mfa');
  if(path==='auth/mfa/send')return json(await sendLoginCode(s));
- if(path==='auth/totp/start')return json(await startTotp(s));
+ if(path==='auth/totp/start'){
+  // Com o acesso já confirmado, cadastrar o app pede a senha atual (cookie roubado não troca o MFA).
+  // No primeiro acesso (sessão pendente), segue sem senha.
+  if(s.mfaOk)await confirmPassword(s,(await boundedJSON(req)).password);
+  return json(await startTotp(s));
+ }
  const body=await boundedJSON(req),ip=ipOf(req);
  if(path==='auth/mfa/verify')return json(await verifyLoginCode(s,body.code,ip));
  if(path==='auth/totp/confirm')return json(await confirmTotp(s,body.code,ip));
