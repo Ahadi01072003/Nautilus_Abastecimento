@@ -122,13 +122,15 @@ export async function refuseBooking(ex:Executor,actor:Member,input:{id:unknown;r
 }
 
 /** Confirma no berço escolhido e lança a OS com o número reservado, tudo na mesma transação. */
-export async function confirmBooking(ex:Executor,actor:Member,input:{id:unknown;berthId:unknown;version:unknown}){
+export async function confirmBooking(ex:Executor,actor:Member,input:{id:unknown;berthId:unknown;version:unknown},nowMs:number=Date.now()){
  const id=idOf(input.id),version=versionOf(input.version),berthId=required(input.berthId,'Berço',100);
  return atomic(ex,async tx=>{
   const b=await tx.first('SELECT * FROM berth_bookings WHERE id=? FOR UPDATE',id);
   if(!b)throw new AppError(NOT_FOUND,404);
   if(b.status!=='aceita'||b.version!==version)throw new AppError(CHANGED,409);
   const startsAt=iso(b.starts_at)!,endsAt=iso(b.ends_at)!;
+  // Período já começado não vira OS (a OS nasceria atrasada e a hora em andamento não é reservável).
+  if(Date.parse(startsAt)<=nowMs)throw new AppError('O horário do pedido já passou.',409);
   // Trava o berço antes de conferir (ordem pedido → berço). Desativar o berço pega o mesmo bloqueio, então a situação
   // e a ocupação lidas daqui em diante já são as finais; o bloqueio do gatilho da ocupação vira repetição.
   const berth=await tx.first('SELECT id,name,location_id,active FROM berths WHERE id=? FOR NO KEY UPDATE',berthId);

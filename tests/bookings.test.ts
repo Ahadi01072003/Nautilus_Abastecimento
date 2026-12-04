@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait} from './helpers';
+import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait,seedBooking} from './helpers';
 import {submitBooking,listMyBookings,proposeBooking,refuseBooking,answerProposal,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,bookingMail,sendBookingMail} from '../lib/bookings';
 import {saveBerth,addBlock} from '../lib/berths';
 import {saveService} from '../lib/portal-services';
@@ -222,6 +222,27 @@ test('berço desativado durante a confirmação: a confirmação espera e respon
  assert.equal(err.status,409);assert.match(err.message,/Berço inativo\./);
  assert.equal((await row(id)).status,'aceita');
  assert.ok(!await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',id));
+});
+
+test('confirmação de pedido cujo horário já começou dá 409 e não grava nada',async()=>{
+ await reset();const a=await berth();
+ const PAST=/O horário do pedido já passou\./;
+ // Semeado direto: o envio recusa período passado.
+ const old=await seedBooking(db,{startsAt:'2026-01-05T12:00:00Z',endsAt:'2026-01-05T14:00:00Z',status:'aceita',orgId:sA.user.org_id,userId:sA.user.id});
+ await rejects(confirmBooking(db,actor,{id:old.id,berthId:a,version:0}),409,PAST);
+ // Com o relógio do teste: início igual a agora já conta como começado; uma hora antes ainda confirma.
+ const {id,osNumber}=await accepted(sA,'2030-02-02T12:00:00Z','2030-02-02T14:00:00Z');
+ const version=(await row(id)).version;
+ await rejects(confirmBooking(db,actor,{id,berthId:a,version},Date.parse('2030-02-02T12:00:00Z')),409,PAST);
+ await rejects(confirmBooking(db,actor,{id,berthId:a,version},Date.parse('2030-02-02T13:30:00Z')),409,PAST);
+ for(const b of [old.id,id]){
+  const r=await row(b);
+  assert.equal(r.status,'aceita');assert.equal(r.work_order_id,null);assert.equal(r.berth_id,null);
+  assert.ok(!await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',b));
+ }
+ assert.ok(!await db.first('SELECT 1 FROM work_orders WHERE number IN (?,?)',old.osNumber,osNumber));
+ await confirmBooking(db,actor,{id,berthId:a,version},Date.parse('2030-02-02T11:00:00Z'));
+ assert.equal((await row(id)).status,'confirmada');
 });
 
 test('cancelar confirmado com OS programada cancela a OS e libera o berço; com OS em andamento dá 409',async()=>{
