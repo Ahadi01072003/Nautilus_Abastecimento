@@ -91,6 +91,43 @@ test('migração roda duas vezes sem erro',async()=>{
  await db.run(sql);
 });
 
+test('0036 recusa banco com sobras do Portal M1 (tabela, coluna ou formato antigo) e não grava nada',async()=>{
+ const sql=readFileSync(join(import.meta.dirname,'..','db','migrations','0036_portal_fundacao.sql'),'utf8');
+ const leftovers=[
+  'CREATE TABLE portal_terms(version int PRIMARY KEY)',
+  'CREATE TABLE portal_mfa_codes(session_id text PRIMARY KEY)',
+  'CREATE TABLE client_projects(id text PRIMARY KEY)',
+  'CREATE TABLE vessel_documents(id text PRIMARY KEY)',
+  'CREATE TABLE portal_notifications(id text PRIMARY KEY)',
+  'CREATE TABLE portal_audits(id text PRIMARY KEY)',
+  "ALTER TABLE portal_clients ADD COLUMN status text NOT NULL DEFAULT 'em_analise'",
+  'ALTER TABLE portal_clients DROP COLUMN active',
+  'ALTER TABLE vessels ADD COLUMN loa_m numeric(6,2)',
+  'ALTER TABLE vessels ADD COLUMN draft_m numeric(5,2)',
+  "ALTER TABLE portal_users ADD COLUMN role text NOT NULL DEFAULT 'leitor'",
+  'ALTER TABLE portal_sessions ADD COLUMN mfa_ok int NOT NULL DEFAULT 0',
+ ];
+ for(const leftover of leftovers){
+  await assert.rejects(db.tx(async tx=>{await tx.run(leftover);await tx.run(sql);}),
+   (e:{message:string})=>{assert.match(e.message,/Portal do M1 ainda presente: apague as tabelas antes da 0036/,leftover);return true;},leftover);
+ }
+ // A transação voltou atrás: o banco segue no formato novo e a 0036 roda de novo sem erro.
+ assert.ok(await db.first("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='portal_clients' AND column_name='active'"));
+ await db.run(sql);
+});
+
+test('0036 sobre tabelas no formato do M1 (sem apagar) recusa em vez de seguir com NOTICE',async()=>{
+ // Esquema de rascunho só com as tabelas do portal no formato do M1, como num banco em que a linha da 0036 foi apagada.
+ const old=`CREATE TABLE portal_clients(org_id text PRIMARY KEY,status text NOT NULL DEFAULT 'em_analise',created_at text NOT NULL)`;
+ await assert.rejects(db.tx(async tx=>{
+  await tx.run('CREATE SCHEMA m1_sobra');
+  await tx.run('SET LOCAL search_path TO m1_sobra,public');
+  await tx.run(old);
+  await tx.run(readFileSync(join(import.meta.dirname,'..','db','migrations','0036_portal_fundacao.sql'),'utf8'));
+ }),/Portal do M1 ainda presente: apague as tabelas antes da 0036/);
+ assert.equal((await db.first<{x:string|null}>("SELECT to_regnamespace('m1_sobra')::text x"))?.x,null);
+});
+
 test('membro aceita o acesso comercial; comercial_resp e berco (sobras do M1) são recusados',async()=>{
  const m=await addMember(db,'operator');
  await db.run("UPDATE members SET capabilities='{comercial,planejamento}' WHERE id=?",m.id);

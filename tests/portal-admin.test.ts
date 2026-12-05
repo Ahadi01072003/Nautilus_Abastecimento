@@ -5,6 +5,7 @@ import {setPortalMailer} from '../lib/portal-mail';
 import {portalLogin,portalSession,acceptInvite} from '../lib/portal-auth';
 import {submitBooking,answerProposal} from '../lib/bookings';
 import {flowsMutate} from '../lib/flows';
+import {freeType} from '../lib/planning';
 import {commercialGet,commercialMutate,COMMERCIAL_ROUTES} from '../lib/portal-admin';
 import type {Database,Row} from '../lib/db';
 import type {Member} from '../lib/permissions';
@@ -201,7 +202,17 @@ test('berços, bloqueios, ocupação e serviços',async()=>{
  const services=await g('commercial/services',com);
  const sv=services.services.find((x:Row)=>x.id===service);
  assert.equal(sv.hourly_cents,120000);
- assert.ok(services.activityTypes.some((t:Row)=>t.id===flow));
+ assert.ok(services.activityTypes.some((t:Row)=>t.id===flow&&t.active===1));
+ // O tipo de sistema (OS sem fluxo) não é oferecido; o tipo inativo de um serviço vem marcado como inativo.
+ const sys=(await db.tx(tx=>freeType(tx,com))).id as string;
+ const off=(await flowsMutate('flows/save',{code:'OFF'+seq,name:'Desligado '+seq,steps:[{key:'off-0001',name:'Etapa'}]},(await addMember(db,'manager'))) as {id:string}).id;
+ const offService=(await mut('commercial/services/save',{name:'Serviço OFF '+seq,hourlyCents:100,activityTypeId:off,active:true},com)).id as string;
+ await db.run('UPDATE activity_types SET active=0 WHERE id=?',off);
+ const after=await g('commercial/services',com);
+ assert.ok(!after.activityTypes.some((t:Row)=>t.id===sys));
+ assert.ok(after.activityTypes.some((t:Row)=>t.id===off&&t.active===0));
+ assert.ok(after.services.some((x:Row)=>x.id===offService));
+ await rejects(mut('commercial/services/save',{name:'Serviço SYS '+seq,hourlyCents:100,activityTypeId:sys,active:true},com),400);
 });
 
 test('pedidos: proposta, confirmação, cancelamento e recusa enviam e-mail pelo after() só com e-mail ligado',async()=>{

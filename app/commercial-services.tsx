@@ -12,6 +12,7 @@ import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Badge,Choice,Empty,Field,Toggle,load,type R} from './kit';
 import {Panel,send,errorText,money,reaisToCents,centsToReais} from './commercial-kit';
+import {serviceTypeOptions,type ServiceType} from '@/lib/commercial-ui';
 
 export default function CommercialServices({refreshKey}:{refreshKey:number}){
  const [data,setData]=useState<R|null>(null),[error,setError]=useState('');
@@ -39,8 +40,11 @@ export default function CommercialServices({refreshKey}:{refreshKey:number}){
 
  if(error&&!data)return <div className="error-panel"><AlertTriangle/><h2>Não foi possível carregar os serviços</h2><p>{error}</p><Button onClick={()=>void refresh()}>Tentar novamente</Button></div>;
  if(!data)return <div className="loading-grid"><Skeleton className="h-64 rounded-xl"/></div>;
- const types=data.activityTypes.map((t:R)=>({value:t.id,label:`${t.code} · ${t.name}`}));
- const typeName=(id:string)=>types.find((t:{value:string})=>t.value===id)?.label||'Tipo inativo';
+ const allTypes=data.activityTypes as ServiceType[];
+ // O tipo inativo do serviço em edição continua visível no seletor, marcado como inativo.
+ const types=serviceTypeOptions(allTypes,modal?.item?.activity_type_id||'');
+ const typeInactive=!!form.activityTypeId&&!allTypes.some(t=>t.id===form.activityTypeId&&t.active===1);
+ const typeName=(id:string)=>{const t=allTypes.find(x=>x.id===id);return t?`${t.code} · ${t.name}${t.active===1?'':' (inativo)'}`:'Tipo inativo';};
 
  return <div className="cm-stack">
   <Panel title="Serviços do portal" subtitle="O cliente escolhe o serviço sem ver o preço. O preço do pedido é horas × valor por hora, gravado no envio."
@@ -64,7 +68,7 @@ export default function CommercialServices({refreshKey}:{refreshKey:number}){
     <Field label="Nome *" wide><Input required maxLength={120} value={form.name} onChange={e=>set('name',e.target.value)}/></Field>
     <Field label="Descrição" wide hint="Até 500 caracteres."><Textarea maxLength={500} rows={3} value={form.description} onChange={e=>set('description',e.target.value)}/></Field>
     <Field label="Valor por hora (R$) *" hint={cents!=null?`${money(cents)} por hora.`:'Ex.: 1.500,00'}><Input required inputMode="decimal" value={form.value} onChange={e=>set('value',e.target.value)}/></Field>
-    <Field label="Tipo de atividade *" hint="Fluxo usado para lançar a OS na confirmação."><Choice value={form.activityTypeId} onChange={v=>set('activityTypeId',v)} options={types}/></Field>
+    <Field label="Tipo de atividade *" hint={typeInactive?'Tipo inativo: para o serviço ficar ativo, escolha um tipo ativo.':'Fluxo usado para lançar a OS na confirmação.'}><Choice value={form.activityTypeId} onChange={v=>set('activityTypeId',v)} options={types}/></Field>
     <Toggle title="Serviço ativo" description="Só serviços ativos aparecem no portal." checked={!!form.active} onChange={v=>set('active',v)}/>
     {modal?.item&&<div className="notice wide"><Info size={17}/><span>Mudar o valor vale para os próximos pedidos. Os já enviados mantêm o valor gravado.</span></div>}
    </div>

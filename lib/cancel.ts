@@ -27,11 +27,22 @@ export async function cancelOrder(b:Row,member:Member){
   :await db().first('SELECT work_order_id id FROM plans WHERE id=?',idOf(b.id,'Planejamento'));
  if(!ref?.id)throw new AppError('OS não encontrada.',404);
  return db().tx(async tx=>{
+  // OS de pedido do portal: o pedido é travado antes da OS (a mesma ordem de cancelBooking, sem deadlock).
+  const booking=await tx.first<{id:string;status:string}>('SELECT id,status FROM berth_bookings WHERE work_order_id=? FOR UPDATE',ref.id);
   const w=await tx.first('SELECT * FROM work_orders WHERE id=? FOR UPDATE',ref.id);
   if(!w||!inScope(a,w.org_id))throw new AppError('OS não encontrada ou fora do seu acesso.',404);
   if(w.status==='cancelada')return {ok:true,repeated:true,message:`${osNumber(w.number)} já estava cancelada.`};
   if(b.version!=null&&b.version!==w.version)throw new AppError('A OS mudou. Atualize a tela antes de cancelar.',409);
-  return cancelOrderInTx(tx,a,w,reason);
+  const result=await cancelOrderInTx(tx,a,w,reason);
+  // Pedido confirmado desta OS: deixa de ocupar o berço e passa a cancelado (cancelBooking chama só cancelOrderInTx,
+  // então esta liberação acontece uma vez, aqui). bookingId vai para a rota avisar o cliente; não sai na resposta.
+  if(booking?.status==='confirmada'){
+   await tx.run('DELETE FROM berth_occupancy WHERE booking_id=?',booking.id);
+   await tx.run(`UPDATE berth_bookings SET status='cancelada',cancel_reason=?,closed_at=?,closed_by=?,closed_by_name=?,version=version+1
+    WHERE id=? AND status='confirmada'`,'OS cancelada no Planejamento/Operação: '+reason,now(),a.id,a.name,booking.id);
+   return {...result,bookingId:booking.id};
+  }
+  return result;
  });
 }
 

@@ -214,7 +214,8 @@ export type BookingMailKind='proposta'|'confirmado'|'recusado'|'cancelado';
 export type BookingMailData={id:string;to:string;name:string;osNumber:number;serviceName:string;vesselName:string;startsAt:string;endsAt:string;
  proposedCents:number|null;proposalText:string;proposalVersion:number;berthName:string|null;reason:string};
 
-async function mailData(ex:Executor,id:string):Promise<BookingMailData>{
+/** Dados do e-mail ao cliente, com a situação atual do pedido. */
+export async function mailData(ex:Executor,id:string):Promise<BookingMailData>{
  const r=(await ex.first(`${DETAIL_SELECT} WHERE k.id=?`,id))!;
  return {id,to:r.user_email,name:r.user_name,osNumber:r.os_number,serviceName:r.service_name,vesselName:r.vessel_name,startsAt:iso(r.starts_at)!,endsAt:iso(r.ends_at)!,
   proposedCents:r.proposed_cents==null?null:Number(r.proposed_cents),proposalText:r.proposal_text||'',proposalVersion:r.proposal_version,berthName:r.berth_name??null,

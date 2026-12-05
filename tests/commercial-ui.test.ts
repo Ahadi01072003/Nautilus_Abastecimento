@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar} from '../lib/commercial-ui';
+import {money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions} from '../lib/commercial-ui';
 
 const nb=(s:string)=>s.replace(/\s/g,' ');
 
@@ -55,4 +55,13 @@ test('weekWindow e placeBar: barra recortada na janela de 7 dias, em fração da
  assert.ok(Math.abs(c.left+c.width-1)<1e-9);assert.equal(c.clipEnd,true);
  // Fora da janela.
  assert.equal(placeBar(w,'2026-12-20T03:00:00Z','2026-12-20T05:00:00Z'),null);
+});
+
+test('serviceTypeOptions: só tipos ativos, mais o tipo inativo atual do serviço marcado (inativo)',()=>{
+ const types=[{id:'a',code:'ATR',name:'Atracação',active:1},{id:'b',code:'OLD',name:'Antigo',active:0},{id:'c',code:'X',name:'Outro antigo',active:0}];
+ assert.deepEqual(serviceTypeOptions(types,''),[{value:'a',label:'ATR · Atracação'}]);
+ assert.deepEqual(serviceTypeOptions(types,'a'),[{value:'a',label:'ATR · Atracação'}]);
+ assert.deepEqual(serviceTypeOptions(types,'b'),[{value:'a',label:'ATR · Atracação'},{value:'b',label:'OLD · Antigo (inativo)'}]);
+ // Tipo que nem veio na lista: aparece como inativo, sem pré-selecionar uma opção que não existe.
+ assert.deepEqual(serviceTypeOptions(types,'z'),[{value:'a',label:'ATR · Atracação'},{value:'z',label:'Tipo inativo'}]);
 });

@@ -11,8 +11,13 @@ export async function saveService(ex:Executor,actor:Member,input:{id?:string;nam
  const cents=input.hourlyCents;
  if(typeof cents!=='number'||!Number.isInteger(cents)||cents<0||cents>100000000)throw new AppError('Valor por hora inválido.');
  const typeId=required(input.activityTypeId,'Tipo de atividade',100);
- const type=await ex.first('SELECT active FROM activity_types WHERE id=?',typeId);
- if(!type||!type.active)throw new AppError('Tipo de atividade inválido ou inativo.');
+ // Tipo ativo e de cadastro (o de sistema, da OS sem fluxo, não serve) só é exigido para serviço novo, serviço ativo ou
+ // troca de tipo: um serviço cujo tipo foi desativado depois ainda pode ser desativado e editado enquanto inativo.
+ const current=input.id?await ex.first<{activity_type_id:string}>('SELECT activity_type_id FROM portal_services WHERE id=?',input.id):null;
+ if(!input.id||input.active||current?.activity_type_id!==typeId){
+  const type=await ex.first('SELECT active,system FROM activity_types WHERE id=?',typeId);
+  if(!type||!type.active||type.system)throw new AppError('Tipo de atividade inválido ou inativo.');
+ }
  if(await ex.first('SELECT id FROM portal_services WHERE lower(name)=lower(?) AND id<>?',name,input.id||''))throw new AppError('Já existe um serviço com este nome.',409);
  const active=input.active?1:0,now=new Date().toISOString();
  if(!input.id){

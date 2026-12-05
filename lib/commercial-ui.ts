@@ -47,3 +47,16 @@ export function placeBar(w:Week,startsAt:string,endsAt:string):{left:number;widt
  return {left:(a-w.startMs)/span,width:(b-a)/span,clipStart:s<w.startMs,clipEnd:e>w.endMs};
 }
 export const HOURS_PER_WEEK=7*24;
+
+/** Opções do tipo de atividade no formulário do serviço: os tipos ativos e, se o tipo atual do serviço estiver
+ *  inativo (ou nem vier na lista), ele também, marcado como inativo, para o seletor não ficar sem a opção escolhida. */
+export type ServiceType={id:string;code:string;name:string;active:number};
+export function serviceTypeOptions(types:ServiceType[],currentId:string):{value:string;label:string}[]{
+ const label=(t:ServiceType)=>`${t.code} · ${t.name}`;
+ const options=types.filter(t=>t.active===1).map(t=>({value:t.id,label:label(t)}));
+ if(currentId&&!options.some(o=>o.value===currentId)){
+  const t=types.find(x=>x.id===currentId);
+  options.push({value:currentId,label:t?`${label(t)} (inativo)`:'Tipo inativo'});
+ }
+ return options;
+}

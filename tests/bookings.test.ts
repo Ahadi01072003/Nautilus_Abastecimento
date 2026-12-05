@@ -2,7 +2,10 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait,seedBooking} from './helpers';
 import {submitBooking,listMyBookings,proposeBooking,refuseBooking,answerProposal,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,bookingMail,sendBookingMail} from '../lib/bookings';
-import {saveBerth,addBlock} from '../lib/berths';
+import {saveBerth,addBlock,availability,freeBerths} from '../lib/berths';
+import {cancelOrder} from '../lib/cancel';
+import {createDraftFrom,launchDraft} from '../lib/planning';
+import {cancelOrderAndNotify} from '../lib/portal-admin';
 import {saveService} from '../lib/portal-services';
 import {flowsMutate} from '../lib/flows';
 import {setPortalMailer} from '../lib/portal-mail';
@@ -37,6 +40,14 @@ async function accepted(s:PortalSession,startsAt:string,endsAt:string){
  return {id,osNumber};
 }
 const confirm=async(id:string,berthId:string)=>confirmBooking(db,com,{id,berthId,version:(await row(id)).version});
+/** OS comum, lançada pelo gestor e sem pedido do portal. */
+const plainOrder=()=>db.tx(async tx=>{
+ const at=(await tx.first('SELECT activity_type_id FROM portal_services WHERE id=?',service))!.activity_type_id;
+ const {pid}=await createDraftFrom(tx,actor,at,{org_id:sA.user.org_id,location_id:loc,description:'OS comum'});
+ await tx.run('UPDATE plans SET planned_start=?,planned_end=? WHERE id=?','2030-03-01T12:00:00.000Z','2030-03-01T14:00:00.000Z',pid);
+ await tx.run('UPDATE plan_steps SET planned_start=?,planned_end=? WHERE plan_id=? AND included=1','2030-03-01T12:00:00.000Z','2030-03-01T14:00:00.000Z',pid);
+ return (await launchDraft(tx,actor,pid,'plain:'+crypto.randomUUID())).workOrderId;
+});
 
 before(async()=>{
  ctx=await freshDatabase();db=ctx.database;
@@ -255,7 +266,11 @@ test('cancelar confirmado com OS programada cancela a OS e libera o berço; com 
  const x=await accepted(sA,'2030-01-28T12:00:00Z','2030-01-28T16:00:00Z');
  const {workOrderId}=await confirm(x.id,a);
  await rejects(cancelBooking(db,com,{id:x.id,reason:'',version:(await row(x.id)).version}),400,/Motivo/);
- await cancelBooking(db,com,{id:x.id,reason:'Navio atrasou',version:(await row(x.id)).version});
+ const v0=(await row(x.id)).version;
+ await cancelBooking(db,com,{id:x.id,reason:'Navio atrasou',version:v0});
+ // Uma transição só: a versão sobe 1, o motivo é o do Comercial e a OS tem uma única auditoria de cancelamento.
+ assert.equal((await row(x.id)).version,v0+1);
+ assert.equal((await db.first<{n:number}>("SELECT count(*)::int n FROM audits WHERE action='Planejamento: OS cancelada' AND entity_id=?",workOrderId))!.n,1);
  const w=await db.first('SELECT * FROM work_orders WHERE id=?',workOrderId);
  assert.equal(w!.status,'cancelada');assert.equal(w!.cancel_reason,'Navio atrasou');
  assert.ok((await db.all('SELECT status FROM os_steps WHERE work_order_id=?',workOrderId)).every(s=>s.status==='cancelada'));
@@ -276,6 +291,51 @@ test('cancelar confirmado com OS programada cancela a OS e libera o berço; com 
  assert.equal((await row(z.id)).status,'cancelada');
  const v=await submit(sA,'2030-01-29T13:00:00Z','2030-01-29T14:00:00Z');
  await rejects(cancelBooking(db,com,{id:v.id,reason:'Não',version:0}),409,/./); // em validação: recusar, não cancelar
+});
+
+test('OS do pedido cancelada fora do pedido (cancelOrder) cancela o pedido e libera o berço',async()=>{
+ await reset();const a=await berth();
+ const startsAt='2030-02-03T12:00:00.000Z',endsAt='2030-02-03T16:00:00.000Z'; // 09h às 13h SP
+ const x=await accepted(sA,startsAt,endsAt);
+ const {workOrderId}=await confirm(x.id,a);
+ const hours=async()=>(await availability(db,'2030-02-03',1,NOW)).days[0].free.slice(9,13);
+ assert.deepEqual(await hours(),[false,false,false,false]);
+ const planner=await addMember(db,'planner');
+ const v0=(await row(x.id)).version;
+ await cancelOrder({workOrderId,reason:'Cais interditado'},planner);
+ assert.equal((await db.first('SELECT status FROM work_orders WHERE id=?',workOrderId))!.status,'cancelada');
+ const b=await row(x.id);
+ assert.equal(b.status,'cancelada');assert.equal(b.version,v0+1);
+ assert.equal(b.cancel_reason,'OS cancelada no Planejamento/Operação: Cais interditado');
+ assert.equal(b.closed_by,planner.id);assert.equal(b.closed_by_name,planner.name);assert.ok(b.closed_at);
+ assert.ok(!await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',x.id));
+ assert.deepEqual(await hours(),[true,true,true,true]);
+ assert.ok((await freeBerths(db,startsAt,endsAt)).some(f=>f.id===a));
+ assert.equal((await listMyBookings(db,sA)).find(r=>r.id===x.id)!.status_label,'Cancelado');
+ // Cancelar de novo: OS já cancelada, nada muda no pedido.
+ const again=await cancelOrder({workOrderId,reason:'De novo'},planner) as {repeated?:boolean};
+ assert.equal(again.repeated,true);assert.equal((await row(x.id)).version,v0+1);
+ // O Comercial também não cancela de novo.
+ await rejects(cancelBooking(db,com,{id:x.id,reason:'X',version:v0+1}),409,/./);
+});
+
+test('cancelamento da OS pela rota do Planejamento avisa o cliente do pedido por e-mail',async()=>{
+ await reset();const a=await berth();
+ const sent:{to:string;subject:string;body:string;key:string}[]=[];
+ setPortalMailer({available:()=>true,send:async(to,subject,body,key)=>{sent.push({to,subject,body,key});}});
+ try{
+  const x=await accepted(sA,'2030-02-04T12:00:00Z','2030-02-04T16:00:00Z');
+  const {workOrderId}=await confirm(x.id,a);
+  const r=await cancelOrderAndNotify({workOrderId,reason:'Maré'},actor) as Row;
+  assert.equal(r.ok,true);assert.equal(r.bookingId,undefined);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].to,sA.user.email);assert.match(sent[0].subject,/Pedido cancelado/);assert.equal(sent[0].key,`booking:${x.id}:cancelado`);
+  // OS sem pedido: nenhum e-mail.
+  const plain=await plainOrder();
+  const r2=await cancelOrderAndNotify({workOrderId:plain,reason:'Sem pedido'},actor) as Row;
+  assert.equal(r2.ok,true);assert.equal(sent.length,1);
+  assert.equal((await db.first('SELECT status FROM work_orders WHERE id=?',plain))!.status,'cancelada');
+ }finally{setPortalMailer(null);}
 });
 
 test('proposta envia e-mail quando o e-mail está disponível',async()=>{
@@ -306,4 +366,8 @@ test('Comercial sem planejamento só grava as auditorias do pedido (OS lançada 
  const op=await addMember(db,'operator');
  await db.run('UPDATE members SET capabilities=? WHERE id=?',[],op.id);
  await assert.rejects(db.tx(tx=>audit(tx,op,'Planejamento: OS lançada',crypto.randomUUID(),{})),/Auditoria sem autorização/);
+ // Com o acesso comercial, só para OS de pedido do portal: OS comum (sem pedido) é recusada.
+ const plain=await plainOrder();
+ for(const action of ['Planejamento: OS lançada','Planejamento: OS cancelada'])
+  await assert.rejects(db.tx(tx=>audit(tx,com,action,plain,{})),/Auditoria sem autorização/,action);
 });

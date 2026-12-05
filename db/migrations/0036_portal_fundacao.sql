@@ -2,6 +2,24 @@
 -- berços, bloqueios, serviços, pedidos e ocupação. Acesso interno único do Comercial ('comercial').
 SET LOCAL lock_timeout='15s';
 
+-- Banco onde o Portal M1 (a 0036 antiga) já rodou: os CREATE TABLE IF NOT EXISTS abaixo passariam só com NOTICE e as
+-- tabelas ficariam no formato do M1. Recusa a migração inteira até as tabelas do M1 serem apagadas. Banco novo ou
+-- já migrado por esta 0036 não tem nenhum destes sinais (rodar de novo segue idempotente).
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema()
+              AND table_name IN ('portal_terms','portal_mfa_codes','client_projects','vessel_documents','portal_notifications','portal_audits'))
+     OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND (
+              (table_name = 'portal_clients' AND column_name IN ('status','approved_at','terms_version'))
+           OR (table_name = 'portal_users' AND column_name IN ('role','mfa_method','totp_secret'))
+           OR (table_name = 'portal_sessions' AND column_name IN ('mfa_ok','mfa_at'))
+           OR (table_name = 'vessels' AND column_name IN ('loa_m','beam_m','draft_m','mmsi'))))
+     OR (EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'portal_clients')
+         AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'portal_clients' AND column_name = 'active'))
+  THEN
+    RAISE EXCEPTION 'Portal do M1 ainda presente: apague as tabelas antes da 0036';
+  END IF;
+END $$;
+
 ALTER TABLE members DROP CONSTRAINT IF EXISTS member_capabilities;
 -- Sobras do M1: quem tinha 'comercial_resp' passa a ter 'comercial' (sem repetir); 'comercial_resp' e 'berco' saem de todos.
 UPDATE members SET capabilities=array_remove(array_remove(
@@ -153,6 +171,8 @@ CREATE TABLE IF NOT EXISTS berth_bookings (
 );
 CREATE INDEX IF NOT EXISTS berth_bookings_org_idx ON berth_bookings (org_id, created_at);
 CREATE INDEX IF NOT EXISTS berth_bookings_status_idx ON berth_bookings (status);
+-- cancelOrder trava o pedido da OS (WHERE work_order_id=?) antes da OS.
+CREATE INDEX IF NOT EXISTS berth_bookings_work_order_idx ON berth_bookings (work_order_id);
 
 CREATE TABLE IF NOT EXISTS berth_occupancy (
   id text PRIMARY KEY,
@@ -181,7 +201,8 @@ CREATE OR REPLACE TRIGGER berth_occupancy_guard BEFORE INSERT OR UPDATE ON berth
 
 -- Auditoria: o Comercial confirma e cancela pedidos do portal sem o acesso de planejamento (spec §12.10).
 -- Corpo igual ao da 0026, mais a cláusula 'comercial', limitada às duas ações que a confirmação e o cancelamento gravam
--- (launchDraft: 'Planejamento: OS lançada'; cancelOrderInTx: 'Planejamento: OS cancelada').
+-- (launchDraft: 'Planejamento: OS lançada'; cancelOrderInTx: 'Planejamento: OS cancelada'), e só para OS de pedido do portal:
+-- a OS tem o número reservado no pedido (na confirmação a OS já existe quando a auditoria entra e o pedido já tem o número).
 -- Mais 'Comercial: empresa cliente cadastrada' (commercial/clients/create com empresa nova), só para a empresa cujo portal
 -- o próprio autor abriu na mesma transação: o Comercial não ganha as ações de 'Cadastros gerais:%'.
 CREATE OR REPLACE FUNCTION nautilus_audit_actor_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -200,7 +221,8 @@ BEGIN
       OR ('operacao' = ANY(capabilities) AND (NEW.action LIKE 'Operação:%' OR NEW.action = 'Condição técnica: NC crítica' OR NEW.action = 'Manutenção: leitura registrada'))
       OR ('financeiro' = ANY(capabilities) AND NEW.action LIKE 'Financeiro:%')
       OR ('ferramentaria' = ANY(capabilities) AND NEW.action LIKE 'Ferramentaria:%')
-      OR ('comercial' = ANY(capabilities) AND NEW.action IN ('Planejamento: OS lançada','Planejamento: OS cancelada'))
+      OR ('comercial' = ANY(capabilities) AND NEW.action IN ('Planejamento: OS lançada','Planejamento: OS cancelada')
+          AND EXISTS (SELECT 1 FROM berth_bookings k JOIN work_orders w ON w.number = k.os_number WHERE w.id = NEW.entity_id))
       OR ('comercial' = ANY(capabilities) AND NEW.action = 'Comercial: empresa cliente cadastrada'
           AND EXISTS (SELECT 1 FROM portal_clients WHERE org_id = NEW.entity_id AND created_by = NEW.author_id))
       OR (NEW.action LIKE 'Exportação:%' AND NEW.entity_id IS NOT NULL

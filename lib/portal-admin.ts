@@ -9,7 +9,8 @@ import {normalizeEmail} from './portal-rules';
 import {listVessels} from './vessels';
 import {saveBerth,listBerths,addBlock,removeBlock,freeBerths,occupancy} from './berths';
 import {saveService,listServices} from './portal-services';
-import {proposeBooking,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,type BookingMailKind,type BookingMailData} from './bookings';
+import {proposeBooking,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
+import {cancelOrder} from './cancel';
 import {afterResponse,trustedOrigin} from './portal';
 import {audit,defaultBar} from './registry';
 import {saoPauloDate} from './sp-date';
@@ -69,6 +70,14 @@ async function withMail<T extends {mail:BookingMailData}>(kind:BookingMailKind,r
  return rest;
 }
 
+/** planning/cancel: cancela a OS (cancelOrder) e, se ela era de um pedido do portal, avisa o cliente do cancelamento
+ *  depois da resposta, pelo mesmo caminho dos e-mails do Comercial. O id do pedido não vai na resposta. */
+export async function cancelOrderAndNotify(body:Row,member:Member){
+ const {bookingId,...rest}=await cancelOrder(body,member) as Awaited<ReturnType<typeof cancelOrder>>&{bookingId?:string};
+ if(bookingId&&portalMailer().available())await mailLater('cancelado',await mailData(db(),bookingId));
+ return rest;
+}
+
 const reads:Record<string,Get>={
  'commercial/clients':()=>db().all(
   `SELECT o.id org_id,o.name,o.acronym,CASE WHEN c.org_id IS NULL THEN 'sem_portal' WHEN c.active=1 THEN 'ativo' ELSE 'inativo' END portal,
@@ -103,7 +112,9 @@ const reads:Record<string,Get>={
  async 'commercial/services'(){
   const [services,activityTypes]=await Promise.all([
    listServices(db(),{activeOnly:false}),
-   db().all('SELECT id,code,name FROM activity_types WHERE active=1 ORDER BY lower(name)'),
+   // Tipos ativos de cadastro (sem o de sistema) e, marcados como inativos (active=0), os que algum serviço ainda usa.
+   db().all(`SELECT id,code,name,CASE WHEN t.system=1 THEN 0 ELSE t.active END active FROM activity_types t
+    WHERE (t.active=1 AND t.system=0) OR EXISTS(SELECT 1 FROM portal_services s WHERE s.activity_type_id=t.id) ORDER BY lower(name)`),
   ]);
   return {services,activityTypes};
  },
