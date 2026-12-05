@@ -149,6 +149,8 @@ test('berços, bloqueios, ocupação e serviços',async()=>{
  const {com,berth,service}=await scenario();
  const berths=await g('commercial/berths',com);
  assert.ok(berths.berths.some((b:Row)=>b.id===berth));
+ // Locais para o formulário do berço: o Comercial não tem acesso aos Cadastros.
+ assert.ok(berths.locations.some((l:Row)=>l.id===loc&&typeof l.name==='string'&&'parent_id' in l));
  const blockId=(await mut('commercial/blocks/add',{berthId:berth,startsAt:hour(24),endsAt:hour(26),reason:'Dragagem'},com)).id as string;
  assert.ok((await g('commercial/berths',com)).blocks.some((b:Row)=>b.id===blockId&&b.reason==='Dragagem'));
  const occ=await g('commercial/occupancy',com,'?days=7') as Row[];

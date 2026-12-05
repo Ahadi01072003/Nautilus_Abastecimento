@@ -458,7 +458,7 @@ paths:
       tags: [Comercial]
       servers: [{url: /api}]
       security: [{internalCookie: []}]
-      summary: Berços e bloqueios vigentes
+      summary: Berços, bloqueios vigentes e locais ativos (para o formulário do berço)
       responses:
         '200':
           description: OK.
@@ -469,6 +469,7 @@ paths:
                 properties:
                   berths: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, location_id: {type: string}, active: {type: integer}, position: {type: integer}, version: {type: integer}}}}
                   blocks: {type: array, items: {type: object, properties: {id: {type: string}, berth_id: {type: string}, starts_at: {type: string, format: date-time}, ends_at: {type: string, format: date-time}, reason: {type: string}, created_by_name: {type: string}}}}
+                  locations: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, kind: {type: string, enum: [unidade, area, local]}, parent_id: {type: [string, 'null']}}}}
         '403': {$ref: '#/components/responses/Error'}
   /commercial/berths/save:
     post:
@@ -556,7 +557,7 @@ paths:
                     startsAt: {type: string, format: date-time}
                     endsAt: {type: string, format: date-time}
                     kind: {type: string, enum: [pedido, bloqueio]}
-                    label: {type: string, description: '"OS 1234 · Cliente" ou o motivo do bloqueio.'}
+                    label: {type: string, description: '"OS 001234 · Cliente" ou o motivo do bloqueio.'}
         '400': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /commercial/services:

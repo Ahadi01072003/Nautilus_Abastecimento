@@ -2,7 +2,7 @@
 // Configuração central de módulos e telas. Uma tela só aparece quando existe e quando o
 // servidor a libera em actor.modules; o servidor revalida cada consulta e comando.
 import {useEffect,useState} from 'react';
-import {LayoutDashboard,Fuel,Warehouse,Bell,Truck,Users,Download,CalendarDays,KeyRound,LogOut,ChevronDown,Building2,MapPin,ListChecks,Tags,Workflow,Database,Droplets,CalendarRange,CalendarPlus,ListOrdered,HardHat,ClipboardList,Gauge,Wrench,ClipboardCheck,Timer,Activity,Radar,ClipboardPlus,type LucideIcon,Landmark,Receipt,BadgeDollarSign,FileSpreadsheet,Settings2,Hammer,Boxes,ArrowLeftRight,LayoutList,Handshake,Layers,Briefcase} from 'lucide-react';
+import {LayoutDashboard,Fuel,Warehouse,Bell,Truck,Users,Download,CalendarDays,KeyRound,LogOut,ChevronDown,Building2,MapPin,ListChecks,Tags,Workflow,Database,Droplets,CalendarRange,CalendarPlus,ListOrdered,HardHat,ClipboardList,Gauge,Wrench,ClipboardCheck,Timer,Activity,Radar,ClipboardPlus,type LucideIcon,Landmark,Receipt,BadgeDollarSign,FileSpreadsheet,Settings2,Hammer,Boxes,ArrowLeftRight,LayoutList,Handshake,Layers,Briefcase,Inbox,Anchor,Tag} from 'lucide-react';
 import {Sidebar,SidebarContent,SidebarHeader,SidebarFooter,SidebarGroup,SidebarGroupLabel,SidebarMenu,SidebarMenuItem,SidebarMenuButton,SidebarMenuSub,SidebarMenuSubItem,SidebarMenuSubButton,useSidebar} from '@/components/ui/sidebar';
 import {signOut} from './login';
 import Bathy from './bathy';
@@ -51,7 +51,10 @@ export const MODULES:Module[]=[
   {id:'fer-cadastros',label:'Cadastros',icon:LayoutList,subtitle:'Unidades de medida, categorias, locais e solicitantes.'},
  ]},
  {id:'comercial',label:'Comercial',icon:Briefcase,screens:[
-  {id:'com-clientes',label:'Clientes do portal',icon:Building2,subtitle:'Cadastro aprovado, usuários e convites, MFA, projetos, embarcações e condições gerais de cada cliente.'},
+  {id:'com-pedidos',label:'Pedidos do portal',icon:Inbox,subtitle:'Pedidos de berço dos clientes: preço calculado, proposta, recusa, confirmação no berço (lança a OS) e cancelamento.'},
+  {id:'com-bercos',label:'Berços',icon:Anchor,subtitle:'Ocupação da semana por berço, cadastro dos berços e bloqueios de período.'},
+  {id:'com-servicos',label:'Serviços',icon:Tag,subtitle:'Serviços que o cliente pede no portal, com valor por hora e o tipo de atividade da OS.'},
+  {id:'com-clientes',label:'Clientes do portal',icon:Building2,subtitle:'Empresas com portal, ativas ou não, e os usuários de cada uma com os links de senha.'},
  ]},
  {id:'cadastros',label:'Cadastros gerais',icon:Database,screens:[
   {id:'cad-solicitantes',label:'Solicitantes e clientes',icon:Building2,subtitle:'Organizações solicitantes, etiquetas visuais e pessoas de contato.'},

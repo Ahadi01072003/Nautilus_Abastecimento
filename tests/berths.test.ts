@@ -134,7 +134,8 @@ test('occupancy devolve rótulos de pedido e bloqueio',async()=>{
  assert.equal(rows.length,2);
  const p=rows.find(r=>r.kind==='pedido')!,k=rows.find(r=>r.kind==='bloqueio')!;
  const org=await db.first('SELECT name FROM requester_orgs WHERE id=?',bk.orgId);
- assert.equal(p.label,`OS ${bk.osNumber} · ${org!.name}`);
+ // Número da OS como no resto do sistema (6 dígitos), igual à fila do Comercial.
+ assert.equal(p.label,`OS ${String(bk.osNumber).padStart(6,'0')} · ${org!.name}`);
  assert.equal(k.label,'Dique seco');
  assert.equal((await occupancy(db,'2030-01-20',1)).filter(r=>r.berthId===a).length,0);
 });

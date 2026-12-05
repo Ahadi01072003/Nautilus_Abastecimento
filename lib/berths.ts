@@ -4,6 +4,7 @@ import type {Executor,Database,Row} from './db';
 import {AppError,required,text} from './domain';
 import type {Member} from './permissions';
 import {saoPauloDate,SP_OFFSET_HOURS} from './sp-date';
+import {osLabel} from './agenda-time';
 
 /** ISO em hora cheia (UTC). */
 export type Hour=string;
@@ -142,5 +143,5 @@ export async function occupancy(ex:Executor,fromDate:string,days:number):Promise
    LEFT JOIN berth_blocks bl ON bl.id=o.block_id
    WHERE o.starts_at<? AND o.ends_at>? ORDER BY o.starts_at,b.position,lower(b.name)`,new Date(end).toISOString(),new Date(start).toISOString());
  return rows.map(r=>({berthId:r.berth_id,berthName:r.berth_name,startsAt:new Date(r.starts_at).toISOString(),endsAt:new Date(r.ends_at).toISOString(),
-  kind:r.booking_id?'pedido' as const:'bloqueio' as const,label:r.booking_id?`OS ${r.os_number} · ${r.org_name}`:String(r.reason||'')}));
+  kind:r.booking_id?'pedido' as const:'bloqueio' as const,label:r.booking_id?`${osLabel(r.os_number)} · ${r.org_name}`:String(r.reason||'')}));
 }

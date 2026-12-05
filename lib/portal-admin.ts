@@ -74,11 +74,13 @@ const reads:Record<string,Get>={
   return {client,users,vessels};
  },
  async 'commercial/berths'(){
-  const [berths,blocks]=await Promise.all([
+  // Locais ativos (com o pai, para mostrar o caminho): o formulário do berço não depende do acesso aos Cadastros.
+  const [berths,blocks,locations]=await Promise.all([
    listBerths(db()),
    db().all('SELECT id,berth_id,starts_at,ends_at,reason,created_at,created_by_name FROM berth_blocks WHERE removed_at IS NULL AND ends_at>now() ORDER BY starts_at'),
+   db().all('SELECT id,name,kind,parent_id FROM locations WHERE active=1 ORDER BY lower(name)'),
   ]);
-  return {berths,blocks:blocks.map(b=>({...b,starts_at:new Date(b.starts_at).toISOString(),ends_at:new Date(b.ends_at).toISOString()}))};
+  return {berths,locations,blocks:blocks.map(b=>({...b,starts_at:new Date(b.starts_at).toISOString(),ends_at:new Date(b.ends_at).toISOString()}))};
  },
  'commercial/occupancy':url=>{
   const from=url.searchParams.get('from')||saoPauloDate();
