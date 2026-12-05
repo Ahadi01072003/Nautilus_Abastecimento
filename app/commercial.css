@@ -165,4 +165,6 @@
  .cm-cards td.cm-act{position:absolute;top:10px;right:12px;width:auto}
  .cm-cards td.cm-act-row{grid-column:1/-1}
  .cm-cards td.cm-act-row .cm-row{justify-content:flex-start}
+ /* Na meia coluna do cartão a etiqueta quebra a linha em vez de invadir a coluna vizinha. */
+ .cm-cards td .n-badge{white-space:normal;max-width:100%;overflow-wrap:anywhere}
 }

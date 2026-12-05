@@ -20,7 +20,7 @@ type Modal={kind:'client'}|{kind:'user'}|{kind:'deactivateUser'|'passwordLink',u
 /** Link para entrega manual: o portal não envia e-mail daqui. Convite (7 dias) ou nova senha (1 hora). */
 type ManualLink={url:string,purpose:'convite'|'senha',name:string};
 
-export default function CommercialClients({refreshKey,canRegister=false}:{refreshKey:number,canRegister?:boolean}){
+export default function CommercialClients({refreshKey}:{refreshKey:number}){
  const [list,setList]=useState<R[]|null>(null),[error,setError]=useState('');
  const [orgId,setOrgId]=useState<string|null>(null),[detail,setDetail]=useState<R|null>(null),[detailError,setDetailError]=useState('');
  const [modal,setModal]=useState<Modal>(null),[form,setForm]=useState<R>({}),[saving,setSaving]=useState(false),[formError,setFormError]=useState('');
@@ -51,11 +51,9 @@ export default function CommercialClients({refreshKey,canRegister=false}:{refres
   e.preventDefault();if(!modal)return;setSaving(true);setFormError('');
   try{
    if(modal.kind==='client'){
-    let id=form.orgId as string;
-    // Empresa nova: cadastrada em Solicitantes como cliente ativo (exige o acesso aos Cadastros) e já com portal.
-    if(form.mode==='nova')id=(await send<{id:string}>('registry/orgs',{name:form.name,acronym:form.acronym,color:form.color,category:'cliente',active:1})).id;
-    await send('commercial/clients/create',{orgId:id});
-    toast.success('Portal aberto. Agora crie os usuários do cliente.');setModal(null);await refreshList();openClient(id);
+    // Empresa nova: o servidor cadastra a empresa (Cliente, ativa) e abre o portal na mesma transação.
+    const r=await send<{orgId:string}>('commercial/clients/create',form.mode==='nova'?{newOrg:{name:form.name,acronym:form.acronym,color:form.color}}:{orgId:form.orgId});
+    toast.success('Portal aberto. Agora crie os usuários do cliente.');setModal(null);await refreshList();openClient(r.orgId);
    }else if(modal.kind==='user'){
     const r=await send<{link:string}>('commercial/users/create',{orgId,name:form.name,email:form.email});
     setModal(null);setLink({url:r.link,purpose:'convite',name:form.name});
@@ -124,12 +122,12 @@ export default function CommercialClients({refreshKey,canRegister=false}:{refres
      <div className="segmented wide" role="group" aria-label="Empresa">{[['existente','Empresa de Solicitantes'],['nova','Nova empresa']].map(([v,l])=><button key={v} type="button" aria-pressed={form.mode===v} onClick={()=>set('mode',v)}>{l}</button>)}</div>
      {form.mode==='existente'&&(available.length?<Field label="Empresa *" wide hint="Empresas da categoria Cliente, ativas e ainda sem portal."><Choice value={form.orgId} onChange={v=>set('orgId',v)} options={available}/></Field>
       :<div className="notice wide"><Building2 size={17}/><span>Todas as empresas clientes já têm portal. Use “Nova empresa”.</span></div>)}
-     {form.mode==='nova'&&(canRegister?<>
+     {form.mode==='nova'&&<>
       <Field label="Nome *" wide><Input required maxLength={120} value={form.name} onChange={e=>set('name',e.target.value)}/></Field>
       <Field label="Sigla *" hint="Até 12 letras ou números."><Input required maxLength={12} value={form.acronym} onChange={e=>set('acronym',e.target.value.toUpperCase())}/></Field>
       <Field label="Cor da etiqueta *"><Input required type="color" value={form.color} onChange={e=>set('color',e.target.value)}/></Field>
-      <small className="wide cm-muted">A empresa é cadastrada em Cadastros gerais › Solicitantes como Cliente.</small>
-     </>:<div className="notice warn wide"><AlertTriangle size={17}/><span>Cadastrar empresa nova exige o acesso a Cadastros gerais. Peça para cadastrar em Solicitantes, com a categoria Cliente, e depois escolha em “Empresa de Solicitantes”.</span></div>)}
+      <small className="wide cm-muted">A empresa também passa a aparecer em Cadastros gerais › Solicitantes, como Cliente.</small>
+     </>}
     </>}
     {modal?.kind==='user'&&<>
      <Field label="Nome *" wide><Input required maxLength={120} value={form.name} onChange={e=>set('name',e.target.value)}/></Field>
@@ -139,7 +137,7 @@ export default function CommercialClients({refreshKey,canRegister=false}:{refres
    </div>
    {formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}
    <div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setModal(null)} disabled={saving}>Voltar</Button>
-    <Button type="submit" className={modal?.kind==='deactivateUser'||modal?.kind==='deactivateClient'?'cm-danger':'primary-action'} disabled={saving||(modal?.kind==='client'&&(form.mode==='existente'?!form.orgId:!canRegister))}>
+    <Button type="submit" className={modal?.kind==='deactivateUser'||modal?.kind==='deactivateClient'?'cm-danger':'primary-action'} disabled={saving||(modal?.kind==='client'&&form.mode==='existente'&&!form.orgId)}>
      {saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:{client:'Abrir portal',user:'Criar e gerar link',passwordLink:'Gerar link',deactivateUser:'Desativar',deactivateClient:'Desativar'}[modal?.kind||'client']}</Button></div></form>
   </DialogContent></Dialog>
 

@@ -117,7 +117,7 @@ export default function Workspace({identity}:{identity:Identity}){
  {view==='com-pedidos'&&<CommercialBookings refreshKey={registryTick} onChanged={()=>void refreshCommercial()}/>}
  {view==='com-bercos'&&<CommercialBerths refreshKey={registryTick}/>}
  {view==='com-servicos'&&<CommercialServices refreshKey={registryTick}/>}
- {view==='com-clientes'&&<CommercialClients refreshKey={registryTick} canRegister={manage||!!data.actor.capabilities?.includes('cadastros')}/>}
+ {view==='com-clientes'&&<CommercialClients refreshKey={registryTick}/>}
  {view.startsWith('cad-')&&<Registry view={view} actorId={data.actor.id} manager={manage} refreshKey={registryTick} onChanged={()=>void refresh()}/>}
  {view==='plan-fluxos'&&<Flows refreshKey={registryTick}/>}
  {['plan-atividade','plan-os'].includes(view)&&<Planning view={view} planId={planId} openPlan={openPlan} navigate={navigate} openOrder={openOrder} refreshKey={registryTick}/>}

@@ -374,10 +374,31 @@ paths:
       tags: [Comercial]
       servers: [{url: /api}]
       security: [{internalCookie: []}]
-      summary: Abrir o portal para uma empresa cliente já cadastrada (fica ativo)
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [orgId], properties: {orgId: {type: string}}}}}}
+      summary: Abrir o portal para uma empresa cliente (fica ativo)
+      description: >-
+        Mande `orgId` (empresa da categoria Cliente, ativa e sem portal) OU `newOrg` (empresa nova), nunca os dois.
+        Com `newOrg`, a empresa é cadastrada em Solicitantes como Cliente ativa e o portal é aberto na mesma transação;
+        só exige o acesso `comercial` e grava a auditoria 'Comercial: empresa cliente cadastrada'.
+        409 quando o nome (sem diferenciar maiúsculas) ou a sigla já existem, ou quando a empresa já tem portal; nada é criado.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {type: object, required: [orgId], properties: {orgId: {type: string}}}
+                - type: object
+                  required: [newOrg]
+                  properties:
+                    newOrg:
+                      type: object
+                      required: [name, acronym]
+                      properties:
+                        name: {type: string, maxLength: 120, description: Espaços nas pontas são removidos.}
+                        acronym: {type: string, maxLength: 12, pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,11}$', description: Gravada em maiúsculas.}
+                        color: {type: string, pattern: '^#[0-9A-Fa-f]{6}$', description: 'Cor da etiqueta; sem ela, #1F6F8B.'}
       responses:
-        '200': {description: OK., content: {application/json: {schema: {$ref: '#/components/schemas/ClientState'}}}}
+        '200': {description: OK. Com newOrg, orgId é o id da empresa criada., content: {application/json: {schema: {$ref: '#/components/schemas/ClientState'}}}}
         '400': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}

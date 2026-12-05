@@ -17,6 +17,10 @@ const first=(q:string,...v:unknown[])=>db().first(q,...v);
 export function audit(tx:Executor,a:Member,action:string,entityId:string,detail:unknown){
  return tx.run('INSERT INTO audits(id,action,entity_id,author_id,author_name,created_at,detail) VALUES(?,?,?,?,?,?,?)',id(),action,entityId,a.id,a.name,now(),JSON.stringify(detail??{}));
 }
+/** Barra de HH da OS para uma organização nova: OCP OCEANPACT → OCP; as demais → Equinor. */
+export function defaultBar(name:string,acronym:string){
+ return acronym==='OCP'||acronym==='OCPT'||/^OCP/i.test(name)||/^OCEAN\s*PACT/i.test(name)?'ocp':'equinor';
+}
 /** Lista de IDs (sem repetição) enviada pela tela. */
 export function idList(value:unknown,label:string,max=200){
  if(value==null)return [] as string[];
@@ -106,7 +110,7 @@ export async function registryMutate(path:string,b:Row,member:Member){
   if(!/^[A-Z0-9][A-Z0-9 ._-]{0,11}$/.test(acronym))throw new AppError('Sigla deve ter até 12 letras ou números.');
   if(!COLOR.test(color))throw new AppError('Cor inválida. Use o formato #RRGGBB.');
   // Barra de HH da OS (planejamento): OCP OCEANPACT → OCP; os demais → Equinor (a Gestão pode mudar).
-  const bar=b.bar==null||b.bar===''?(old?.bar||(acronym==='OCP'||acronym==='OCPT'||/^OCP/i.test(name)||/^OCEAN\s*PACT/i.test(name)?'ocp':'equinor')):String(b.bar);
+  const bar=b.bar==null||b.bar===''?(old?.bar||defaultBar(name,acronym)):String(b.bar);
   if(!['ocp','equinor'].includes(bar))throw new AppError('Barra inválida: OCP ou Equinor.');
   const oid=old?.id||id(),active=flag(b.active);
   await db().tx(async tx=>{

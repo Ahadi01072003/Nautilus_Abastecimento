@@ -11,6 +11,7 @@ import {saveBerth,listBerths,addBlock,removeBlock,freeBerths,occupancy} from './
 import {saveService,listServices} from './portal-services';
 import {proposeBooking,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,type BookingMailKind,type BookingMailData} from './bookings';
 import {afterResponse,trustedOrigin} from './portal';
+import {audit,defaultBar} from './registry';
 import {saoPauloDate} from './sp-date';
 
 type Get=(url:URL,member:Member)=>Promise<unknown>;
@@ -24,6 +25,17 @@ const bool=(v:unknown)=>v===true||v===1;
 const str=(v:unknown)=>typeof v==='string'?v:'';
 const DAY_RE=/^\d{4}-\d{2}-\d{2}$/;
 
+/** Empresa nova vinda do Comercial: nome (até 120), sigla (até 12, maiúsculas) e cor opcional da etiqueta. */
+const ACRONYM_RE=/^[A-Z0-9][A-Z0-9 ._-]{0,11}$/,COLOR_RE=/^#[0-9A-F]{6}$/,DEFAULT_COLOR='#1F6F8B';
+function newOrgFields(v:unknown){
+ if(!v||typeof v!=='object'||Array.isArray(v))throw new AppError('Informe o nome e a sigla da empresa.');
+ const o=v as Row,name=required(o.name,'Nome da empresa',120).replace(/\s+/g,' ');
+ const acronym=required(o.acronym,'Sigla',12).toUpperCase();
+ if(!ACRONYM_RE.test(acronym))throw new AppError('Sigla deve ter até 12 letras ou números.');
+ const color=o.color==null||o.color===''?DEFAULT_COLOR:str(o.color).trim().toUpperCase();
+ if(!COLOR_RE.test(color))throw new AppError('Cor inválida. Use o formato #RRGGBB.');
+ return {name,acronym,color};
+}
 /** Base dos links de senha: só APP_URL. Sem ela, nada é gerado (nem o usuário). */
 function linkBase(){
  const base=trustedOrigin();
@@ -105,13 +117,25 @@ const reads:Record<string,Get>={
 };
 
 const actions:Record<string,Post>={
- // Cliente cadastrado é cliente ativo: sem aprovação e sem termos.
+ // Cliente cadastrado é cliente ativo: sem aprovação e sem termos. A empresa é uma já cadastrada (orgId) ou uma
+ // nova (newOrg), criada aqui como Cliente na mesma transação: o Comercial não depende do acesso aos Cadastros.
  async 'commercial/clients/create'(b,m){
-  const orgId=idOf(b.orgId,'Cliente');
+  if(b.newOrg!=null&&b.orgId!=null)throw new AppError('Escolha uma empresa cadastrada ou informe uma nova, não as duas.');
+  const org=b.newOrg!=null?newOrgFields(b.newOrg):null;
+  const orgId=org?crypto.randomUUID():idOf(b.orgId,'Cliente');
   return db().tx(async tx=>{
-   if(!await tx.first("SELECT 1 FROM requester_orgs WHERE id=? AND category='cliente' AND active=1",orgId))throw new AppError('Escolha uma empresa cliente ativa.');
-   if(await tx.first('SELECT 1 FROM portal_clients WHERE org_id=?',orgId))throw new AppError('Este cliente já tem portal.',409);
-   await tx.run('INSERT INTO portal_clients(org_id,active,created_at,created_by,created_by_name) VALUES(?,1,?,?,?)',orgId,new Date().toISOString(),m.id,m.name);
+   const t=new Date().toISOString();
+   if(org){
+    if(await tx.first('SELECT 1 FROM requester_orgs WHERE lower(name)=lower(?)',org.name))throw new AppError('Já existe uma empresa com este nome. Escolha-a em “Empresa de Solicitantes”.',409);
+    if(await tx.first('SELECT 1 FROM requester_orgs WHERE acronym=?',org.acronym))throw new AppError('Já existe uma empresa com esta sigla. Use outra.',409);
+    await tx.run("INSERT INTO requester_orgs(id,name,acronym,category,color,active,created_at,updated_at,bar) VALUES(?,?,?,'cliente',?,1,?,?,?)",orgId,org.name,org.acronym,org.color,t,t,defaultBar(org.name,org.acronym));
+   }else{
+    if(!await tx.first("SELECT 1 FROM requester_orgs WHERE id=? AND category='cliente' AND active=1",orgId))throw new AppError('Escolha uma empresa cliente ativa.');
+    if(await tx.first('SELECT 1 FROM portal_clients WHERE org_id=?',orgId))throw new AppError('Este cliente já tem portal.',409);
+   }
+   await tx.run('INSERT INTO portal_clients(org_id,active,created_at,created_by,created_by_name) VALUES(?,1,?,?,?)',orgId,t,m.id,m.name);
+   // Depois do portal: a auditoria só aceita esta ação do Comercial para a empresa cujo portal o próprio autor abriu.
+   if(org)await audit(tx,m,'Comercial: empresa cliente cadastrada',orgId,{after:{name:org.name,acronym:org.acronym,category:'cliente',color:org.color,active:1}});
    return {orgId,active:1};
   });
  },

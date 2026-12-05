@@ -93,6 +93,44 @@ test('cliente: criar, listar, desativar (encerra sessões) e reativar',async()=>
  await rejects(mut('commercial/clients/deactivate',{orgId:'nao-existe'},com),404);
 });
 
+test('cliente com empresa nova: só o comercial cria a empresa e o portal juntos; nome ou sigla repetidos dão 409 sem criar nada',async()=>{
+ const com=await comercial();
+ const r=await mut('commercial/clients/create',{newOrg:{name:'  Navegacao Boreal  ',acronym:'nbo',color:'#1f6f8b'}},com);
+ assert.equal(r.active,1);assert.equal(typeof r.orgId,'string');
+ const org=await db.first('SELECT name,acronym,category,color,active FROM requester_orgs WHERE id=?',r.orgId);
+ assert.deepEqual({...org},{name:'Navegacao Boreal',acronym:'NBO',category:'cliente',color:'#1F6F8B',active:1});
+ const pc=await db.first('SELECT active,created_by FROM portal_clients WHERE org_id=?',r.orgId);
+ assert.equal(pc?.active,1);assert.equal(pc?.created_by,com.id);
+ const audit=await db.first("SELECT author_id FROM audits WHERE entity_id=? AND action='Comercial: empresa cliente cadastrada'",r.orgId);
+ assert.equal(audit?.author_id,com.id);
+ assert.equal((await g('commercial/clients',com) as Row[]).find(c=>c.org_id===r.orgId)?.portal,'ativo');
+ // A cláusula da auditoria é estreita: outro Comercial não grava esta ação para uma empresa cujo portal não abriu.
+ const com2=await comercial();
+ await assert.rejects(db.run("INSERT INTO audits(id,action,entity_id,author_id,author_name,created_at,detail) VALUES(?,'Comercial: empresa cliente cadastrada',?,?,?,?,'{}')",crypto.randomUUID(),r.orgId,com2.id,com2.name,new Date().toISOString()),/Auditoria sem autorização/);
+ await assert.rejects(db.run("INSERT INTO audits(id,action,entity_id,author_id,author_name,created_at,detail) VALUES(?,'Cadastros gerais: organização cadastrada',?,?,?,?,'{}')",crypto.randomUUID(),r.orgId,com.id,com.name,new Date().toISOString()),/Auditoria sem autorização/);
+ // Cor é opcional (padrão da etiqueta).
+ const r2=await mut('commercial/clients/create',{newOrg:{name:'Rebocadores Sul',acronym:'RSU'}},com);
+ assert.match(String((await db.first('SELECT color FROM requester_orgs WHERE id=?',r2.orgId))?.color),/^#[0-9A-F]{6}$/);
+
+ const count=async()=>({...await db.first('SELECT (SELECT count(*)::int FROM requester_orgs) orgs,(SELECT count(*)::int FROM portal_clients) clients,(SELECT count(*)::int FROM audits) audits')});
+ const before=await count();
+ await rejects(mut('commercial/clients/create',{newOrg:{name:'NAVEGACAO BOREAL',acronym:'NB2'}},com),409,/Já existe uma empresa com este nome/);
+ await rejects(mut('commercial/clients/create',{newOrg:{name:'Outra Boreal',acronym:'NBO'}},com),409,/sigla/);
+ await rejects(mut('commercial/clients/create',{newOrg:{name:'   ',acronym:'XYZ'}},com),400,/Nome/);
+ await rejects(mut('commercial/clients/create',{newOrg:{name:'Nome Ok',acronym:'??'}},com),400,/Sigla/);
+ await rejects(mut('commercial/clients/create',{newOrg:{name:'Nome Ok',acronym:'NOK',color:'azul'}},com),400,/Cor/);
+ await rejects(mut('commercial/clients/create',{newOrg:{name:'x'.repeat(121),acronym:'LNG'}},com),400);
+ await rejects(mut('commercial/clients/create',{orgId:r.orgId,newOrg:{name:'Dois Jeitos',acronym:'DJS'}},com),400);
+ assert.deepEqual(await count(),before);
+});
+
+test('cliente com empresa nova: sem o acesso comercial é 403 (Cadastros não basta) e nada é criado',async()=>{
+ const cad=await addMember(db,'operator');
+ await db.run('UPDATE members SET capabilities=? WHERE id=?',['cadastros'],cad.id);
+ await rejects(mut('commercial/clients/create',{newOrg:{name:'Sem Acesso Ltda',acronym:'SAL'}},cad),403);
+ assert.equal(await db.first("SELECT 1 FROM requester_orgs WHERE name='Sem Acesso Ltda'"),null);
+});
+
 test('usuário: criar devolve link só com APP_URL; sem APP_URL, 503 e nada é criado',async()=>{
  const com=await comercial(),{orgId}=await addPortalClient(db);
  const made=await withAppUrl('https://portal.nautilus.test/',()=>mut('commercial/users/create',{orgId,name:'Clara Cliente',email:'Clara@Cliente.com'},com));

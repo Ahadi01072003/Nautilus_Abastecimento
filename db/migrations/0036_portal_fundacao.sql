@@ -182,6 +182,8 @@ CREATE OR REPLACE TRIGGER berth_occupancy_guard BEFORE INSERT OR UPDATE ON berth
 -- Auditoria: o Comercial confirma e cancela pedidos do portal sem o acesso de planejamento (spec §12.10).
 -- Corpo igual ao da 0026, mais a cláusula 'comercial', limitada às duas ações que a confirmação e o cancelamento gravam
 -- (launchDraft: 'Planejamento: OS lançada'; cancelOrderInTx: 'Planejamento: OS cancelada').
+-- Mais 'Comercial: empresa cliente cadastrada' (commercial/clients/create com empresa nova), só para a empresa cujo portal
+-- o próprio autor abriu na mesma transação: o Comercial não ganha as ações de 'Cadastros gerais:%'.
 CREATE OR REPLACE FUNCTION nautilus_audit_actor_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM members WHERE id = NEW.author_id AND active = 1 AND (
@@ -199,6 +201,8 @@ BEGIN
       OR ('financeiro' = ANY(capabilities) AND NEW.action LIKE 'Financeiro:%')
       OR ('ferramentaria' = ANY(capabilities) AND NEW.action LIKE 'Ferramentaria:%')
       OR ('comercial' = ANY(capabilities) AND NEW.action IN ('Planejamento: OS lançada','Planejamento: OS cancelada'))
+      OR ('comercial' = ANY(capabilities) AND NEW.action = 'Comercial: empresa cliente cadastrada'
+          AND EXISTS (SELECT 1 FROM portal_clients WHERE org_id = NEW.entity_id AND created_by = NEW.author_id))
       OR (NEW.action LIKE 'Exportação:%' AND NEW.entity_id IS NOT NULL
           AND ('planejamento' = ANY(capabilities) OR 'acompanhamento' = ANY(capabilities) OR 'operacao' = ANY(capabilities) OR 'financeiro' = ANY(capabilities) OR 'ferramentaria' = ANY(capabilities)))
     )) THEN
