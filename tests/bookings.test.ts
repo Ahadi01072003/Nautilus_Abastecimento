@@ -1,7 +1,7 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait,seedBooking} from './helpers';
-import {submitBooking,listMyBookings,proposeBooking,refuseBooking,answerProposal,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,bookingMail,sendBookingMail} from '../lib/bookings';
+import {submitBooking,listMyBookings,proposeBooking,refuseBooking,answerProposal,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,bookingMail,sendBookingMail,mailData} from '../lib/bookings';
 import {saveBerth,addBlock,availability,freeBerths} from '../lib/berths';
 import {cancelOrder} from '../lib/cancel';
 import {createDraftFrom,launchDraft} from '../lib/planning';
@@ -39,6 +39,7 @@ async function accepted(s:PortalSession,startsAt:string,endsAt:string){
  await answerProposal(db,s,{id,accept:true,proposalVersion:(await row(id)).proposal_version});
  return {id,osNumber};
 }
+const NEUTRAL='Agendamento cancelado pela base. O Comercial vai entrar em contato.';
 const confirm=async(id:string,berthId:string)=>confirmBooking(db,com,{id,berthId,version:(await row(id)).version});
 /** OS comum, lançada pelo gestor e sem pedido do portal. */
 const plainOrder=()=>db.tx(async tx=>{
@@ -277,6 +278,9 @@ test('cancelar confirmado com OS programada cancela a OS e libera o berço; com 
  assert.ok(!await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',x.id));
  const b=await row(x.id);
  assert.equal(b.status,'cancelada');assert.equal(b.cancel_reason,'Navio atrasou');assert.equal(b.closed_by,com.id);
+ // Cancelado pelo Comercial: o cliente continua vendo o motivo do próprio Comercial.
+ assert.equal((await listMyBookings(db,sA)).find(r=>r.id===x.id)!.cancel_reason,'Navio atrasou');
+ assert.match(bookingMail('cancelado',await mailData(db,x.id)).body,/Motivo: Navio atrasou/);
  // O berço voltou a ficar livre.
  const y=await accepted(sA,'2030-01-28T12:00:00Z','2030-01-28T16:00:00Z');
  const second=await confirm(y.id,a);
@@ -306,7 +310,14 @@ test('OS do pedido cancelada fora do pedido (cancelOrder) cancela o pedido e lib
  assert.equal((await db.first('SELECT status FROM work_orders WHERE id=?',workOrderId))!.status,'cancelada');
  const b=await row(x.id);
  assert.equal(b.status,'cancelada');assert.equal(b.version,v0+1);
- assert.equal(b.cancel_reason,'OS cancelada no Planejamento/Operação: Cais interditado');
+ // O cliente vê só o texto neutro; o motivo do planejador fica na nota interna (só o Comercial vê).
+ assert.equal(b.cancel_reason,NEUTRAL);
+ assert.match(b.internal_note,/OS cancelada no Planejamento\/Operação: Cais interditado/);
+ assert.match((await bookingDetail(db,x.id)).internal_note,/OS cancelada no Planejamento\/Operação: Cais interditado/);
+ const mine=(await listMyBookings(db,sA)).find(r=>r.id===x.id)!;
+ assert.equal(mine.cancel_reason,NEUTRAL);assert.ok(!JSON.stringify(mine).includes('Cais interditado'));
+ const mail=bookingMail('cancelado',await mailData(db,x.id));
+ assert.match(mail.body,/Agendamento cancelado pela base\. O Comercial vai entrar em contato\./);assert.ok(!mail.body.includes('Cais interditado'));
  assert.equal(b.closed_by,planner.id);assert.equal(b.closed_by_name,planner.name);assert.ok(b.closed_at);
  assert.ok(!await db.first('SELECT 1 FROM berth_occupancy WHERE booking_id=?',x.id));
  assert.deepEqual(await hours(),[true,true,true,true]);
@@ -330,6 +341,7 @@ test('cancelamento da OS pela rota do Planejamento avisa o cliente do pedido por
   assert.equal(r.ok,true);assert.equal(r.bookingId,undefined);
   assert.equal(sent.length,1);
   assert.equal(sent[0].to,sA.user.email);assert.match(sent[0].subject,/Pedido cancelado/);assert.equal(sent[0].key,`booking:${x.id}:cancelado`);
+  assert.match(sent[0].body,/Agendamento cancelado pela base\. O Comercial vai entrar em contato\./);assert.ok(!sent[0].body.includes('Maré'));
   // OS sem pedido: nenhum e-mail.
   const plain=await plainOrder();
   const r2=await cancelOrderAndNotify({workOrderId:plain,reason:'Sem pedido'},actor) as Row;

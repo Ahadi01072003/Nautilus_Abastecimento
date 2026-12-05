@@ -16,6 +16,8 @@ const idOf=(value:unknown,label:string)=>required(value,label,100);
 type Actor=Member&{org_scope:string[]};
 const inScope=(a:Actor,orgId:string)=>isManager(a)||!a.org_scope.length||a.org_scope.includes(orgId);
 const OPEN=['nao_iniciada','em_execucao','bloqueada','pausada'];
+/** Motivo que o cliente do portal vê quando a OS do pedido é cancelada no Planejamento ou na Operação. */
+export const BOOKING_CANCELLED_BY_BASE='Agendamento cancelado pela base. O Comercial vai entrar em contato.';
 
 export async function cancelOrder(b:Row,member:Member){
  const a=await requireAny(member,['planejamento']) as Actor;
@@ -36,10 +38,15 @@ export async function cancelOrder(b:Row,member:Member){
   const result=await cancelOrderInTx(tx,a,w,reason);
   // Pedido confirmado desta OS: deixa de ocupar o berço e passa a cancelado (cancelBooking chama só cancelOrderInTx,
   // então esta liberação acontece uma vez, aqui). bookingId vai para a rota avisar o cliente; não sai na resposta.
+  // O cliente vê só o texto neutro (cancel_reason, também no e-mail); a justificativa do Planejamento é interna e vai
+  // para a nota interna do pedido, que o portal nunca devolve e o detalhe do Comercial mostra.
   if(booking?.status==='confirmada'){
+   const internal='OS cancelada no Planejamento/Operação: '+reason;
    await tx.run('DELETE FROM berth_occupancy WHERE booking_id=?',booking.id);
-   await tx.run(`UPDATE berth_bookings SET status='cancelada',cancel_reason=?,closed_at=?,closed_by=?,closed_by_name=?,version=version+1
-    WHERE id=? AND status='confirmada'`,'OS cancelada no Planejamento/Operação: '+reason,now(),a.id,a.name,booking.id);
+   await tx.run(`UPDATE berth_bookings SET status='cancelada',cancel_reason=?,
+     internal_note=CASE WHEN internal_note='' THEN ?::text ELSE internal_note||E'\n'||?::text END,
+     closed_at=?,closed_by=?,closed_by_name=?,version=version+1
+    WHERE id=? AND status='confirmada'`,BOOKING_CANCELLED_BY_BASE,internal,internal,now(),a.id,a.name,booking.id);
    return {...result,bookingId:booking.id};
   }
   return result;

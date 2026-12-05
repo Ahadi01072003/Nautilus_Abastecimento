@@ -6,6 +6,8 @@ import {createInvite} from '../lib/portal-auth';
 import {saveBerth} from '../lib/berths';
 import {saveService} from '../lib/portal-services';
 import {flowsMutate} from '../lib/flows';
+import {proposeBooking,answerProposal,confirmBooking} from '../lib/bookings';
+import {cancelOrderAndNotify} from '../lib/portal-admin';
 import {createSession} from '../lib/auth';
 import {saoPauloDate} from '../lib/sp-date';
 import {GET,POST} from '../app/api/portal/v1/[...path]/route';
@@ -200,4 +202,28 @@ test('aceite da proposta pelo handler; resposta repetida → 409',async()=>{
  assert.equal(r.status,200);
  assert.equal((await db.first('SELECT status FROM berth_bookings WHERE id=?',id))?.status,'aceita');
  assert.equal((await post('bookings/answer',{token,body:{id,accept:true,proposalVersion:1}})).status,409);
+});
+
+test('OS do pedido cancelada no Planejamento: Meus pedidos (rota) e o e-mail mostram só o texto neutro, sem o motivo interno',async()=>{
+ const berth=await onlyBerth();
+ const {orgId}=await addPortalClient(db,{name:'Armadora Neutra'});
+ const u=await addPortalUser(db,orgId);
+ const token=await login(u.email,u.password);
+ const sub=await post('bookings/submit',{token,body:{serviceId,vessel:{name:'Netuno Neutro'},startsAt:hour(60),endsAt:hour(62)}});
+ assert.equal(sub.status,200,await sub.clone().text());
+ const {id}=await sub.json() as {id:string};
+ const ver=async()=>(await db.first('SELECT version,proposal_version FROM berth_bookings WHERE id=?',id))!;
+ await proposeBooking(db,actor,{id,proposedCents:300000,version:(await ver()).version});
+ await answerProposal(db,{user:{id:u.id,org_id:orgId,name:'Pessoa',email:u.email},sessionId:'x'},{id,accept:true,proposalVersion:(await ver()).proposal_version});
+ const {workOrderId}=await confirmBooking(db,actor,{id,berthId:berth,version:(await ver()).version});
+ sent=[];
+ await cancelOrderAndNotify({workOrderId,reason:'Guindaste quebrado, custo interno'},actor);
+ const list=await (await get('bookings',{token})).json() as Record<string,unknown>[];
+ const mine=list.find(r=>r.id===id)!;
+ assert.equal(mine.status_label,'Cancelado');
+ assert.equal(mine.cancel_reason,'Agendamento cancelado pela base. O Comercial vai entrar em contato.');
+ assert.ok(!JSON.stringify(list).includes('Guindaste'));
+ assert.equal(sent.length,1);
+ assert.match(sent[0].body,/Agendamento cancelado pela base\. O Comercial vai entrar em contato\./);
+ assert.ok(!sent[0].body.includes('Guindaste'));
 });
