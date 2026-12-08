@@ -584,3 +584,34 @@ test('operador não trata não conformidade (403)',async()=>{
  await nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus',reason:'Gestor'},manager);
  assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
 });
+
+test('rascunho respondido antes do tratamento e concluído depois reaparece como grupo novo',async()=>{
+ const eq=await equipment();
+ const draft=await fill(eq,100,{Pneus:{answer:'NC',note:'No rascunho'}});
+ await tyres(eq,'Concluído antes');
+ await nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus',reason:'Tratado'});
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+ await ck('complete',{instanceId:draft.id});
+ const {groups}=await ncs(`?equipment=${eq}`);
+ assert.deepEqual([groups.length,groups[0].count,groups[0].lastNote],[1,1,'No rascunho']);
+ await nc('corrective',{equipmentId:eq,templateId,itemKey:'pneus'});
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+});
+
+test('item com maiúscula acentuada: abrir corretiva do grupo não dá 409',async()=>{
+ const reg=(p:string,b:Row)=>registryMutate('registry/'+p,b,manager) as Promise<{id:string}>;
+ const ty=(await reg('equipment-types',{name:'Redutor',macroType:'pta',hourlyValue:'50,00'})).id;
+ const tpl=(await reg('checklists',{code:'PRE-OLEO',title:'Pré-uso com óleo',moment:'pre_uso',links:{equipmentTypeIds:[ty]},
+  questions:[{text:'ÓLEO do redutor',required:true,critical:false,target:'equipamento',allowNa:true,noteOn:['NC']}]})).id;
+ const eq=await equipment(ty);
+ const run=async(note:string)=>{const r=await fill(eq,100,{'ÓLEO do redutor':{answer:'NC',note}});await ck('complete',{instanceId:r.id});};
+ await run('Vazando');
+ const {groups}=await ncs(`?equipment=${eq}`);
+ assert.equal(groups.length,1);
+ await nc('corrective',{equipmentId:eq,templateId:tpl,itemKey:groups[0].itemKey});
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+ await run('De novo');
+ await nc('dismiss',{equipmentId:eq,templateId:tpl,itemKey:' ÓLEO DO REDUTOR ',reason:'Ok'});
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+ assert.deepEqual((await db.all('SELECT DISTINCT item_key FROM checklist_nc_closures WHERE equipment_id=?',eq)).map(x=>x.item_key),[groups[0].itemKey]);
+});

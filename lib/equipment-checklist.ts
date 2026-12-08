@@ -210,20 +210,20 @@ async function complete(a:Actor,b:Row){
 }
 
 const NC_HANDLED='Estas não conformidades já foram tratadas. Atualize a tela.';
-/** NC comuns (não críticas) de checklists concluídos do equipamento, ainda sem tratamento: respostas depois do último
+/** NC comuns (não críticas) de checklists concluídos do equipamento, ainda sem tratamento: checklists concluídos depois do último
  * fechamento do mesmo (equipamento, modelo, item). Da mais recente para a mais antiga. */
 function openNcRows(ex:Executor,filter:{equipmentId?:string|null,macro?:string|null,templateId?:string,itemKey?:string}){
  const where=['a.answer=\'NC\'','q.critical=0'],values:unknown[]=[];
  if(filter.equipmentId){where.push('i.equipment_id=?');values.push(filter.equipmentId);}
  if(filter.macro){where.push('ty.macro_type=?');values.push(filter.macro);}
  if(filter.templateId){where.push('v.template_id=?');values.push(filter.templateId);}
- if(filter.itemKey){where.push('lower(btrim(q.text))=?');values.push(filter.itemKey);}
+ if(filter.itemKey){where.push('lower(btrim(q.text))=lower(btrim(?))');values.push(filter.itemKey);}
  return ex.all(`SELECT i.equipment_id "equipmentId",e.tag,ty.macro_type macro,v.template_id "templateId",lower(btrim(q.text)) "itemKey",q.text "itemText",q.id "questionId",
    a.answered_at "answeredAt",a.note,i.hourmeter::float8 hourmeter,i.id "instanceId"
   FROM checklist_answers a JOIN checklist_instances i ON i.id=a.instance_id AND i.work_order_id IS NULL AND i.status='concluido'
   JOIN checklist_questions q ON q.id=a.question_id JOIN checklist_versions v ON v.id=i.version_id
   JOIN equipment e ON e.id=i.equipment_id LEFT JOIN equipment_types ty ON ty.id=e.type_id
-  WHERE ${where.join(' AND ')} AND a.answered_at::timestamptz > COALESCE((SELECT max(c.closed_at::timestamptz) FROM checklist_nc_closures c
+  WHERE ${where.join(' AND ')} AND i.completed_at::timestamptz > COALESCE((SELECT max(c.closed_at::timestamptz) FROM checklist_nc_closures c
    WHERE c.equipment_id=i.equipment_id AND c.template_id=v.template_id AND c.item_key=lower(btrim(q.text))),'-infinity'::timestamptz)
   ORDER BY a.answered_at::timestamptz DESC,i.id,q.id`,...values);
 }
@@ -250,7 +250,7 @@ export async function openNcGroups(member:Member,url:URL){
 async function treatNc(a:Actor,b:Row,action:'corretiva'|'sem_acao'){
  const key=required(b.operationKey,'Identificador da operação',100);
  const equipmentId=idOf(b.equipmentId,'Equipamento'),templateId=idOf(b.templateId,'Modelo');
- const itemKey=required(b.itemKey,'Item',500).toLowerCase();
+ const itemKey=required(b.itemKey,'Item',500);
  const reason=action==='sem_acao'?required(b.reason,'Motivo',500):'';
  const startedAt=action==='corretiva'&&b.startedAt!=null&&b.startedAt!==''?when(b.startedAt,'Início'):null;
  const stopped=b.stopped===true||b.stopped===1||b.stopped==='1';
@@ -267,7 +267,7 @@ async function treatNc(a:Actor,b:Row,action:'corretiva'|'sem_acao'){
    const failure=(last.note?`${last.itemText}: ${last.note}`:last.itemText as string).slice(0,1000);
    recordId=await openCorrective(tx,a,{equipmentId,origin:'checklist',failure,reading:last.hourmeter,stopped,startedAt,checklistInstanceId:last.instanceId,checklistQuestionId:last.questionId,operationKey:`nccor-grupo:${key}`});
   }
-  await tx.run('INSERT INTO checklist_nc_closures(id,equipment_id,template_id,item_key,action,reason,record_id,closed_at,closed_by,closed_by_name,operation_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+  await tx.run('INSERT INTO checklist_nc_closures(id,equipment_id,template_id,item_key,action,reason,record_id,closed_at,closed_by,closed_by_name,operation_key) VALUES(?,?,?,lower(btrim(?)),?,?,?,?,?,?,?)',
    id(),equipmentId,templateId,itemKey,action,reason,recordId,now(),a.id,a.name,key);
   await audit(tx,a,action==='corretiva'?'Manutenção: não conformidades viraram corretiva':'Manutenção: não conformidades sem ação',equipmentId,
    {tag:e.tag,item:last.itemText,count:rows.length,...(action==='corretiva'?{record:recordId,stopped}:{reason})});
