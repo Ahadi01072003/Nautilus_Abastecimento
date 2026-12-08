@@ -184,7 +184,9 @@ test('liberação técnica avulsa encerra a parada sem concluir a corretiva',asy
  assert.notEqual(r.ended_at,releasedAt);
 });
 
-test('paradas sobrepostas do mesmo equipamento: a hora em comum fica com a corretiva mais antiga',async()=>{
+test('paradas sobrepostas do mesmo equipamento: a hora em comum conta uma vez só, para a corretiva congelada primeiro',async()=>{
+ const sum=async(...ids:string[])=>{let n=0;for(const id of ids)n+=(await rec(id)).lost_hours;return Math.round(n*100)/100;};
+ // (a) A que começou antes congela primeiro; depois, a posterior desconta a hora em comum.
  const eq=await equip('eq-sobreposta');
  const a=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(6),responsibleName:'Oficina',stopped:true,failure:'Motor'});
  const b=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(4),responsibleName:'Oficina',stopped:true,failure:'Hidráulico'});
@@ -197,9 +199,36 @@ test('paradas sobrepostas do mesmo equipamento: a hora em comum fica com a corre
  const endedAt=ago(1);
  await m('finish',{id:b.id,endedAt,items:['Vedação trocada']});
  const ra=await rec(a.id);rb=await rec(b.id);
- assert.deepEqual([ra.lost_hours,ra.lost_cents],[3,54000],'A: 6 h → 3 h atrás, nada antes dela');
- assert.deepEqual([rb.downtime_end,rb.lost_hours,rb.lost_cents],[endedAt,2,36000],'B: 4 h → 1 h atrás, menos a 1 h já coberta pela A');
- assert.equal(ra.lost_hours+rb.lost_hours,5,'a soma bate com a união das paradas (6 h → 1 h atrás)');
+ assert.deepEqual([ra.lost_hours,ra.lost_cents],[3,54000],'A: 6 h → 3 h atrás, nada congelado antes dela');
+ assert.deepEqual([rb.downtime_end,rb.lost_hours,rb.lost_cents],[endedAt,2,36000],'B: 4 h → 1 h atrás, menos a 1 h já congelada na A');
+ assert.equal(await sum(a.id,b.id),5,'a soma bate com a união das paradas (6 h → 1 h atrás)');
+ // (b) A posterior congela primeiro (5 h → 1 h atrás = 4 h); depois entra, registrada depois do fato, a que começou
+ // antes (parada de 6 h → 3 h atrás): ela cede as 2 h em comum e fica com 1 h.
+ const eqB=await equip('eq-sobreposta-b');
+ const later=await m('corrective',{operationKey:key(),equipmentId:eqB,startedAt:ago(5),responsibleName:'Oficina',stopped:true,failure:'Motor'});
+ await m('finish',{id:later.id,endedAt:ago(1),items:['Motor revisado']});
+ const earlier=await m('corrective',{operationKey:key(),equipmentId:eqB,startedAt:ago(6),endedAt:ago(3),responsibleId:'op1',points:['Correia trocada'],stopped:true,downtimeStart:ago(6),downtimeEnd:ago(3)});
+ assert.deepEqual([(await rec(later.id)).lost_hours,(await rec(earlier.id)).lost_hours,(await rec(earlier.id)).lost_cents],[4,1,18000]);
+ assert.equal(await sum(later.id,earlier.id),5,'a soma bate com a união (6 h → 1 h atrás), e não 7 h');
+ // (c) Corretiva aberta com a falha no passado, antes de uma parada já congelada: também cede a hora em comum.
+ const eqC=await equip('eq-sobreposta-c');
+ const frozen=await m('corrective',{operationKey:key(),equipmentId:eqC,startedAt:ago(5),responsibleName:'Oficina',stopped:true,failure:'Freio'});
+ await m('finish',{id:frozen.id,endedAt:ago(1),items:['Freio regulado']});
+ const past=await m('corrective',{operationKey:key(),equipmentId:eqC,startedAt:ago(2),downtimeStart:ago(6),responsibleName:'Oficina',stopped:true,failure:'Pneu'});
+ await m('finish',{id:past.id,endedAt:ago(0.5),items:['Pneu trocado']});
+ assert.deepEqual([(await rec(frozen.id)).lost_hours,(await rec(past.id)).lost_hours],[4,1.5]);
+ assert.equal(await sum(frozen.id,past.id),5.5,'a soma bate com a união (6 h → 0,5 h atrás)');
+});
+
+test('conclusões simultâneas no mesmo equipamento não contam a hora em comum duas vezes',async()=>{
+ const eq=await equip('eq-simultanea');
+ const a=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(6),responsibleName:'Oficina',stopped:true,failure:'Motor'});
+ const b=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(4),responsibleName:'Oficina',stopped:true,failure:'Hidráulico'});
+ await Promise.all([m('finish',{id:a.id,endedAt:ago(2),items:['Motor revisado']}),m('finish',{id:b.id,endedAt:ago(1),items:['Vedação trocada']})]);
+ const ra=await rec(a.id),rb=await rec(b.id);
+ assert.equal(Math.round((ra.lost_hours+rb.lost_hours)*100)/100,5,`a soma (${ra.lost_hours} + ${rb.lost_hours}) bate com a união (6 h → 1 h atrás)`);
+ // A: 6 h → 2 h atrás (4 h); B: 4 h → 1 h atrás (3 h); em comum, 2 h, que ficam com quem congelou primeiro.
+ assert.ok([[4,1],[2,3]].some(([x,y])=>x===ra.lost_hours&&y===rb.lost_hours),`a hora em comum fica com quem congelou primeiro (${ra.lost_hours}, ${rb.lost_hours})`);
 });
 
 test('corretiva registrada depois do fato com início e fim da parada',async()=>{

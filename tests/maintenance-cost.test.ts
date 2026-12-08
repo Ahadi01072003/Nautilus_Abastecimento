@@ -1,5 +1,5 @@
-// Manutenção: horas paradas exclusivas da corretiva (a hora em comum com uma parada anterior do mesmo equipamento
-// fica com a anterior) e lucro cessante = horas × valor/hora do tipo. Funções puras, sem banco.
+// Manutenção: horas paradas exclusivas da corretiva (a hora em comum com uma parada do mesmo equipamento já congelada
+// fica com a congelada) e lucro cessante = horas × valor/hora do tipo. Funções puras, sem banco.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {exclusiveHours,lostCents} from '../lib/maintenance-cost';
@@ -12,23 +12,30 @@ test('sem outras paradas: 10:00→14:00 = 4 h',()=>{
  assert.equal(exclusiveHours(own,[],NOW),4);
 });
 
-test('parada anterior 09:00→12:00 cobre 2 h: sobram 2 h',()=>{
+test('parada já congelada 09:00→12:00 cobre 2 h: sobram 2 h',()=>{
  assert.equal(exclusiveHours(own,[{id:'a',start:at('09:00'),end:at('12:00')}],NOW),2);
 });
 
-test('parada que começa depois não reduz',()=>{
- assert.equal(exclusiveHours(own,[{id:'a',start:at('11:00'),end:at('13:00')}],NOW),4);
+test('parada já congelada que começa depois também desconta',()=>{
+ assert.equal(exclusiveHours(own,[{id:'a',start:at('11:00'),end:at('13:00')}],NOW),2);
+ assert.equal(exclusiveHours(own,[{id:'a',start:at('12:00'),end:at('18:00')}],NOW),2);
 });
 
-test('mesmo início: a de id menor é a anterior',()=>{
- const same=(id:string)=>({id,start:at('10:00'),end:at('12:00')});
- assert.equal(exclusiveHours(own,[same('a')],NOW),2,'"a" < "b": a outra é a anterior e fica com 10:00→12:00');
- assert.equal(exclusiveHours(own,[same('c')],NOW),4,'"c" > "b": a própria é a anterior');
- assert.equal(exclusiveHours(same('a'),[own],NOW),2,'a anterior não perde nada para a posterior');
+test('parada já congelada que cobre tudo: 0 h',()=>{
+ assert.equal(exclusiveHours(own,[{id:'a',start:at('08:00'),end:at('15:00')}],NOW),0);
+ assert.equal(exclusiveHours(own,[{id:'a',start:at('10:00'),end:at('14:00')}],NOW),0,'mesmo intervalo');
 });
 
-test('parada anterior aberta vai até agora',()=>{
+test('parada aberta passada vai até agora',()=>{
  assert.equal(exclusiveHours(own,[{id:'a',start:at('08:00'),end:null}],at('12:00')),2);
+});
+
+test('a ordem vem de quem chama: congelar em sequência soma a união',()=>{
+ const a={id:'a',start:at('09:00'),end:at('12:00')};
+ // A congela primeiro e fica com 3 h; B, depois, desconta A. E na ordem inversa, a soma também bate com a união (5 h).
+ assert.equal(exclusiveHours(a,[],NOW)+exclusiveHours(own,[a],NOW),5);
+ assert.equal(exclusiveHours(own,[],NOW)+exclusiveHours(a,[own],NOW),5);
+ assert.equal(exclusiveHours(own,[],NOW),4,'sem parada passada, nada a descontar, mesmo que outra tenha começado antes');
 });
 
 test('lostCents: 2,5 h × R$ 180,00 = 45000; sem valor/hora = null',()=>{
@@ -37,11 +44,11 @@ test('lostCents: 2,5 h × R$ 180,00 = 45000; sem valor/hora = null',()=>{
  assert.equal(lostCents(0,18000),0);
 });
 
-test('paradas anteriores sobrepostas entre si contam uma vez',()=>{
+test('paradas já congeladas sobrepostas entre si contam uma vez',()=>{
  const others=[{id:'a',start:at('08:00'),end:at('11:00')},{id:'c',start:at('09:30'),end:at('10:30')},{id:'d',start:at('09:00'),end:at('12:00')}];
  assert.equal(exclusiveHours(own,others,NOW),2,'a união 08:00→12:00 cobre 10:00→12:00');
  assert.equal(exclusiveHours(own,[{id:'a',start:at('08:00'),end:at('10:30')},{id:'c',start:at('09:00'),end:at('11:00')},{id:'d',start:at('09:30'),end:at('13:00')}],NOW),1);
- assert.equal(exclusiveHours(own,[{id:'a',start:at('06:00'),end:at('09:00')}],NOW),4,'parada anterior que acabou antes não cobre nada');
+ assert.equal(exclusiveHours(own,[{id:'a',start:at('06:00'),end:at('09:00')},{id:'c',start:at('15:00'),end:at('16:00')}],NOW),4,'paradas fora do intervalo não cobrem nada');
 });
 
 test('parada própria aberta conta até agora, arredondada em 2 casas',()=>{

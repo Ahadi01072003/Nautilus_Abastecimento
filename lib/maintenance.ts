@@ -235,12 +235,15 @@ async function release(tx:Executor,a:Actor,impedimentId:string,reason:string,evi
 export async function endDowntime(tx:Executor,impedimentId:string,at:string):Promise<number>{
  return tx.run("UPDATE maintenance_records SET downtime_end=? WHERE impediment_id=? AND status='em_andamento' AND downtime_end IS NULL AND downtime_start::timestamptz < ?::timestamptz",at,impedimentId,at);
 }
-/** Horas paradas da corretiva sem a parte já coberta por parada anterior do mesmo equipamento (outras corretivas
- * paradas e não anuladas) e o lucro cessante pelo valor/hora atual do tipo. São gravados ao concluir e não mudam. */
+/** Congelamentos do mesmo equipamento em fila: duas conclusões simultâneas não deixam de ver uma à outra. */
+const lockEquipment=(tx:Executor,equipmentId:string)=>tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',equipmentId);
+/** Horas paradas da corretiva sem a parte já congelada em outra corretiva do mesmo equipamento (não anulada, com
+ * `lost_hours`) e o lucro cessante pelo valor/hora atual do tipo. São gravados ao concluir e não mudam. Paradas
+ * ainda abertas não entram: elas descontam esta quando congelarem. */
 async function frozenLoss(tx:Executor,equipmentId:string,own:Span){
- const others=await tx.all("SELECT id,downtime_start,downtime_end FROM maintenance_records WHERE equipment_id=? AND kind='corretiva' AND stopped=1 AND status<>'anulada' AND downtime_start IS NOT NULL AND id<>?",equipmentId,own.id);
+ const frozen=await tx.all("SELECT id,downtime_start,downtime_end FROM maintenance_records WHERE equipment_id=? AND status<>'anulada' AND lost_hours IS NOT NULL AND id<>?",equipmentId,own.id);
  const type=await tx.first('SELECT t.hourly_cents FROM equipment e LEFT JOIN equipment_types t ON t.id=e.type_id WHERE e.id=?',equipmentId);
- const hours=exclusiveHours(own,others.map(o=>({id:o.id,start:o.downtime_start,end:o.downtime_end})),now());
+ const hours=exclusiveHours(own,frozen.map(o=>({id:o.id,start:o.downtime_start,end:o.downtime_end})),now());
  const cents=lostCents(hours,type?.hourly_cents??null);
  if(cents!=null&&cents>INT_MAX)throw new AppError('Lucro cessante acima do limite: confira o valor/hora do tipo.');
  return {hours,cents};
@@ -312,6 +315,7 @@ async function createCorrective(a:Actor,b:Row){
  try{
   return await db().tx(async tx=>{
    const rid=id(),t=now();
+   if(downtimeEnd)await lockEquipment(tx,equipment.id);
    const impediment=stopped&&!endedAt?await stopEquipment(tx,a,equipment.id,`Em manutenção corretiva${failure?': '+failure.slice(0,200):''}`,rid):null;
    const loss=downtimeEnd?await frozenLoss(tx,equipment.id,{id:rid,start:downtimeStart!,end:downtimeEnd}):null;
    await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,ended_at,responsible_id,responsible_name,team_ids,reading,reading_kind,items,notes,failure,stopped,impediment_id,late,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name,
@@ -392,12 +396,15 @@ async function addNote(a:Actor,b:Row){
 }
 
 async function finish(a:Actor,b:Row){
- const endedAt=when(b.endedAt,'Fim');
+ const endedAt=when(b.endedAt,'Fim'),recordId=idOf(b.id,'Registro');
  // Custos da corretiva (opcionais): campo ausente mantém o que havia.
  const parts=b.partsCost===undefined?undefined:costOf(b.partsCost,PARTS),labor=b.laborCost===undefined?undefined:costOf(b.laborCost,LABOR);
  try{
   return await db().tx(async tx=>{
-   const r=await lockRecord(tx,idOf(b.id,'Registro'));
+   // Corretiva parada congela as horas: trava o equipamento antes do registro (mesma ordem do registro já concluído).
+   const freezing=await tx.first("SELECT equipment_id FROM maintenance_records WHERE id=? AND kind='corretiva' AND stopped=1 AND downtime_start IS NOT NULL",recordId);
+   if(freezing)await lockEquipment(tx,freezing.equipment_id);
+   const r=await lockRecord(tx,recordId);
    if(r.status==='concluida')return {ok:true,repeated:true};
    if(r.status!=='em_andamento')throw new AppError('Este registro foi anulado.',409);
    if(Date.parse(endedAt)<=Date.parse(r.started_at))throw new AppError('O fim da manutenção deve ser depois do início.');
