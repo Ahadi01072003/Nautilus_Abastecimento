@@ -487,6 +487,39 @@ test('cancelar a OS encerra o impacto que pausa',async()=>{
  assert.deepEqual([o.status,o.impact_end,o.resolved_at,o.resolution],['resolvido',c.cancelled_at,c.cancelled_at,'OS cancelada: Cliente desistiu']);
 });
 
+// Ordem das travas: OS primeiro, apontamento depois (a de checkClosure e do cancelamento). Com a OS travada por outra
+// transação, finalizar/resolver espera na OS sem ter travado o apontamento: se tivesse, o NOWAIT abaixo falharia.
+for(const [path,body] of [['impact/finish',{}],['resolve',{resolution:'ok'}]] as [string,Row][])test(`ops/${path}: trava a OS antes do apontamento (sem deadlock com encerramento e cancelamento)`,async()=>{
+ const {wo,prep}=await running(path==='resolve'?28:27);
+ const r=await pausing(prep.id);
+ let release=()=>{};const held=new Promise<void>(res=>{release=res});let locked=()=>{};const ready=new Promise<void>(res=>{locked=res});
+ const holder=db.tx(async tx=>{await tx.first('SELECT id FROM work_orders WHERE id=? FOR UPDATE',wo);locked();await held;});
+ await ready;
+ const run=ops(path,{id:r.id,...body});run.catch(()=>{});
+ try{
+  let waiting=false;
+  for(let i=0;i<100&&!waiting;i++){waiting=!!(await db.first("SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query ILIKE '%FROM work_orders%FOR UPDATE%' AND pid<>pg_backend_pid()"));if(!waiting)await new Promise(res=>setTimeout(res,20));}
+  assert.ok(waiting,'a operação deveria estar esperando a trava da OS');
+  const free=await db.tx(async tx=>tx.first('SELECT id FROM occurrences WHERE id=? FOR UPDATE NOWAIT',r.id));
+  assert.equal(free?.id,r.id,'esperando a OS, o apontamento ainda não pode estar travado');
+ }finally{release();await holder;}
+ const done=await run;
+ assert.match(done.message,/retomada/);
+ assert.equal((await db.first('SELECT status FROM occurrences WHERE id=?',r.id))!.status,'resolvido');
+});
+
+test('ops/impact/finish e ops/resolve: 404 sem apontamento; repetir devolve repeated, sem mudar nada',async()=>{
+ const {prep}=await running(29);
+ const r=await pausing(prep.id);
+ await rejects(ops('impact/finish',{id:crypto.randomUUID()}),404,/Impacto não encontrado\./);
+ await rejects(ops('resolve',{id:crypto.randomUUID()}),404,/Apontamento não encontrado\./);
+ await ops('impact/finish',{id:r.id});
+ const o1=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.equal((await ops('impact/finish',{id:r.id})).repeated,true);
+ assert.equal((await ops('resolve',{id:r.id,resolution:'x'})).repeated,true);
+ assert.deepEqual((await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!,o1);
+});
+
 // Depois do teste de exportação (OS iniciada no dia 24).
 test('OS que encerra com impacto que pausa aberto: o impacto termina com a OS; o que não pausa segue aberto',async()=>{
  const {wo,prep,insp,move}=await running(24);

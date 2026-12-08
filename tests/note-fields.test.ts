@@ -155,7 +155,7 @@ test('noteDraft: fechar sem salvar guarda o formulário quando a Descrição tem
 });
 
 test('freshNote: o formulário novo guarda a etapa e a hora com que abriu (a base do rascunho)',()=>{
- assert.deepEqual(freshNote('impacto','c','2026-12-08T10:42'),{kind:'impacto',stepId:'c',occurredAt:'2026-12-08T10:42',base:{stepId:'c',occurredAt:'2026-12-08T10:42'}});
+ assert.deepEqual(freshNote('impacto','c','2026-12-08T10:42'),{kind:'impacto',stepId:'c',occurredAt:'2026-12-08T10:42',base:{stepId:'c',selId:null,occurredAt:'2026-12-08T10:42'}});
 });
 
 test('resumeNote: sem rascunho, o formulário novo; com rascunho, o texto volta com o tipo do botão tocado e o aviso',()=>{
@@ -175,19 +175,27 @@ test('resumeNote: sem rascunho, o formulário novo; com rascunho, o texto volta 
  assert.equal(resumeNote(fresh,{...draft,kind:'impacto',pausesOs:true}).pausesOs,false);
 });
 
-test('resumeNote: a etapa escolhida na linha do tempo depois do rascunho vence; sem escolha nova, fica a do rascunho',()=>{
- const draft={...base,...freshNote('ocorrencia','b','2026-12-08T09:15'),description:'Texto'};
- assert.equal(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:20'),draft).stepId,'d','escolheu outra etapa depois de fechar');
- assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:20'),{...draft,stepId:'e'}).stepId,'e','trocou a etapa no formulário e não escolheu outra na linha do tempo');
- assert.equal(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:20'),{...draft,stepId:'e'}).stepId,'d','a escolha nova na linha do tempo vence também a troca feita no formulário');
- assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:20'),{...draft,stepId:''}).stepId,'b','rascunho sem etapa recebe a do formulário novo');
+test('resumeNote: só uma escolha nova na linha do tempo troca a etapa do rascunho; a sugestão nunca a troca nem a apaga',()=>{
+ // freshNote(tipo, etapa sugerida, hora, etapa selecionada na linha do tempo)
+ const draft={...base,...freshNote('ocorrencia','b','2026-12-08T09:15','b'),description:'Texto'};
+ assert.equal(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:20','d'),draft).stepId,'d','escolheu outra etapa depois de fechar');
+ assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:20','b'),{...draft,stepId:'e'}).stepId,'e','trocou a etapa no formulário e não escolheu outra na linha do tempo');
+ assert.equal(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:20','d'),{...draft,stepId:'e'}).stepId,'d','a escolha nova na linha do tempo vence também a troca feita no formulário');
+ assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:20','b'),{...draft,stepId:''}).stepId,'b','rascunho sem etapa recebe a do formulário novo');
+ // Sem etapa selecionada, a sugerida muda sozinha (outra etapa começou ou terminou): o rascunho fica como a pessoa deixou.
+ const loose={...base,...freshNote('ocorrencia','b','2026-12-08T09:15',null),description:'Texto',stepId:'e'};
+ assert.equal(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:20',null),loose).stepId,'e','a sugestão mudou, a escolha do formulário fica');
+ assert.equal(resumeNote(freshNote('ocorrencia','c','2026-12-08T09:20',null),{...loose,stepId:'a'}).stepId,'a','idem com outra sugestão');
+ // Tirar a seleção da linha do tempo não é uma escolha nova: a etapa do rascunho fica.
+ assert.equal(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:20',null),{...draft,stepId:'e'}).stepId,'e','desmarcar a etapa não apaga nem troca a do rascunho');
+ assert.deepEqual(freshNote('ocorrencia','d','2026-12-08T09:20','c').base,{stepId:'d',selId:'c',occurredAt:'2026-12-08T09:20'});
 });
 
 test('resumeNote: "Quando ocorreu" que ninguém mexeu volta com a hora atual; a hora informada fica',()=>{
  const draft={...base,...freshNote('ocorrencia','b','2026-12-08T09:15'),description:'Texto'};
  assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:40'),draft).occurredAt,'2026-12-08T09:40');
  assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:40'),{...draft,occurredAt:'2026-12-08T08:30'}).occurredAt,'2026-12-08T08:30');
- assert.deepEqual(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:40'),draft).base,{stepId:'d',occurredAt:'2026-12-08T09:40'},'fechar de novo compara com o que abriu agora');
+ assert.deepEqual(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:40'),draft).base,{stepId:'d',selId:null,occurredAt:'2026-12-08T09:40'},'fechar de novo compara com o que abriu agora');
 });
 
 test('NoteFields: rascunho restaurado pede para conferir a etapa e a hora',()=>{

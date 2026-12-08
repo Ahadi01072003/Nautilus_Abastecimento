@@ -65,21 +65,23 @@ export function NoteFields({form,setForm,steps,categories,askPause,compact=false
  * foi escrito. Só há rascunho com texto na Descrição; apagar o texto e fechar descarta. */
 export function noteDraft(form:R):R|null{return String(form.description??'').trim()?form:null}
 
-/** Formulário novo de Apontar ou Impacto: tipo, etapa sugerida e a hora atual. `base` guarda a etapa e a hora com
- * que ele abriu, para o rascunho saber depois o que a pessoa mudou. */
-export function freshNote(kind:string,stepId:string,occurredAt:string):R{
- return {kind,stepId,occurredAt,base:{stepId,occurredAt}};
+/** Formulário novo de Apontar ou Impacto: tipo, etapa sugerida (`stepId`) e a hora atual. `selId` é a etapa
+ * selecionada na linha do tempo (ou null). `base` guarda a seleção e a hora com que ele abriu, para o rascunho saber
+ * depois o que a pessoa mudou; a sugestão muda sozinha e não conta como escolha. */
+export function freshNote(kind:string,stepId:string,occurredAt:string,selId:string|null=null):R{
+ return {kind,stepId,occurredAt,base:{stepId,selId,occurredAt}};
 }
 
 /** Formulário que Apontar ou Impacto abre: o novo (`fresh`, de freshNote), ou o rascunho guardado, com o texto e a
  * categoria como ficaram, o tipo do botão tocado e o aviso `restored`. Trocar o tipo limpa categoria e pausa, como
- * no campo Tipo. Etapa: a escolhida na linha do tempo depois do rascunho vence; sem escolha nova, fica a do
- * rascunho (inclusive a trocada no formulário). "Quando ocorreu" que ninguém mexeu volta com a hora atual; a hora
+ * no campo Tipo. Etapa: só uma seleção nova na linha do tempo (diferente da do rascunho) vence; sem ela, fica a do
+ * rascunho (inclusive a trocada no formulário), mesmo que a sugestão tenha mudado ou sumido. "Quando ocorreu" que ninguém mexeu volta com a hora atual; a hora
  * informada fica. Assim um texto antigo não volta preso a outra etapa nem a uma hora velha sem a pessoa ver. */
 export function resumeNote(fresh:R,draft:R|null):R{
  if(!draft)return fresh;
  const was=draft.base??{};
- const stepId=fresh.stepId!==was.stepId?fresh.stepId:draft.stepId||fresh.stepId;
+ const picked=fresh.base?.selId&&fresh.base.selId!==was.selId;
+ const stepId=picked?fresh.stepId:draft.stepId||fresh.stepId;
  const occurredAt=draft.occurredAt&&draft.occurredAt!==was.occurredAt?draft.occurredAt:fresh.occurredAt;
  return {...draft,kind:fresh.kind,stepId,occurredAt,base:fresh.base,restored:true,...(draft.kind===fresh.kind?{}:{categoryId:'',pausesOs:false})};
 }

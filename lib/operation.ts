@@ -244,9 +244,12 @@ export async function operationMutate(path:string,b:Row,member:Member){
 
  if(path==='ops/resolve'){
   return db().tx(async tx=>{
-   const o=await tx.first('SELECT * FROM occurrences WHERE id=? FOR UPDATE',idOf(b.id,'Apontamento'));
+   // Ordem das travas: OS primeiro, depois o apontamento (a mesma de checkClosure e do cancelamento), para não dar deadlock.
+   const oid=idOf(b.id,'Apontamento'),pre=await tx.first('SELECT work_order_id FROM occurrences WHERE id=?',oid);
+   if(!pre)throw new AppError('Apontamento não encontrado.',404);
+   const wo=await lockOrder(tx,a,pre.work_order_id);
+   const o=await tx.first('SELECT * FROM occurrences WHERE id=? FOR UPDATE',oid);
    if(!o)throw new AppError('Apontamento não encontrado.',404);
-   const wo=await lockOrder(tx,a,o.work_order_id);
    if(o.status==='resolvido')return {ok:true,repeated:true};
    const resolution=required(b.resolution,'Como foi resolvido',1200);
    // Impacto que pausa a OS: a solução o finaliza agora (o fim informado não vale) e pode retomar as etapas.
@@ -261,9 +264,12 @@ export async function operationMutate(path:string,b:Row,member:Member){
 
  if(path==='ops/impact/finish'){
   return db().tx(async tx=>{
-   const o=await tx.first('SELECT * FROM occurrences WHERE id=? FOR UPDATE',idOf(b.id,'Impacto'));
+   // Ordem das travas: OS primeiro, depois o apontamento (a mesma de checkClosure e do cancelamento), para não dar deadlock.
+   const oid=idOf(b.id,'Impacto'),pre=await tx.first('SELECT work_order_id FROM occurrences WHERE id=?',oid);
+   if(!pre)throw new AppError('Impacto não encontrado.',404);
+   const wo=await lockOrder(tx,a,pre.work_order_id);
+   const o=await tx.first('SELECT * FROM occurrences WHERE id=? FOR UPDATE',oid);
    if(!o)throw new AppError('Impacto não encontrado.',404);
-   const wo=await lockOrder(tx,a,o.work_order_id);
    if(o.status==='resolvido')return {ok:true,repeated:true};
    if(o.kind!=='impacto'||!o.pauses_os)throw new AppError('Só o impacto que pausa a OS é finalizado aqui. Para os demais, registre a solução.',409);
    return finishPausingImpact(tx,a,wo,o,text(b.resolution,1200)||null,t);

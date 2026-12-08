@@ -44,7 +44,7 @@ function inspect(){
   out.push({name:'abas cabem na linha',ok:!hidden.length,detail:hidden.length?`fora da vista: ${hidden.join(', ')} (${tabs.scrollWidth}>${tabs.clientWidth})`:`${tabs.querySelectorAll('[role=tab]').length} abas em ${tabs.clientWidth} px`});}
  const bar=document.querySelector('[data-os-bar]');
  if(iw<760){
-  const small=[...document.querySelectorAll('.stl button,[data-os-bar] button,.os-paused button,.os-switch button')].filter(visible).map(b=>{const r=b.getBoundingClientRect();return {b,w:r.width,h:r.height};})
+  const small=[...document.querySelectorAll('.stl button,[data-os-bar] button,.os-paused button,.os-switch button,.occ-list button,.os-strip .text-action')].filter(visible).map(b=>{const r=b.getBoundingClientRect();return {b,w:r.width,h:r.height};})
    .filter(x=>x.w<44||x.h<44).map(x=>`"${(x.b.getAttribute('aria-label')||x.b.textContent||'').trim().slice(0,40)}" ${Math.round(x.w)}×${Math.round(x.h)}`);
   out.push({name:'toques de 44 × 44 px',ok:!small.length,detail:small.join(' · ')||'ok'});
  }

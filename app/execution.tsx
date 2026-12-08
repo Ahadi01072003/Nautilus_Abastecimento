@@ -136,7 +136,7 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
  const filter=sel&&steps.length>1?<StepFilter label={`Etapa ${steps.indexOf(sel)+1} · ${sel.plan.name}`} onClear={()=>setSelected(null)}/>:null;
  // Apontar e Impacto funcionam sem etapa escolhida: o campo Etapa vem com a escolhida, a ativa ou a primeira não iniciada.
  const acts:OsActs={canExecute:!!can.execute,canPlan:!!can.plan,busy,osPaused,orderClosed:['concluida','cancelada'].includes(order.status),
-  onNote:kind=>open('note',undefined,undefined,resumeNote(freshNote(kind,noteStep(steps,sel?.id??null),localNow()),draft.current)),
+  onNote:kind=>open('note',undefined,undefined,resumeNote(freshNote(kind,noteStep(steps,sel?.id??null),localNow(),sel?.id??null),draft.current)),
   onStart:()=>{if(sel)void simple('ops/start',sel)},onPause:()=>{if(sel)open('pause',sel)},onResume:()=>{if(sel)void simple('ops/resume',sel)},
   onFinish:()=>{if(sel)open('finish',sel)},onDispense:()=>{if(sel)open('dispense',sel)},onFinishImpact:finishImpact};
  return <>
