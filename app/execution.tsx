@@ -3,7 +3,7 @@
 // apontamentos, checklists e histórico. Os horários vêm do servidor; o relógio da tela
 // só anda entre as atualizações (nunca é a referência gravada).
 import {useCallback,useEffect,useMemo,useState,FormEvent} from 'react';
-import {Play,Pause,Square,Ban,RotateCcw,MessageSquarePlus,ListChecks,History,AlertTriangle,CheckCircle2,Lock,Clock,LoaderCircle,Truck,Users,ShieldAlert,ArrowRight,FileText} from 'lucide-react';
+import {Ban,MessageSquarePlus,ListChecks,History,AlertTriangle,CheckCircle2,Lock,Clock,LoaderCircle,Truck,Users,ShieldAlert,FileText} from 'lucide-react';
 import {toast} from 'sonner';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from '@/components/ui/tabs';
@@ -19,6 +19,8 @@ import OsRuler,{effective} from './os-ruler';
 import StepTimeline,{type TimelineStep} from './step-timeline';
 import {markerOf,freeMarkers,type Marker} from '@/lib/step-marker';
 import {Digits,hms} from './ops-board';
+import {ActionStrip,PauseBanner,pausingImpacts,impactEventLabel,type OsActs} from './os-actions';
+import {NoteFields,noteStep,noteBody} from './note-fields';
 
 const MIN=60000;
 /** Duração em HH:MM com horas acumuladas (02:15, 27:35, 125:08). */
@@ -38,7 +40,7 @@ const eventNames:Record<string,string>={inicio:'Início',bloqueio:'Bloqueio',pau
 const moments:Record<string,string>={pre_atividade:'Pré-atividade',pre_uso:'Pré-uso',durante:'Durante',pos_atividade:'Pós-atividade'};
 const localNow=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');
 
-type Action={kind:'note'|'pause'|'finish'|'resolve'|'dispense'|'cancel',step?:R,item?:R,key:string};
+type Action={kind:'note'|'pause'|'finish'|'resolve'|'impact'|'dispense'|'cancel',step?:R,item?:R,key:string};
 
 export default function OrderExecution({orderId,onChanged}:{orderId:string,onChanged?:()=>void}){
  const [data,setData]=useState<R|null>(null),[error,setError]=useState(''),[selected,setSelected]=useState<string|null|undefined>(undefined),[tick,setTick]=useState(()=>Date.now()),[action,setAction]=useState<Action|null>(null),[form,setForm]=useState<R>({}),[busy,setBusy]=useState(false),[formError,setFormError]=useState(''),[blockerMap,setBlockerMap]=useState<Record<string,string[]>>({}),[checklist,setChecklist]=useState<string|null>(null),[complementary,setComplementary]=useState<R>({});
@@ -77,19 +79,23 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
  // Apontamentos (ocorrências, impactos e bloqueios juntos): do registro mais recente para o mais antigo.
  const occ=(data.occurrences as R[]).filter(o=>!sel||o.os_step_id===sel.id).sort((x,y)=>Date.parse(y.registered_at)-Date.parse(x.registered_at)||String(y.id).localeCompare(String(x.id)));
  const name=(id:string)=>steps.find(s=>s.id===id)?.plan.name||'—';
- const open=(kind:Action['kind'],step?:R,item?:R)=>{setFormError('');setAction({kind,step,item,key:crypto.randomUUID()});setForm({kind:'ocorrencia',categoryId:'',description:'',reason:'',resolution:'',occurredAt:localNow(),impactEnd:kind==='resolve'?localNow():''})};
+ // Impacto que pausa a OS: enquanto houver um aberto, a OS está pausada (Iniciar e Retomar travados). A pergunta
+ // "pausa a OS?" aparece quando há o que pausar: etapa em execução ou a OS já pausada (o novo se junta à pausa).
+ const pauseImpacts=pausingImpacts(data.occurrences as R[]),osPaused=pauseImpacts.length>0;
+ const askPause=osPaused||steps.some(s=>s.status==='em_execucao');
+ const open=(kind:Action['kind'],step?:R,item?:R,init?:R)=>{setFormError('');setAction({kind,step,item,key:crypto.randomUUID()});setForm({kind:'ocorrencia',categoryId:'',description:'',reason:'',resolution:'',occurredAt:localNow(),impactEnd:kind==='resolve'?localNow():'',pausesOs:false,...init})};
  const iso=fromLocalInput;
  async function run(path:string,body:R,done?:()=>void){setBusy(true);setFormError('');try{const r=await post(path,body);toast.success(r.message||'Registrado.');done?.();await refresh();onChanged?.()}catch(e){setFormError((e as Error).message);toast.error((e as Error).message)}finally{setBusy(false)}}
  const simple=(path:string,s:R)=>run(path,{operationKey:crypto.randomUUID(),stepId:s.id});
  async function submit(e:FormEvent){e.preventDefault();if(!action)return;const f=form,k=action.key,s=action.step;
-  if(action.kind==='note')await run('ops/note',{operationKey:k,stepId:s!.id,kind:f.kind,blocking:f.kind==='impacto'&&f.blocking===true,categoryId:f.categoryId||null,description:f.description,occurredAt:iso(f.occurredAt),impactEnd:f.kind==='impacto'&&!f.blocking?iso(f.impactEnd):null},()=>setAction(null));
+  if(action.kind==='note'){if(!f.stepId){setFormError('Escolha a etapa do apontamento.');return}await run('ops/note',noteBody(f,askPause,k),()=>setAction(null))}
+  if(action.kind==='impact')await run('ops/impact/finish',{operationKey:k,id:action.item!.id,resolution:f.resolution||null},()=>setAction(null));
   if(action.kind==='pause')await run('ops/pause',{operationKey:k,stepId:s!.id,reason:f.reason},()=>setAction(null));
   if(action.kind==='finish')await run('ops/finish',{operationKey:k,stepId:s!.id,resolution:f.resolution},()=>setAction(null));
   if(action.kind==='resolve')await run('ops/resolve',{operationKey:k,id:action.item!.id,resolution:f.resolution,impactEnd:openImpact(action.item!)?iso(f.impactEnd):null},()=>setAction(null));
   if(action.kind==='dispense')await run('ops/dispense',{stepId:s!.id,reason:f.reason},()=>setAction(null));
   if(action.kind==='cancel')await run('planning/cancel',{workOrderId:order.id,version:order.version,reason:f.reason},()=>setAction(null));
  }
- const canBlock=(st?:R)=>!!st&&['nao_iniciada','em_execucao','pausada','bloqueada'].includes(st.status);
  const categories=(kind:string)=>(data.categories as R[]).filter(c=>c.kind===kind).map(c=>({value:c.id,label:c.name}));
  const blockedTags=new Set((data.impediments as R[]).map(i=>i.equipment_id));
  const openBlocks=(s:R)=>(data.occurrences as R[]).filter(o=>o.os_step_id===s.id&&o.blocking&&o.status==='aberto');
@@ -107,6 +113,12 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
  const ps=Date.parse(order.planned_start),pe=Date.parse(order.planned_end),first=order.actual_start?Date.parse(order.actual_start):null;
  const done=steps.filter(s=>['concluida','dispensada'].includes(s.status)).length;
  const allOpenBlocks=(data.occurrences as R[]).filter(o=>o.blocking&&o.status==='aberto');
+ const finishImpact=(id?:string)=>{const o=id?pauseImpacts.find(x=>x.id===id):pauseImpacts[0];if(o)open('impact',undefined,o)};
+ // Apontar e Impacto funcionam sem etapa escolhida: o campo Etapa vem com a escolhida, a ativa ou a primeira não iniciada.
+ const acts:OsActs={canExecute:!!can.execute,canPlan:!!can.plan,busy,osPaused,orderClosed:['concluida','cancelada'].includes(order.status),
+  onNote:kind=>open('note',undefined,undefined,{kind,stepId:noteStep(steps,sel?.id??null)}),
+  onStart:()=>{if(sel)void simple('ops/start',sel)},onPause:()=>{if(sel)open('pause',sel)},onResume:()=>{if(sel)void simple('ops/resume',sel)},
+  onFinish:()=>{if(sel)open('finish',sel)},onDispense:()=>{if(sel)open('dispense',sel)},onFinishImpact:finishImpact};
  return <>
   <div className="ap-center">
    <div className="oshead">
@@ -114,6 +126,7 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
     <h2>{order.activity_name}</h2>
     {data.recovery&&<RecoveryBadge number={data.recovery.number} supplier={data.recovery.supplier} totalCents={data.recovery.totalCents}/>}
    </div>
+   <PauseBanner impacts={pauseImpacts} canExecute={!!can.execute} onFinish={finishImpact} now={now}/>
    <dl className="facts"><div><dt>Solicitante</dt><dd><OrgOf data={data}/></dd></div><div><dt>Planejado</dt><dd><Period a={order.planned_start} b={order.planned_end}/></dd></div><div><dt>Real</dt><dd>{order.actual_start?<Period a={order.actual_start} b={order.actual_end}/>:'Não iniciada'}</dd></div><div><dt>Etapas</dt><dd>{done} de {steps.length} concluídas{order.closed_at?` · encerrada ${fmt(order.closed_at)}`:''}</dd></div></dl>
    {/* Descrição da atividade: entre o cabeçalho da OS e a régua. */}
    <section className="os-desc" aria-label="Descrição da atividade"><span className="lab">Descrição da atividade</span><p>{plan.description?.trim()||'Sem descrição informada no planejamento.'}</p></section>
@@ -121,21 +134,11 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
    {order.status==='cancelada'&&<div className="form-error"><Ban size={17}/><span>OS cancelada{order.cancelled_at?` em ${fmt(order.cancelled_at)}`:''}: {order.cancel_reason||'sem justificativa registrada'}</span></div>}
    {order.status==='encerramento_pendente'&&<div className="notice warn"><AlertTriangle size={17}/><span>Todas as etapas terminaram. Falta concluir checklist obrigatório para encerrar a OS (aba Checklists).</span></div>}
    <StepTimeline steps={timeline} selected={sel?.id||null} onSelect={setSelected}/>
-   {sel&&selMarker?<section className={`n-panel stl-panel tone-${selMarker.tone}`} aria-label={`Apontando: ${sel.plan.name}`}>
-    <div className="stl-panel-head"><span className="lab">Apontando</span><h2>{sel.plan.name}</h2><Badge tone={stepNames[sel.status][1]}>{stepNames[sel.status][0]}</Badge><span className={`stl-text t-${selMarker.textTone}`}>{selMarker.text}</span></div>
-    {sel.plan.description?<p className="stl-desc">{sel.plan.description}</p>:null}
-    {can.execute&&<div className="stl-acts">
-     {sel.status==='nao_iniciada'&&<button type="button" className="sn-btn go" disabled={busy||!!blockers?.length||order.status==='cancelada'} onClick={()=>void simple('ops/start',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><Play size={16}/>Iniciar etapa</span><ArrowRight size={16}/></button>}
-     {sel.status==='em_execucao'&&<><button type="button" className="sn-btn" onClick={()=>open('pause',sel)}><Pause size={15}/>Pausar</button><button type="button" className="sn-btn go" disabled={busy} onClick={()=>open('finish',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><Square size={15}/>Finalizar etapa</span><ArrowRight size={16}/></button></>}
-     {['pausada','bloqueada'].includes(sel.status)&&<><button type="button" className="sn-btn go" disabled={busy} onClick={()=>void simple('ops/resume',sel)}><span style={{display:'inline-flex',gap:8,alignItems:'center'}}><RotateCcw size={15}/>Retomar</span><ArrowRight size={16}/></button><button type="button" className="sn-btn" onClick={()=>open('finish',sel)}><Square size={15}/>Finalizar</button></>}
-     <button type="button" className="sn-btn" onClick={()=>open('note',sel)}><MessageSquarePlus size={15}/>{['concluida','dispensada'].includes(sel.status)?'Apontamento tardio':'Registrar apontamento'}</button>
-    </div>}
-     <div className="resources"><b><Truck size={14} className="inline"/> Equipamentos</b>{(sel.plan.equipment_ids as string[]).length?(sel.plan.equipment_ids as string[]).map(e=><span key={e} className={blockedTags.has(e)?'blocked':''}>{tags.equipment(e)}{blockedTags.has(e)&&' · bloqueado'}</span>):<span>—</span>}
-      <b><Users size={14} className="inline"/> Colaboradores</b>{(sel.plan.operator_ids as string[]).length?(sel.plan.operator_ids as string[]).map(o=><span key={o}>{tags.operator(o)}</span>):<span>—</span>}</div>
-     {sel.status==='nao_iniciada'&&blockers&&blockers.length>0&&<div className="notice warn"><AlertTriangle size={17}/><div><b>Pré-requisitos para iniciar</b><ul>{blockers.map((b,i)=><li key={i}>{b}</li>)}</ul></div></div>}
-     {openBlocks(sel).length>0&&<div className="form-error"><Lock size={17}/><span>{openBlocks(sel).length} bloqueio(s) aberto(s): {openBlocks(sel).map(o=>o.description).join(' · ')}</span></div>}
-     {can.plan&&sel.status==='nao_iniciada'&&<button className="text-action" onClick={()=>open('dispense',sel)}>Dispensar etapa (Planejamento)</button>}
-   </section>:<section className="n-panel stl-panel stl-none"><p>Mostrando todas as etapas. Escolha uma etapa na linha do tempo para apontar.</p></section>}
+   <ActionStrip step={sel} index={sel?steps.indexOf(sel):0} marker={selMarker??null} free={!!free} acts={acts} startBlocked={blockers}>
+    {sel&&<><div className="resources"><b><Truck size={14} className="inline"/> Equipamentos</b>{(sel.plan.equipment_ids as string[]).length?(sel.plan.equipment_ids as string[]).map(e=><span key={e} className={blockedTags.has(e)?'blocked':''}>{tags.equipment(e)}{blockedTags.has(e)&&' · bloqueado'}</span>):<span>—</span>}
+     <b><Users size={14} className="inline"/> Colaboradores</b>{(sel.plan.operator_ids as string[]).length?(sel.plan.operator_ids as string[]).map(o=><span key={o}>{tags.operator(o)}</span>):<span>—</span>}</div>
+     {openBlocks(sel).length>0&&<div className="form-error"><Lock size={17}/><span>{openBlocks(sel).length} bloqueio(s) aberto(s): {openBlocks(sel).map(o=>o.description).join(' · ')}</span></div>}</>}
+   </ActionStrip>
    <details className="stl-ruler" open={rulerOpen} onToggle={e=>toggleRuler((e.currentTarget as HTMLDetailsElement).open)}><summary>{rulerOpen?'Ocultar régua detalhada':'Ver régua detalhada'} <small>planejado × executado</small></summary>
     {rulerOpen&&<OsRuler order={order} steps={rulerSteps} intervals={data.intervals as R[]} occurrences={data.occurrences as R[]} now={now} selected={sel?.id||null} onSelect={setSelected}/>}</details>
 
@@ -143,12 +146,13 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
    <ul className="eu-list">{(data.realizedUses as R[]).map((u,i)=><li key={i}><div className="eu-line"><b>{u.tag}</b><span>{fmt(u.start)} → {fmt(u.end)}</span><span className="eu-dur">{Number(u.hours).toLocaleString('pt-BR')} h</span>{u.recoverable?<Badge tone="info">Recobrável</Badge>:<Badge>Não recobrável</Badge>}</div></li>)}</ul></section>:null}
   <EquipmentUses orderId={orderId} refreshKey={Date.parse(data.serverNow)} onChanged={()=>void refresh()}/>
   <Tabs defaultValue="notes"><TabsList className="n-tabs"><TabsTrigger value="notes">Apontamentos{sel?` · ${sel.plan.name}`:''}</TabsTrigger><TabsTrigger value="checklists">Checklists</TabsTrigger><TabsTrigger value="history">Histórico</TabsTrigger></TabsList>
-   <TabsContent value="notes"><section className="n-panel">{occ.length?<ul className="occ-list">{occ.map(o=><li key={o.id} className={o.blocking&&o.status==='aberto'?'open':''}><div><Badge tone={o.blocking?'danger':o.kind==='impacto'?'warning':'info'}>{kindNames[o.kind]}{o.kind==='impacto'&&o.blocking?' com bloqueio':''}</Badge>{openImpact(o)&&<Badge tone="warning">Em aberto</Badge>}{o.category_name&&<Badge>{o.category_name}</Badge>}{o.late?<Badge tone="warning">Registro tardio</Badge>:null}{o.impediment_id&&<Badge tone="danger">NC crítica</Badge>}<b>{o.description}</b></div>
+   <TabsContent value="notes"><section className="n-panel">{occ.length?<ul className="occ-list">{occ.map(o=>{const pauses=Number(o.pauses_os)===1;return <li key={o.id} className={(o.blocking||pauses)&&o.status==='aberto'?'open':''}><div><Badge tone={o.blocking?'danger':o.kind==='impacto'?'warning':'info'}>{kindNames[o.kind]}{o.kind==='impacto'&&o.blocking?' com bloqueio':''}</Badge>{pauses&&<Badge tone="warning">Pausa a OS</Badge>}{openImpact(o)&&<Badge tone="warning">Em aberto</Badge>}{o.category_name&&<Badge>{o.category_name}</Badge>}{o.late?<Badge tone="warning">Registro tardio</Badge>:null}{o.impediment_id&&<Badge tone="danger">NC crítica</Badge>}<b>{o.description}</b></div>
      <small>{!sel&&<>Etapa “{name(o.os_step_id)}” · </>}Ocorrido {fmt(o.occurred_at)} · registrado {fmt(o.registered_at)} por {o.author_name}{o.severity?` · severidade ${({baixa:'baixa',media:'média',alta:'alta'} as Record<string,string>)[o.severity]||o.severity}`:''}{o.impact_start?` · impacto ${fmt(o.impact_start)} → ${o.impact_end?fmt(o.impact_end):'em aberto'}`:''}</small>
-     {o.status==='resolvido'?<small className="positive">{o.resolution?<>Resolvido por {o.resolved_by_name} em {fmt(o.resolved_at)}: {o.resolution}</>:<>Encerrado no registro por {o.resolved_by_name}</>}</small>:(o.blocking||o.kind==='impacto')&&can.execute?<button className="text-action" onClick={()=>open('resolve',undefined,o)}>{o.kind==='impacto'?'Registrar solução':'Registrar resolução'}</button>:null}</li>)}</ul>
-     :<Empty icon={MessageSquarePlus} title={sel?'Nenhuma ocorrência registrada nesta etapa':'Nenhum apontamento registrado'} description="Ocorrências não alteram o estado. Bloqueios param o tempo efetivo; o prazo continua correndo."/>}</section></TabsContent>
+     {o.status==='resolvido'?<small className="positive">{o.resolution?<>Resolvido por {o.resolved_by_name} em {fmt(o.resolved_at)}: {o.resolution}</>:<>Encerrado no registro por {o.resolved_by_name}</>}</small>:pauses&&can.execute?<button className="text-action" onClick={()=>finishImpact(o.id)}>Finalizar impacto</button>
+      :(o.blocking||o.kind==='impacto')&&can.execute?<button className="text-action" onClick={()=>open('resolve',undefined,o)}>{o.kind==='impacto'?'Registrar solução':'Registrar resolução'}</button>:null}</li>})}</ul>
+     :<Empty icon={MessageSquarePlus} title={sel?'Nenhuma ocorrência registrada nesta etapa':'Nenhum apontamento registrado'} description="Ocorrências não alteram o estado. Um impacto pode pausar a OS inteira: o tempo efetivo para e o prazo continua correndo."/>}</section></TabsContent>
    <TabsContent value="checklists"><Checklists data={data} steps={steps} can={can.execute} onOpen={setChecklist} onRefresh={refresh} complementary={complementary} setComplementary={setComplementary} tags={tags}/></TabsContent>
-   <TabsContent value="history"><section className="n-panel">{data.events.length?<ul className="event-list">{(data.events as R[]).filter(e=>!sel||!e.os_step_id||e.os_step_id===sel.id).map(e=><li key={e.id}><History size={14}/><b>{eventNames[e.kind]}</b><span>{e.os_step_id?name(e.os_step_id):'OS'}</span><small>{fmt(e.occurred_at)} · {e.author_name}{e.detail?.reason?` · ${e.detail.reason}`:''}{e.detail?.equipment?` · ${e.detail.equipment}`:''}</small></li>)}</ul>:<Empty icon={History} title="Sem eventos ainda" description="Início, pausas, bloqueios, término e encerramento aparecem aqui."/>}</section></TabsContent>
+   <TabsContent value="history"><section className="n-panel">{data.events.length?<ul className="event-list">{(data.events as R[]).filter(e=>!sel||!e.os_step_id||e.os_step_id===sel.id).map(e=><li key={e.id}><History size={14}/><b>{impactEventLabel(e)??eventNames[e.kind]}</b><span>{e.os_step_id?name(e.os_step_id):'OS'}</span><small>{fmt(e.occurred_at)} · {e.author_name}{e.detail?.reason?` · ${e.detail.reason}`:''}{e.detail?.equipment?` · ${e.detail.equipment}`:''}</small></li>)}</ul>:<Empty icon={History} title="Sem eventos ainda" description="Início, pausas, bloqueios, término e encerramento aparecem aqui."/>}</section></TabsContent>
   </Tabs>
   </div>
   <aside className="helm" data-st={order.status} aria-live="polite">
@@ -166,25 +170,20 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
     <dl style={{paddingTop:0,borderTop:0}}><div><dt>Início planejado</dt><dd>{dmhm(sel.plan.planned_start)}</dd></div><div><dt>Fim planejado</dt><dd>{dmhm(sel.plan.planned_end)}</dd></div><div><dt>Efetivo</dt><dd>{dur(sum(sel.intervals,'ativo'))}</dd></div><div><dt>Parado</dt><dd>{dur(sum(sel.intervals,'interrompido'))}</dd></div>
      <div><dt>Decorrido</dt><dd>{sel.actual_start?dur((sel.actual_end?Date.parse(sel.actual_end):now)-Date.parse(sel.actual_start)):'—'}</dd></div><div><dt>Prazo</dt><dd>{timing(sel)}</dd></div>
      {['em_execucao','bloqueada','pausada'].includes(sel.status)&&dependents(sel).length>0&&(()=>{const next=dependents(sel).sort((a,b)=>Date.parse(a.plan.planned_start)-Date.parse(b.plan.planned_start))[0];const d=Date.parse(next.plan.planned_start)-now;return <div style={{gridColumn:'1/-1'}}><dt>Próximo marco</dt><dd>{d>=0?`${dur(d)} até o início de “${next.plan.name}”`:`início de “${next.plan.name}” vencido há ${dur(-d)}`}</dd></div>})()}</dl>
-   </div>:<div className="stepbox"><span className="lab">Etapas</span><span className="note">Escolha uma etapa na linha do tempo para iniciar, pausar, finalizar ou registrar apontamentos. Um impacto pode bloquear a etapa.</span>
+   </div>:<div className="stepbox"><span className="lab">Etapas</span><span className="note">Escolha uma etapa na linha do tempo para iniciar, pausar, finalizar ou registrar apontamentos. Um impacto pode pausar a OS inteira.</span>
     {active.length>0&&<div className="acts">{active.map(s=><button key={s.id} type="button" onClick={()=>setSelected(s.id)}>{s.plan.name} · {stepNames[s.status][0].toLowerCase()}</button>)}</div>}</div>}
    {!can.execute&&<span className="note">Consulta: registrar execução exige o acesso “Operação”.</span>}
    <div className="links"><a href={`/relatorio/${order.id}`} target="_blank" rel="noopener"><FileText size={14}/>Relatório PDF</a>{can.cancel&&['programada','em_andamento'].includes(order.status)&&<button type="button" className="danger-link" onClick={()=>open('cancel')} title="Somente perfil Planejador ou Gestão, com justificativa"><Ban size={14}/>Cancelar OS</button>}</div>
   </aside>
 
-  <Dialog open={!!action} onOpenChange={v=>{if(!busy&&!v)setAction(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Clock size={16}/> {osLabel(order.number)}{action?.step?` · ${action.step.plan.name}`:''}</div><DialogTitle>{{note:'Registrar apontamento',pause:'Pausar etapa',finish:'Finalizar etapa',resolve:action?.item?.kind==='impacto'?'Registrar solução do impacto':'Registrar resolução',dispense:'Dispensar etapa',cancel:'Cancelar OS'}[action?.kind||'note']}</DialogTitle><DialogDescription>{action?.kind==='cancel'?(order.status==='em_andamento'?'A OS já começou: as etapas abertas serão encerradas agora como canceladas, os períodos de trabalho ficam registrados e os equipamentos são liberados. Não pode ser desfeito.':'A OS deixa de valer e as reservas de equipamento são liberadas. Não pode ser desfeito.'):action?.kind==='finish'?'Registra o término real agora. Etapa bloqueada só termina informando como o impedimento foi resolvido.':action?.kind==='dispense'?'A etapa não será executada. Dependentes deixam de esperar por ela e as reservas dela são liberadas.':action?.kind==='resolve'?(action.item?.kind==='impacto'?'A solução e o fim do impacto ficam registrados no apontamento.':'A resolução fica registrada. Retomar a etapa é uma ação separada.'):'O registro fica ligado à etapa e não pode ser apagado.'}</DialogDescription></DialogHeader>
-   {action&&<form onSubmit={submit}><div className="form-grid">
-    {action.kind==='note'&&<><Field label="Tipo *"><Choice value={form.kind} onChange={v=>setForm(f=>({...f,kind:v,categoryId:'',blocking:false}))} options={[{value:'ocorrencia',label:'Ocorrência'},{value:'impacto',label:'Impacto'}]}/></Field>
-     {form.kind==='impacto'&&canBlock(action.step)&&<Field label="Este impacto bloqueia a OS? *" hint={form.blocking?'A etapa fica bloqueada: o tempo efetivo para e o prazo continua correndo. Resolva o impacto e use Retomar.':'Não para a etapa: fica só registrado.'}><Choice value={form.blocking?'sim':'nao'} onChange={v=>setForm(f=>({...f,blocking:v==='sim',impactEnd:v==='sim'?'':f.impactEnd}))} options={[{value:'nao',label:'Não, só registrar'},{value:'sim',label:'Sim, bloqueia a etapa'}]}/></Field>}
-     <Field label={form.blocking?'Categoria *':'Categoria'}><Choice value={form.categoryId} onChange={v=>setForm(f=>({...f,categoryId:v}))} options={categories(form.kind)} placeholder={form.blocking?(categories(form.kind).length?'Selecione':'Cadastre categorias de impacto em Cadastros gerais'):'Opcional'}/></Field>
-     <Field label="Quando ocorreu (Brasília)" hint="Pode ser anterior ao registro."><Input type="datetime-local" value={form.occurredAt} onChange={e=>setForm(f=>({...f,occurredAt:e.target.value}))}/></Field>
-     {form.kind==='impacto'&&!form.blocking&&<Field label="Fim do impacto (Brasília)" hint="Opcional. Em branco, o impacto fica em aberto e a solução é registrada depois."><Input type="datetime-local" value={form.impactEnd} onChange={e=>setForm(f=>({...f,impactEnd:e.target.value}))}/></Field>}</>}
-    {action.kind==='note'&&<Field label={form.kind==='impacto'&&form.blocking?'Justificativa do bloqueio *':'Descrição *'} wide><Textarea required maxLength={2000} value={form.description} onChange={e=>setForm(f=>({...f,description:e.target.value}))}/></Field>}
+  <Dialog open={!!action} onOpenChange={v=>{if(!busy&&!v)setAction(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Clock size={16}/> {osLabel(order.number)}{action?.step?` · ${action.step.plan.name}`:action?.kind==='impact'?` · ${action.item?.category_name||'Impacto'}`:''}</div><DialogTitle>{{note:'Registrar apontamento',pause:'Pausar etapa',finish:'Finalizar etapa',impact:'Finalizar impacto',resolve:action?.item?.kind==='impacto'?'Registrar solução do impacto':'Registrar resolução',dispense:'Dispensar etapa',cancel:'Cancelar OS'}[action?.kind||'note']}</DialogTitle><DialogDescription>{action?.kind==='cancel'?(order.status==='em_andamento'?'A OS já começou: as etapas abertas serão encerradas agora como canceladas, os períodos de trabalho ficam registrados e os equipamentos são liberados. Não pode ser desfeito.':'A OS deixa de valer e as reservas de equipamento são liberadas. Não pode ser desfeito.'):action?.kind==='finish'?'Registra o término real agora. Etapa bloqueada só termina informando como o impedimento foi resolvido.':action?.kind==='dispense'?'A etapa não será executada. Dependentes deixam de esperar por ela e as reservas dela são liberadas.':action?.kind==='impact'?'O fim do impacto fica registrado com a hora atual. Se for o último impacto que pausa a OS, as etapas pausadas por ele são retomadas.':action?.kind==='resolve'?(action.item?.kind==='impacto'?'A solução e o fim do impacto ficam registrados no apontamento.':'A resolução fica registrada. Retomar a etapa é uma ação separada.'):'O registro fica ligado à etapa e não pode ser apagado.'}</DialogDescription></DialogHeader>
+   {action&&<form onSubmit={submit}>{action.kind==='note'?<NoteFields form={form} setForm={setForm} steps={steps} categories={categories} askPause={askPause}/>:<div className="form-grid">
     {(action.kind==='pause'||action.kind==='dispense'||action.kind==='cancel')&&<Field label={action.kind==='pause'?'Justificativa da pausa *':action.kind==='cancel'?'Justificativa do cancelamento *':'Motivo da dispensa *'} wide><Textarea required maxLength={1200} value={form.reason} onChange={e=>setForm(f=>({...f,reason:e.target.value}))}/></Field>}
     {action.kind==='resolve'&&openImpact(action.item!)&&<Field label="Fim do impacto (Brasília) *" hint="Pode ser anterior ao registro."><Input required type="datetime-local" value={form.impactEnd} onChange={e=>setForm(f=>({...f,impactEnd:e.target.value}))}/></Field>}
     {(action.kind==='resolve'||(action.kind==='finish'&&(action.step!.status==='bloqueada'||openBlocks(action.step!).length>0)))&&<Field label={action.kind==='resolve'?'Como foi resolvido *':'Como o impedimento foi resolvido ou como ocorreu a interrupção final *'} wide><Textarea required maxLength={1200} value={form.resolution} onChange={e=>setForm(f=>({...f,resolution:e.target.value}))}/></Field>}
+    {action.kind==='impact'&&<Field label="Solução (opcional)" wide><Textarea maxLength={1200} value={form.resolution} onChange={e=>setForm(f=>({...f,resolution:e.target.value}))}/></Field>}
     {action.kind==='finish'&&action.step!.status!=='bloqueada'&&!openBlocks(action.step!).length&&<p className="wide notice"><CheckCircle2 size={16}/> Término registrado com o horário do servidor no momento da confirmação.</p>}
-   </div>{formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}<div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setAction(null)} disabled={busy}>Voltar</Button><Button type="submit" className="primary-action" disabled={busy}>{busy?<LoaderCircle className="animate-spin" size={16}/>:null} Confirmar</Button></div></form>}
+   </div>}{formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}<div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setAction(null)} disabled={busy}>Voltar</Button><Button type="submit" className="primary-action" disabled={busy}>{busy?<LoaderCircle className="animate-spin" size={16}/>:null} Confirmar</Button></div></form>}
   </DialogContent></Dialog>
   {checklist&&<ChecklistFill instanceId={checklist} data={data} steps={steps} can={can.execute} tags={tags} onClose={()=>{setChecklist(null);void refresh()}} onSaved={refresh}/>}
  </>;
