@@ -8,6 +8,7 @@ import {mutate} from '../lib/service';
 import {registryMutate} from '../lib/registry';
 import {planningMutate,planDetail} from '../lib/planning';
 import {d1Get,d1Mutate} from '../lib/d1';
+import {revisionMutate} from '../lib/revision';
 import type {Member} from '../lib/permissions';
 import type {Database,Row} from '../lib/db';
 
@@ -26,11 +27,11 @@ const card=(b:Row,plan:string)=>(b.cards as Row[]).find(x=>x.planId===plan);
 const MON='2031-01-13',SUN='2031-01-12',SAT='2031-01-11';
 
 /** OS sem fluxo: duração estimada, funções com pessoas, equipamento e material opcionais. */
-async function os(org:string,start:string,end:string,hours:number|null,needs:{f:string,q:number}[],opts:{launch?:boolean,title?:string,equipment?:string[],material?:number,team?:{f:string,q:number}[]}={}){
+async function os(org:string,start:string,end:string,hours:number|null,needs:{f:string,q:number}[],opts:{launch?:boolean,title?:string,equipment?:string[],material?:number,team?:{f:string,q:number}[],thirdParty?:boolean}={}){
  const {id}=await planningMutate('planning/create-free',{},planner) as {id:string};
  const p=(await planDetail(planner,id)).plan;
  await planningMutate('planning/save',{id,version:p.version,title:opts.title||'OS teste',orgId:org,locationId:loc,plannedStart:start,plannedEnd:end,...(opts.team?{team:opts.team.map(t=>({functionId:fn[t.f],quantity:t.q}))}:{}),
-  ...(hours!=null?{estimatedHours:hours}:{}),
+  ...(hours!=null?{estimatedHours:hours}:{}),...(opts.thirdParty!==undefined?{thirdParty:opts.thirdParty}:{}),
   steps:p.steps.map((s:Row)=>({key:s.step_key,included:true,equipmentIds:opts.equipment||[],operatorIds:[],needs:[...needs.map(n=>({functionId:fn[n.f],quantity:n.q})),
    ...(opts.material?[{materialId:oil,amount:opts.material,unit:'L'}]:[])]}))},planner);
  if(opts.launch===false)return {plan:id,wo:null as string|null};
@@ -163,4 +164,69 @@ test('acesso: Operação e Acompanhamento consultam; quem não tem planejamento 
  const op=await set(await addMember(db,'operator'),['operacao'],'operator');
  await board('equinor','2031-03-03',op);
  await rejects(d1Mutate('planning/d1/order',{bar:'equinor',day:'2031-03-03',order:[]},op),403);
+});
+
+test('OCP fim de semana: OS só de sábado aparece com 0 HH e vai toda para Extra',async()=>{
+ const o=await os(ocpOrg,SAT,SAT,4,[{f:'Artífice',q:1}],{title:'OCP só sábado'});
+ const b=await board('ocp',SAT);
+ const c=card(b,o.plan);
+ assert.ok(c,'OS só de fim de semana aparece no sábado');
+ assert.deepEqual([b.staff.hh,b.demandHh,b.extraHh,b.over,c!.exceeds],[0,4,4,true,true]);
+});
+
+test('OCP sexta a segunda pula o fim de semana; com HH ajustado no sábado, aparece no sábado',async()=>{
+ const FRI='2031-01-10';
+ const o=await os(ocpOrg,FRI,MON,2,[{f:'Artífice',q:1}],{title:'OCP sexta a segunda (ajuste)'});
+ assert.ok(!card(await board('ocp',SAT),o.plan));
+ await d1Mutate('planning/d1/staff',{bar:'ocp',day:SAT,hh:8},ocpPlanner);
+ const sat=await board('ocp',SAT);
+ assert.ok(card(sat,o.plan),'com HH ajustado o sábado tem expediente');
+ assert.equal(sat.staff.hh,8);
+ assert.ok(!card(await board('ocp',SUN),o.plan));
+});
+
+test('ajuste do HH num dia útil muda só o HH, não as OS do dia',async()=>{
+ const day='2031-06-02',sat='2031-05-31';
+ await os(ocpOrg,day,day,3,[{f:'Artífice',q:1}],{title:'Dia útil'});
+ await os(ocpOrg,sat,day,2,[{f:'Artífice',q:2}],{title:'Sábado a segunda'});
+ const ids=(b:Row)=>(b.cards as Row[]).map(x=>x.planId).sort();
+ const before=await board('ocp',day);
+ assert.equal(before.cards.length,2);
+ await d1Mutate('planning/d1/staff',{bar:'ocp',day,hh:30},ocpPlanner);
+ const after=await board('ocp',day);
+ assert.deepEqual(ids(after),ids(before));
+ assert.deepEqual([before.staff.hh,after.staff.hh],[16,30]);
+});
+
+test('executada por terceiros: selo, 0 HH, fora da barra de duração; equipamento continua nos recursos',async()=>{
+ const day='2031-08-05';
+ const t=await os(eqnOrg,day,day,6,[],{title:'Terceiros',equipment:['eq1'],thirdParty:true});
+ const u=await os(eqnOrg,day,day,2,[{f:'Líder de Operações',q:2}],{title:'Terceiros com equipe',thirdParty:true});
+ const b=await board('equinor',day);
+ const c=card(b,t.plan)!;
+ assert.deepEqual([c.thirdParty,c.hh,c.hours],[true,0,6]);
+ assert.deepEqual([card(b,u.plan)!.people,card(b,u.plan)!.hh,b.demandHh],[2,0,0]);
+ assert.equal(b.durationTotal,0);
+ assert.equal(b.longest,null);
+ assert.deepEqual((b.resources.equipment as Row[]).map(e=>[e.tag,e.hours]),[['EMP-01',6]]);
+});
+
+test('consolidação: marcar terceiros muda o fingerprint',async()=>{
+ const day='2031-08-12';
+ const p=await os(eqnOrg,day,day,3,[{f:'Líder de Operações',q:1}],{title:'Vai para terceiros'});
+ const v1=await d1Mutate('planning/d1/consolidate',{bar:'equinor',day,participants:['Ivo Azevedo']},planner) as Row;
+ assert.equal(v1.version,1);
+ assert.equal((await board('equinor',day)).consolidation.changed,false);
+ const rev=await revisionMutate('planning/revision/start',{workOrderId:p.wo},planner) as {id:string};
+ const r=(await planDetail(planner,rev.id)).plan;
+ await planningMutate('planning/save',{id:rev.id,version:r.version,title:'Vai para terceiros',orgId:eqnOrg,locationId:loc,plannedStart:day,plannedEnd:day,thirdParty:true,
+  steps:r.steps.map((s:Row)=>({key:s.step_key,included:true,equipmentIds:[],operatorIds:[],needs:[{functionId:fn['Líder de Operações'],quantity:1}]}))},planner);
+ await revisionMutate('planning/revision/launch',{id:rev.id,version:(await planDetail(planner,rev.id)).plan.version,launchKey:key(),reason:'Empresa contratada'},planner);
+ const b=await board('equinor',day);
+ assert.equal(card(b,(await db.first('SELECT current_plan_id FROM work_orders WHERE id=?',p.wo))!.current_plan_id)!.thirdParty,true);
+ assert.equal(b.consolidation.changed,true,'a reunião vê que algo mudou');
+ const v2=await d1Mutate('planning/d1/consolidate',{bar:'equinor',day,participants:['Ivo Azevedo']},planner) as Row;
+ assert.equal(v2.version,2);
+ const snap=(await d1Get('planning/d1/consolidated',new URL(`http://x/?bar=equinor&day=${day}`),planner) as Row).snapshot;
+ assert.deepEqual((snap.cards as Row[]).map(x=>[x.thirdParty,x.hh]),[[true,0]]);
 });

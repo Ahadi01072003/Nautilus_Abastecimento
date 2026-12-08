@@ -36,12 +36,12 @@ const tomorrow=()=>plusDays(dayOf(Date.now()),1);
 // ───────────── As OS do dia ─────────────
 type StepRow={id:string,name:string,start:string,end:string,done:boolean,needs:{functionId:string,name:string,quantity:number}[],materials:{name:string,unit:string,amount:number}[],equipment:{id:string,tag:string,start:string,end:string}[]};
 type PlanRow={id:string,status:string,workOrderId:string|null,number:number|null,title:string,priority:number|null,team:{functionId:string,name:string,quantity:number}[],hours:number|null,start:string,end:string,createdAt:string,
- org:{id:string|null,acronym:string|null,name:string|null,color:string|null},location:string|null,bar:string,started:boolean,steps:StepRow[]};
+ org:{id:string|null,acronym:string|null,name:string|null,color:string|null},location:string|null,bar:string,started:boolean,thirdParty:boolean,steps:StepRow[]};
 
 /** OS (lançadas, programadas ou em andamento) e rascunhos da barra que tocam o período [from, to]. */
 async function loadPlans(bar:string,from:string,to:string,extraPlanId?:string,closed=false):Promise<PlanRow[]>{
  const lo=dayStart(from),hi=dayStart(plusDays(to,1));
- const plans=await db().all(`SELECT p.id,p.status,p.work_order_id,p.title,p.description,p.priority,p.team,p.estimated_hours,p.planned_start,p.planned_end,p.created_at,
+ const plans=await db().all(`SELECT p.id,p.status,p.work_order_id,p.title,p.description,p.priority,p.team,p.estimated_hours,p.third_party,p.planned_start,p.planned_end,p.created_at,
    o.id org_id,o.acronym,o.name org_name,o.color,coalesce(o.bar,'equinor') bar,w.number,at.name type_name,l.name location_name
   FROM plans p LEFT JOIN requester_orgs o ON o.id=p.org_id LEFT JOIN work_orders w ON w.id=p.work_order_id LEFT JOIN activity_types at ON at.id=p.activity_type_id LEFT JOIN locations l ON l.id=p.location_id
   WHERE coalesce(o.bar,'equinor')=? AND p.planned_start IS NOT NULL AND p.planned_end IS NOT NULL
@@ -67,7 +67,7 @@ async function loadPlans(bar:string,from:string,to:string,extraPlanId?:string,cl
    priority:p.priority==null?null:Number(p.priority),team:((p.team||[]) as Row[]).map(t=>({functionId:t.functionId,name:fnNames.get(t.functionId)||'Função',quantity:Number(t.quantity)})),hours:p.estimated_hours==null?null:Number(p.estimated_hours),
    start:p.planned_start,end:p.planned_end,createdAt:p.created_at,
    org:{id:p.org_id||null,acronym:p.acronym||null,name:p.org_name||null,color:p.color||null},location:p.location_name||null,bar:p.bar,
-   started:st.some(s=>{const x=osOf.get(s.id);return !!x&&x!=='nao_iniciada';}),steps:st};
+   started:st.some(s=>{const x=osOf.get(s.id);return !!x&&x!=='nao_iniciada';}),thirdParty:Number(p.third_party)===1,steps:st};
  });
 }
 /** Desloca as datas de uma OS (todas as etapas e reservas), para a prévia do adiamento. */
@@ -75,10 +75,21 @@ function shifted(p:PlanRow,days:number):PlanRow{
  const mv=(iso:string)=>new Date(Date.parse(iso)+days*DAY_MS).toISOString();
  return {...p,start:mv(p.start),end:mv(p.end),steps:p.steps.map(s=>({...s,start:mv(s.start),end:mv(s.end),equipment:s.equipment.map(e=>({...e,start:mv(e.start),end:mv(e.end)}))}))};
 }
+/** Dias com expediente na barra (jornada ou HH ajustado no dia). */
+async function openDays(bar:BarId,days:string[]):Promise<Set<string>>{
+ return new Set((await staffFor(bar,days)).filter(s=>s.open).map(s=>s.day));
+}
+/** A OS conta no dia se o dia tem expediente ou se nenhum dia do período dela tem (OS só de fim de semana). */
+function countsOn(p:PlanRow,day:string,open:Set<string>):boolean{
+ return open.has(day)||!daysOfPlan(p).some(d=>open.has(d));
+}
+/** O dia e todos os dias das OS: para saber, com uma consulta, onde cada OS conta. */
+const daysOf=(plans:PlanRow[],...days:string[])=>[...new Set([...days,...plans.flatMap(daysOfPlan)])];
 /** O que a OS ocupa no dia: etapas do dia (não encerradas), equipe (a da OS; nas antigas, as funções das etapas do dia),
- *  HH (duração × pessoas), equipamento e materiais. Dia sem expediente na barra (open=false): a OS não consome. */
-function onDay(p:PlanRow,day:string,open:boolean,keepDone=false){
- if(!open)return null;
+ *  HH (duração × pessoas; 0 se executada por terceiros), equipamento e materiais. counts=false (ver countsOn): a OS não
+ *  entra no dia. */
+function onDay(p:PlanRow,day:string,counts:boolean,keepDone=false){
+ if(!counts)return null;
  const t=Date.parse(dayStart(day));
  const steps=p.steps.filter(s=>(keepDone||!s.done)&&Date.parse(s.start)<=t&&t<Date.parse(s.end));
  if(!steps.length)return null;
@@ -91,10 +102,10 @@ function onDay(p:PlanRow,day:string,open:boolean,keepDone=false){
  for(const s of steps)for(const m of s.materials){const k=m.name+'|'+m.unit,x=mats.get(k)||{name:m.name,unit:m.unit,amount:0};x.amount=round(x.amount+m.amount);mats.set(k,x);}
  const byFunction=[...by.values()].sort((x,y)=>y.people-x.people||x.name.localeCompare(y.name,'pt-BR'));
  const people=byFunction.reduce((n,f)=>n+f.people,0),hours=p.hours??0;
- return {steps:steps.map(s=>s.name),byFunction,people,hours,hh:roundHh(hours*people),equipment:[...eq.values()],materials:[...mats.values()]};
+ return {steps:steps.map(s=>s.name),byFunction,people,hours,hh:p.thirdParty?0:roundHh(hours*people),equipment:[...eq.values()],materials:[...mats.values()]};
 }
 const order=(a:PlanRow,b:PlanRow)=>(a.priority??Infinity)-(b.priority??Infinity)||Date.parse(a.start)-Date.parse(b.start)||(a.number??Infinity)-(b.number??Infinity)||a.createdAt.localeCompare(b.createdAt);
-const demandOn=(plans:PlanRow[],day:string,open:boolean)=>roundHh(plans.reduce((n,p)=>n+(onDay(p,day,open)?.hh||0),0));
+const demandOn=(plans:PlanRow[],day:string,open:Set<string>)=>roundHh(plans.reduce((n,p)=>n+(onDay(p,day,countsOn(p,day,open))?.hh||0),0));
 const keyOf=(c:{workOrderId:string|null,planId:string})=>c.workOrderId||c.planId;
 
 // ───────────── Consolidações ─────────────
@@ -109,21 +120,23 @@ async function firstKeys(bar:string,day:string):Promise<Set<string>|null>{
 
 /** Monta o dia da barra: HH disponível, lista em ordem com o HH acumulado, barra de duração e recursos. */
 async function compose(bar:BarId,day:string,plans:PlanRow[],first:Set<string>|null){
- const [[staff],bars]=await Promise.all([staffFor(bar,[day]),loadBars()]);
+ const [[staff],bars,open]=await Promise.all([staffFor(bar,[day]),loadBars(),openDays(bar,daysOf(plans,day))]);
  let total=0;
- const cards=plans.map(p=>({p,d:onDay(p,day,staff.open)})).filter(x=>x.d).sort((x,y)=>order(x.p,y.p)).map(({p,d})=>{
+ const cards=plans.map(p=>({p,d:onDay(p,day,countsOn(p,day,open))})).filter(x=>x.d).sort((x,y)=>order(x.p,y.p)).map(({p,d})=>{
   total=roundHh(total+d!.hh);
   const c={planId:p.id,workOrderId:p.workOrderId,number:p.number,label:p.number!=null?osNumber(p.number):'Rascunho',title:p.title,status:p.status==='launched'?'lancada':'rascunho',
    org:p.org,location:p.location,priority:p.priority,firstDay:dayOf(p.start),lastDay:lastDay(p.end),started:p.started,
-   steps:d!.steps,byFunction:d!.byFunction,people:d!.people,hours:d!.hours,hh:d!.hh,noDuration:p.hours==null,equipment:d!.equipment,materials:d!.materials,
+   steps:d!.steps,byFunction:d!.byFunction,people:d!.people,hours:d!.hours,hh:d!.hh,noDuration:p.hours==null,thirdParty:p.thirdParty,equipment:d!.equipment,materials:d!.materials,
    cumulative:total,exceeds:total>staff.hh,emergency:false};
   c.emergency=c.status==='lancada'&&!!first&&!first.has(keyOf(c));
   return c;
  });
  const limit=staff.maxShiftHours;
- const long=cards.filter(c=>c.hours>0).sort((x,y)=>y.hours-x.hours)[0];
+ // Terceiros: fora da barra de duração e do aviso de atividade longa (as horas seguem no card e no equipamento).
+ const own=cards.filter(c=>!c.thirdParty);
+ const long=own.filter(c=>c.hours>0).sort((x,y)=>y.hours-x.hours)[0];
  return {bar:barRow(bars.find(x=>x.id===bar)!),day,weekday:weekday(day),staff,demandHh:total,over:total>staff.hh,extraHh:roundHh(Math.max(0,total-staff.hh)),
-  durationTotal:roundHh(cards.reduce((t,c)=>t+c.hours,0)),longest:long&&limit>0&&long.hours>limit?{title:long.title,hours:long.hours,limit}:null,
+  durationTotal:roundHh(own.reduce((t,c)=>t+c.hours,0)),longest:long&&limit>0&&long.hours>limit?{title:long.title,hours:long.hours,limit}:null,
   drafts:cards.filter(c=>c.status==='rascunho').length,cards,resources:await resourcesOf(cards,limit)};
 }
 
@@ -151,13 +164,13 @@ type Board=Awaited<ReturnType<typeof compose>>;
 async function retrato(b:Board){
  const cards=b.cards.filter(c=>c.status==='lancada');
  return {bar:{id:b.bar.id,name:b.bar.name,color:b.bar.color},staff:{hh:b.staff.hh,computedHh:b.staff.computedHh,source:b.staff.source,windows:b.staff.windows,note:b.staff.note},
-  demandHh:roundHh(cards.reduce((t,c)=>t+c.hh,0)),durationTotal:roundHh(cards.reduce((t,c)=>t+c.hours,0)),extraHh:roundHh(Math.max(0,cards.reduce((t,c)=>t+c.hh,0)-b.staff.hh)),
+  demandHh:roundHh(cards.reduce((t,c)=>t+c.hh,0)),durationTotal:roundHh(cards.filter(c=>!c.thirdParty).reduce((t,c)=>t+c.hours,0)),extraHh:roundHh(Math.max(0,cards.reduce((t,c)=>t+c.hh,0)-b.staff.hh)),
   cards:cards.map((c,i)=>({position:i+1,planId:c.planId,workOrderId:c.workOrderId,label:c.label,title:c.title,org:c.org,location:c.location,firstDay:c.firstDay,lastDay:c.lastDay,
-   steps:c.steps,byFunction:c.byFunction,people:c.people,hours:c.hours,hh:c.hh,noDuration:c.noDuration,emergency:c.emergency,equipment:c.equipment.map(e=>({tag:e.tag})),materials:c.materials})),
+   steps:c.steps,byFunction:c.byFunction,people:c.people,hours:c.hours,hh:c.hh,noDuration:c.noDuration,thirdParty:c.thirdParty,emergency:c.emergency,equipment:c.equipment.map(e=>({tag:e.tag})),materials:c.materials})),
   resources:await resourcesOf(cards,b.staff.maxShiftHours)};
 }
 type Retrato=Awaited<ReturnType<typeof retrato>>;
-const fingerprintOf=(r:Retrato)=>createHash('sha256').update(JSON.stringify(r.cards.map(c=>[keyOf(c),c.position,c.hours,c.people,c.byFunction.map(f=>[f.functionId,f.people]),c.equipment.map(e=>e.tag),c.materials.map(m=>[m.name,m.unit,m.amount])]))).digest('hex');
+const fingerprintOf=(r:Retrato)=>createHash('sha256').update(JSON.stringify(r.cards.map(c=>[keyOf(c),c.position,c.hours,c.people,c.thirdParty,c.byFunction.map(f=>[f.functionId,f.people]),c.equipment.map(e=>e.tag),c.materials.map(m=>[m.name,m.unit,m.amount])]))).digest('hex');
 async function barDay(bar:BarId,day:string){
  const board=await compose(bar,day,await loadPlans(bar,day,day),await firstKeys(bar,day));
  return {board,retrato:await retrato(board)};
@@ -165,8 +178,9 @@ async function barDay(bar:BarId,day:string){
 
 /** Para os indicadores: as OS lançadas do dia (inclusive as já concluídas), com o HH e a marca de emergencial. */
 export async function dayLoad(bar:BarId,day:string){
- const [first,[staff]]=await Promise.all([firstKeys(bar,day),staffFor(bar,[day])]);
- return (await loadPlans(bar,day,day,undefined,true)).map(p=>({p,d:onDay(p,day,staff.open,true)})).filter(x=>x.d).map(({p,d})=>{
+ const [first,plans]=await Promise.all([firstKeys(bar,day),loadPlans(bar,day,day,undefined,true)]);
+ const open=await openDays(bar,daysOf(plans,day));
+ return plans.map(p=>({p,d:onDay(p,day,countsOn(p,day,open),true)})).filter(x=>x.d).map(({p,d})=>{
   const c={planId:p.id,workOrderId:p.workOrderId,label:p.number!=null?osNumber(p.number):'Rascunho',title:p.title,hours:d!.hours,people:d!.people,hh:d!.hh,
    noDuration:p.hours==null,firstDay:dayOf(p.start),lastDay:lastDay(p.end),emergency:false};
   c.emergency=!!first&&!first.has(keyOf(c));return c;
@@ -203,8 +217,8 @@ export async function d1Late(nowMs=Date.now()){
  const day=plusDays(dayOf(nowMs),1),out:{bar:string,barName:string,day:string,cards:number}[]=[];
  for(const bar of BARS){
   if(await consolidationOf(bar,day))continue;
-  const [staff]=await staffFor(bar,[day]);
-  const n=(await loadPlans(bar,day,day)).filter(p=>onDay(p,day,staff.open)).length;
+  const plans=await loadPlans(bar,day,day),open=await openDays(bar,daysOf(plans,day));
+  const n=plans.filter(p=>onDay(p,day,countsOn(p,day,open))).length;
   if(n)out.push({bar,barName:barName(bar),day,cards:n});
  }
  return out;
@@ -218,8 +232,8 @@ export async function d1Preview(member:Member,url:URL){
  const target=shifted(plan,days),newDays=daysOfPlan(target);
  const all=await loadPlans(plan.bar,newDays[0],newDays[newDays.length-1],plan.id);
  const others=all.filter(p=>p.id!==plan.id);
- const staff=await staffFor(plan.bar as BarId,newDays);
- const out=newDays.map((day,i)=>{const o=staff[i].open,before=demandOn(all,day,o),after=demandOn([...others,target],day,o);return {day,staff:staff[i].hh,before,after,over:after>staff[i].hh};});
+ const [staff,open]=await Promise.all([staffFor(plan.bar as BarId,newDays),openDays(plan.bar as BarId,daysOf([...all,target],...newDays))]);
+ const out=newDays.map((day,i)=>{const before=demandOn(all,day,open),after=demandOn([...others,target],day,open);return {day,staff:staff[i].hh,before,after,over:after>staff[i].hh};});
  return {plan:{id:plan.id,label:plan.number!=null?osNumber(plan.number):'Rascunho',title:plan.title,status:plan.status,started:plan.started},
   from:{first:dayOf(plan.start),last:lastDay(plan.end)},to:{first:dayOf(target.start),last:lastDay(target.end)},days:out,
   needsReason:plan.status==='launched',blocked:plan.started?'OS já iniciada: ajuste as datas pela revisão da OS.':null};
