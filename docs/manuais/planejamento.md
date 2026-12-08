@@ -16,6 +16,7 @@ Para quem planeja, lidera ou acompanha as atividades da base. Sem horário, sem 
 - Ivo, Wilhan, Jorge e Kissila planejam a barra Equinor.
 - Jefferson e Thiago Almeida planejam a barra OCP.
 - A Gestão planeja as duas.
+- Quem tem a permissão de planejamento sem restrição de barra também planeja as duas.
 - Na Programação do dia, o seletor **Equinor | OCP | Ambas** escolhe o que aparece.
 - A tela abre na sua barra e lembra a última escolha.
 
@@ -61,7 +62,7 @@ Para quem planeja, lidera ou acompanha as atividades da base. Sem horário, sem 
 - Clique em **Ajustar HH do dia**, informe o HH e o motivo.
 - O ajuste vale só para aquele dia e aquela barra.
 - **Voltar ao calculado** desfaz o ajuste.
-- Quem ajusta: o planejador da barra ou a Gestão.
+- Quem ajusta: o planejador da barra, a Gestão, ou quem tem a permissão de planejamento sem restrição de barra.
 - Ajustar o HH de um **dia útil** muda só o HH. Não muda quais OS aparecem no dia.
 
 ## 6. As duas barras do dia
@@ -106,7 +107,8 @@ Para quem planeja, lidera ou acompanha as atividades da base. Sem horário, sem 
 
 ## 10. Selos
 - **Emergencial**: a OS entrou no dia depois da consolidação.
-- **Rascunho**: a OS aparece tracejada e não entra na consolidação. Se for revisão de OS lançada, o selo diz **Revisão em rascunho**.
+- **Rascunho**: o cartão aparece com a borda tracejada e o selo **Não entra na consolidação** (ou **Revisão em rascunho**, se for revisão de OS lançada).
+- O cabeçalho da barra também conta os rascunhos do dia (por exemplo, "2 rascunhos").
 - **Sem duração**: OS lançada sem duração estimada (as antigas). Conta 0 HH até alguém informar.
 - **Terceiros**: OS executada por terceiros.
 - **Mudou depois da consolidação**: o dia foi alterado depois de consolidado.
@@ -123,7 +125,7 @@ Para quem planeja, lidera ou acompanha as atividades da base. Sem horário, sem 
 - Se algo mudar depois, o dia mostra **Mudou depois da consolidação**.
 - Clique em **Consolidar de novo**: nasce a versão seguinte (v2, v3...).
 - As versões anteriores ficam guardadas e o relatório abre qualquer uma.
-- Quem consolida: o planejador da barra ou a Gestão.
+- Quem consolida: o planejador da barra, a Gestão, ou quem tem a permissão de planejamento sem restrição de barra.
 - Rascunhos não entram na consolidação. Só OS lançada entra.
 
 ## 12. OS emergencial
