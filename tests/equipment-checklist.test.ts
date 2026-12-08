@@ -10,7 +10,7 @@ import {planningMutate,planDetail} from '../lib/planning';
 import {conditionMutate} from '../lib/condition';
 import {orderDetail,operationMutate} from '../lib/operation';
 import {maintenanceMutate,preventiveRows} from '../lib/maintenance';
-import {hoursValue,hourmeterProblem,equipmentChecklists,equipmentChecklist,equipmentChecklistMutate} from '../lib/equipment-checklist';
+import {hoursValue,hourmeterProblem,equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '../lib/equipment-checklist';
 import type {Member} from '../lib/permissions';
 import type {Database,Row} from '../lib/db';
 
@@ -449,4 +449,138 @@ test('NC crítica do checklist do equipamento, preenchido pela Manutenção, int
  assert.deepEqual((await audits('Condição técnica: NC crítica',eq)).map(x=>x.author_id),[tech.id]);
  await ck('complete',{instanceId:id},tech);
  assert.equal((await correctives(eq)).length,1);
+});
+
+// Não conformidades em aberto: NC comum agrupada por equipamento + item, tratada pela Manutenção.
+const ncs=(query='',who:Member=tech)=>openNcGroups(who,new URL('http://x/'+query)) as Promise<{groups:Row[],canAct:boolean}>;
+const nc=(path:string,b:Row,who:Member=tech)=>equipmentChecklistMutate('maint/nc/'+path,{operationKey:key(),...b},who) as Promise<Row>;
+/** Checklist concluído com o item "Pneus" não conforme (horímetro fixo: a leitura repetida vale). */
+async function tyres(eq:string,note:string,hourmeter:unknown=100){
+ const r=await fill(eq,hourmeter,{Pneus:{answer:'NC',note}});
+ await ck('complete',{instanceId:r.id});
+ return r.id;
+}
+const NC_HANDLED='Estas não conformidades já foram tratadas. Atualize a tela.';
+
+test('NC comuns agrupadas por equipamento + item, com quantidade, primeira e última data',async()=>{
+ const eq=await equipment(),other=await equipment();
+ const a=await tyres(eq,'Desgaste leve'),b=await tyres(eq,'Desgaste médio'),c=await tyres(eq,'Careca');
+ await tyres(other,'Furado');
+ const {groups,canAct}=await ncs(`?equipment=${eq}`);
+ assert.equal(canAct,true);
+ assert.equal(groups.length,1);
+ const g=groups[0];
+ const answers=await db.all("SELECT answered_at FROM checklist_answers WHERE instance_id IN (?,?,?) AND answer='NC' ORDER BY answered_at::timestamptz",a,b,c);
+ assert.deepEqual({equipmentId:g.equipmentId,tag:g.tag,macro:g.macro,templateId:g.templateId,itemKey:g.itemKey,itemText:g.itemText,count:g.count,lastNote:g.lastNote,lastHourmeter:g.lastHourmeter,lastInstanceId:g.lastInstanceId,firstAt:g.firstAt,lastAt:g.lastAt},
+  {equipmentId:eq,tag:(await db.first('SELECT tag FROM equipment WHERE id=?',eq))!.tag,macro:'empilhadeira',templateId,itemKey:'pneus',itemText:'Pneus',count:3,lastNote:'Careca',lastHourmeter:100,lastInstanceId:c,firstAt:answers[0].answered_at,lastAt:answers[2].answered_at});
+ assert.ok(g.questionId);
+ const all=await ncs();
+ assert.ok(all.groups.some(x=>x.equipmentId===other)&&all.groups.some(x=>x.equipmentId===eq));
+ assert.deepEqual(all.groups.map(x=>x.lastAt),[...all.groups.map(x=>x.lastAt)].sort().reverse(),'lastAt decrescente');
+ assert.equal((await ncs('?macro=pta')).groups.length,0);
+ assert.ok((await ncs('?macro=empilhadeira')).groups.some(x=>x.equipmentId===eq));
+});
+
+test('Abrir corretiva encerra o grupo inteiro; uma nova NC depois abre grupo novo',async()=>{
+ const eq=await equipment();
+ await tyres(eq,'Desgaste leve');const last=await tyres(eq,'Careca');
+ const k=key();
+ const r=await nc('corrective',{operationKey:k,equipmentId:eq,templateId,itemKey:'pneus',stopped:true});
+ assert.ok(r.id);
+ const [rec]=await correctives(eq);
+ assert.deepEqual([rec.id,rec.origin,rec.failure,rec.reading,rec.checklist_instance_id,rec.stopped,rec.created_by],[r.id,'checklist','Pneus: Careca',100,last,1,tech.id]);
+ assert.equal(rec.checklist_question_id,(await questions(last))['Pneus']);
+ assert.equal((await openImpediments(eq)).length,1,'parou o equipamento');
+ const closure=await db.first('SELECT * FROM checklist_nc_closures WHERE operation_key=?',k);
+ assert.deepEqual([closure!.action,closure!.record_id,closure!.item_key,closure!.closed_by],['corretiva',r.id,'pneus',tech.id]);
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+ assert.equal((await audits('Manutenção: não conformidades viraram corretiva',eq)).length,1);
+ // Repetir o mesmo envio não duplica.
+ const again=await nc('corrective',{operationKey:k,equipmentId:eq,templateId,itemKey:'pneus',stopped:true});
+ assert.deepEqual([again.repeated,again.id],[true,r.id]);
+ assert.equal((await correctives(eq)).length,1);
+ // Nova NC depois: grupo novo com 1.
+ await tyres(eq,'Voltou a gastar');
+ const {groups}=await ncs(`?equipment=${eq}`);
+ assert.deepEqual([groups.length,groups[0].count,groups[0].lastNote],[1,1,'Voltou a gastar']);
+});
+
+test('corretiva de NC comum sem parada por padrão e com início informado; início futuro é recusado',async()=>{
+ const eq=await equipment();
+ await tyres(eq,'Gasto');
+ await rejects(nc('corrective',{equipmentId:eq,templateId,itemKey:'pneus',startedAt:new Date(Date.now()+3*3600000).toISOString()}),400,/Início: não pode estar no futuro\./);
+ const r=await nc('corrective',{equipmentId:eq,templateId,itemKey:'  Pneus ',startedAt:ago(2)});
+ const [rec]=await correctives(eq);
+ assert.deepEqual([rec.id,rec.failure,rec.stopped,rec.started_at],[r.id,'Pneus: Gasto',0,rec.started_at]);
+ assert.ok(Math.abs(Date.parse(rec.started_at)-Date.parse(ago(2)))<5000);
+ assert.equal((await openImpediments(eq)).length,0);
+});
+
+test('Sem ação exige motivo e encerra o grupo',async()=>{
+ const eq=await equipment();
+ await tyres(eq,'Desgaste leve');await tyres(eq,'Desgaste médio');
+ await rejects(nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus'}),400,/Motivo/);
+ await rejects(nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus',reason:'   '}),400,/Motivo/);
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,1);
+ const k=key();
+ await nc('dismiss',{operationKey:k,equipmentId:eq,templateId,itemKey:'pneus',reason:'Pneu dentro do limite'});
+ const closure=await db.first('SELECT * FROM checklist_nc_closures WHERE operation_key=?',k);
+ assert.deepEqual([closure!.action,closure!.reason,closure!.record_id],['sem_acao','Pneu dentro do limite',null]);
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+ assert.equal((await correctives(eq)).length,0);
+ assert.equal((await audits('Manutenção: não conformidades sem ação',eq)).length,1);
+ assert.equal((await nc('dismiss',{operationKey:k,equipmentId:eq,templateId,itemKey:'pneus',reason:'x'})).repeated,true);
+});
+
+test('NC de checklist de OS não entra na lista',async()=>{
+ const eq=await equipment();
+ const wo=await launch(5,eq);
+ const {id,qs}=await osChecklist(wo,eq);
+ await ops('checklist/answer',{instanceId:id,questionId:qs['Pneus'],answer:'NC',note:'Careca'});
+ await ops('checklist/answer',{instanceId:id,questionId:qs['Freio de serviço'],answer:'C'});
+ await ops('checklist/answer',{instanceId:id,questionId:qs['Extintor'],answer:'C'});
+ await ops('checklist/complete',{instanceId:id});
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+});
+
+test('NC crítica não entra na lista (já virou corretiva)',async()=>{
+ const eq=await equipment();
+ const r=await fill(eq,100,BRAKE);
+ await ck('complete',{instanceId:r.id});
+ assert.equal((await correctives(eq)).length,1);
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+});
+
+test('rascunho não entra na lista até o checklist ser concluído',async()=>{
+ const eq=await equipment();
+ const r=await fill(eq,100,{Pneus:{answer:'NC',note:'Careca'}});
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
+ await ck('complete',{instanceId:r.id});
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,1);
+});
+
+test('grupo já tratado: a segunda ação é recusada com 409',async()=>{
+ const eq=await equipment();
+ await tyres(eq,'Careca');
+ await nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus',reason:'Ok'});
+ await rejects(nc('corrective',{equipmentId:eq,templateId,itemKey:'pneus'}),409,new RegExp('^'+NC_HANDLED+'$'));
+ await rejects(nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus',reason:'De novo'}),409,new RegExp('^'+NC_HANDLED+'$'));
+ assert.equal((await correctives(eq)).length,0);
+ // Duas ações ao mesmo tempo: só uma passa.
+ await tyres(eq,'Careca de novo');
+ const res=await Promise.allSettled([nc('corrective',{equipmentId:eq,templateId,itemKey:'pneus'}),nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus',reason:'Ok'})]);
+ assert.deepEqual(res.map(x=>x.status).sort(),['fulfilled','rejected']);
+ assert.equal(((res.find(x=>x.status==='rejected') as PromiseRejectedResult).reason as {status:number}).status,409);
+});
+
+test('operador não trata não conformidade (403)',async()=>{
+ const eq=await equipment();
+ await tyres(eq,'Careca');
+ await rejects(ncs('',operator),403);
+ await rejects(ncs('',viewer),403);
+ await rejects(nc('corrective',{equipmentId:eq,templateId,itemKey:'pneus'},operator),403);
+ await rejects(nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus',reason:'Ok'},operator),403);
+ assert.equal((await ncs(`?equipment=${eq}`,manager)).groups.length,1);
+ await nc('dismiss',{equipmentId:eq,templateId,itemKey:'pneus',reason:'Gestor'},manager);
+ assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
 });

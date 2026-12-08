@@ -212,7 +212,7 @@ function instant(value:unknown,label:string){
  const y=d.getUTCFullYear();if(y<2000||y>2100)throw new AppError(`${label}: ano ${y} fora da faixa aceita (2000 a 2100).`);
  return d.toISOString();
 }
-const when=(value:unknown,label:string)=>{const v=instant(value,label);if(!v)throw new AppError(`${label}: informe data e hora.`);if(Date.parse(v)>Date.now()+5*60000)throw new AppError(`${label}: não pode estar no futuro.`);return v;};
+export const when=(value:unknown,label:string)=>{const v=instant(value,label);if(!v)throw new AppError(`${label}: informe data e hora.`);if(Date.parse(v)>Date.now()+5*60000)throw new AppError(`${label}: não pode estar no futuro.`);return v;};
 /** Como `when`, mas vazio fica em branco. */
 const whenOptional=(value:unknown,label:string)=>value==null||value===''?null:when(value,label);
 

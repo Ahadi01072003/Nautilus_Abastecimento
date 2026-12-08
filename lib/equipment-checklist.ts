@@ -7,7 +7,7 @@ import {AppError,required} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
 import {audit} from './registry';
 import {criticalNcImpediment,criticalNcMessage,saveChecklistAnswer,requireNoPendencies} from './operation';
-import {openCorrective,insertReading} from './maintenance';
+import {openCorrective,insertReading,when} from './maintenance';
 import {MACRO_TYPES,MACRO_LABEL,fmtHours,type MacroType} from './maintenance-macro';
 
 const id=()=>crypto.randomUUID();
@@ -198,7 +198,7 @@ async function complete(a:Actor,b:Row){
    const operationKey=`nccor:${inst.id}:${q.id}`;
    // openCorrective não repete pela chave: confere antes (a trava do checklist já barra a conclusão repetida).
    if(await tx.first('SELECT 1 FROM maintenance_records WHERE operation_key=?',operationKey))continue;
-   const imp=await tx.first('SELECT id,opened_at,released_at FROM equipment_impediments WHERE source_ref=? ORDER BY released_at IS NULL DESC,opened_at::timestamptz DESC LIMIT 1',`checklist:${inst.id}:${q.id}`);
+   const imp=await tx.first('SELECT id,opened_at,released_at FROM equipment_impediments WHERE source_ref=? ORDER BY released_at IS NULL DESC,opened_at::timestamptz DESC LIMIT 1 FOR UPDATE',`checklist:${inst.id}:${q.id}`);
    const open=!!imp&&!imp.released_at;
    await openCorrective(tx,a,{equipmentId:e.id,origin:'checklist',failure:(x.note?`${q.text}: ${x.note}`:q.text).slice(0,1000),reading:hourmeter,stopped:true,
     downtimeStart:imp?.opened_at??x.answered_at,downtimeEnd:open?null:imp?.released_at??null,impedimentId:open?imp.id:null,checklistInstanceId:inst.id,checklistQuestionId:q.id,operationKey});
@@ -209,7 +209,77 @@ async function complete(a:Actor,b:Row){
  });
 }
 
+const NC_HANDLED='Estas não conformidades já foram tratadas. Atualize a tela.';
+/** NC comuns (não críticas) de checklists concluídos do equipamento, ainda sem tratamento: respostas depois do último
+ * fechamento do mesmo (equipamento, modelo, item). Da mais recente para a mais antiga. */
+function openNcRows(ex:Executor,filter:{equipmentId?:string|null,macro?:string|null,templateId?:string,itemKey?:string}){
+ const where=['a.answer=\'NC\'','q.critical=0'],values:unknown[]=[];
+ if(filter.equipmentId){where.push('i.equipment_id=?');values.push(filter.equipmentId);}
+ if(filter.macro){where.push('ty.macro_type=?');values.push(filter.macro);}
+ if(filter.templateId){where.push('v.template_id=?');values.push(filter.templateId);}
+ if(filter.itemKey){where.push('lower(btrim(q.text))=?');values.push(filter.itemKey);}
+ return ex.all(`SELECT i.equipment_id "equipmentId",e.tag,ty.macro_type macro,v.template_id "templateId",lower(btrim(q.text)) "itemKey",q.text "itemText",q.id "questionId",
+   a.answered_at "answeredAt",a.note,i.hourmeter::float8 hourmeter,i.id "instanceId"
+  FROM checklist_answers a JOIN checklist_instances i ON i.id=a.instance_id AND i.work_order_id IS NULL AND i.status='concluido'
+  JOIN checklist_questions q ON q.id=a.question_id JOIN checklist_versions v ON v.id=i.version_id
+  JOIN equipment e ON e.id=i.equipment_id LEFT JOIN equipment_types ty ON ty.id=e.type_id
+  WHERE ${where.join(' AND ')} AND a.answered_at::timestamptz > COALESCE((SELECT max(c.closed_at::timestamptz) FROM checklist_nc_closures c
+   WHERE c.equipment_id=i.equipment_id AND c.template_id=v.template_id AND c.item_key=lower(btrim(q.text))),'-infinity'::timestamptz)
+  ORDER BY a.answered_at::timestamptz DESC,i.id,q.id`,...values);
+}
+
+/** Não conformidades em aberto, agrupadas por equipamento + modelo + item (texto da pergunta). */
+export async function openNcGroups(member:Member,url:URL){
+ await requireAny(member,['manutencao']);
+ const p=url.searchParams;
+ const rows=await openNcRows(db(),{equipmentId:p.get('equipment'),macro:knownMacro(p.get('macro'))});
+ const groups=new Map<string,Row>();
+ for(const r of rows){// da mais recente para a mais antiga: a primeira linha é a última resposta
+  const k=`${r.equipmentId}\u0000${r.templateId}\u0000${r.itemKey}`,g=groups.get(k);
+  if(!g){
+   const m=knownMacro(r.macro);
+   groups.set(k,{equipmentId:r.equipmentId,tag:r.tag,macro:m,templateId:r.templateId,itemKey:r.itemKey,itemText:r.itemText,questionId:r.questionId,count:1,
+    firstAt:r.answeredAt,lastAt:r.answeredAt,lastNote:r.note||'',lastHourmeter:r.hourmeter,lastInstanceId:r.instanceId});
+  }else{g.count++;g.firstAt=r.answeredAt;}
+ }
+ return {groups:[...groups.values()],canAct:true};
+}
+
+/** Trata o grupo inteiro: trava o equipamento, confere que ainda está em aberto e grava o fechamento (com a corretiva,
+ * quando for o caso). Duas ações ao mesmo tempo no mesmo equipamento esperam a trava; a segunda não acha mais o grupo. */
+async function treatNc(a:Actor,b:Row,action:'corretiva'|'sem_acao'){
+ const key=required(b.operationKey,'Identificador da operação',100);
+ const equipmentId=idOf(b.equipmentId,'Equipamento'),templateId=idOf(b.templateId,'Modelo');
+ const itemKey=required(b.itemKey,'Item',500).toLowerCase();
+ const reason=action==='sem_acao'?required(b.reason,'Motivo',500):'';
+ const startedAt=action==='corretiva'&&b.startedAt!=null&&b.startedAt!==''?when(b.startedAt,'Início'):null;
+ const stopped=b.stopped===true||b.stopped===1||b.stopped==='1';
+ return db().tx(async tx=>{
+  const e=await tx.first('SELECT id,tag FROM equipment WHERE id=? FOR UPDATE',equipmentId);
+  if(!e)throw new AppError('Equipamento não encontrado.',404);
+  const same=await tx.first('SELECT record_id FROM checklist_nc_closures WHERE operation_key=?',key);
+  if(same)return {ok:true,repeated:true,id:same.record_id as string|null};
+  const rows=await openNcRows(tx,{equipmentId,templateId,itemKey});
+  if(!rows.length)throw new AppError(NC_HANDLED,409);
+  const last=rows[0];
+  let recordId:string|null=null;
+  if(action==='corretiva'){
+   const failure=(last.note?`${last.itemText}: ${last.note}`:last.itemText as string).slice(0,1000);
+   recordId=await openCorrective(tx,a,{equipmentId,origin:'checklist',failure,reading:last.hourmeter,stopped,startedAt,checklistInstanceId:last.instanceId,checklistQuestionId:last.questionId,operationKey:`nccor-grupo:${key}`});
+  }
+  await tx.run('INSERT INTO checklist_nc_closures(id,equipment_id,template_id,item_key,action,reason,record_id,closed_at,closed_by,closed_by_name,operation_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+   id(),equipmentId,templateId,itemKey,action,reason,recordId,now(),a.id,a.name,key);
+  await audit(tx,a,action==='corretiva'?'Manutenção: não conformidades viraram corretiva':'Manutenção: não conformidades sem ação',equipmentId,
+   {tag:e.tag,item:last.itemText,count:rows.length,...(action==='corretiva'?{record:recordId,stopped}:{reason})});
+  return action==='corretiva'?{ok:true,id:recordId,message:'Corretiva aberta com as não conformidades do item.'}:{ok:true,message:'Não conformidades encerradas sem ação.'};
+ });
+}
+
 export async function equipmentChecklistMutate(path:string,b:Row,member:Member){
+ if(path==='maint/nc/corrective'||path==='maint/nc/dismiss'){
+  const a=await requireAny(member,['manutencao']) as Actor;
+  return treatNc(a,b,path.endsWith('corrective')?'corretiva':'sem_acao');
+ }
  const a=await requireAny(member,[...FILL]) as Actor;
  if(path==='maint/checklist/start')return start(a,b);
  if(path==='maint/checklist/answer')return answer(a,b);

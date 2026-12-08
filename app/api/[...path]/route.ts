@@ -10,7 +10,7 @@ import {financeConfig,financeRequestsMutate,requestDetail,requestList} from '@/l
 import {uploadAttachment,downloadAttachment,readAttachmentBody} from '@/lib/finance-files';
 import {centralState} from '@/lib/central';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
-import {equipmentChecklists,equipmentChecklist,equipmentChecklistMutate} from '@/lib/equipment-checklist';
+import {equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '@/lib/equipment-checklist';
 import {planningState,planningMutate,planDetail,availability,ordersList,ordersRefs,ordersSteps,ordersResources} from '@/lib/planning';
 import {conditionState,conditionMutate} from '@/lib/condition';
 import {financeRates,orderUses,financeMutate,financePanel} from '@/lib/finance';
@@ -77,6 +77,7 @@ export async function GET(req:Request){try{
  if(path==='maint/records'){await rateLimit(member.id,'read');return json(await maintenanceRecords(member,url));}
  if(path==='maint/readings'){await rateLimit(member.id,'read');return json(await maintenanceReadings(member,url));}
  if(path==='maint/checklists'){await rateLimit(member.id,'read');return json(await equipmentChecklists(member,url));}
+ if(path==='maint/ncs'){await rateLimit(member.id,'read');return json(await openNcGroups(member,url));}
  if(path==='maint/checklist'){await rateLimit(member.id,'read');return json(await equipmentChecklist(member,url.searchParams.get('id')||''));}
  if(path==='planning'){await rateLimit(member.id,'read');return json(await planningState(member,url.searchParams.get('mode')==='realizada'?'realizada':'planejada'));}
  if(path==='planning/plan'){await rateLimit(member.id,'read');return json(await planDetail(member,url.searchParams.get('id')||''));}
@@ -143,7 +144,7 @@ export async function POST(req:Request){try{
  if(path.startsWith('registry/'))return json(await registryMutate(path,body,member));
  if(path.startsWith('flows/'))return json(await flowsMutate(path,body,member));
  // Checklist do equipamento (fora da OS): Operação ou Manutenção preenchem; antes do maint/ genérico.
- if(path.startsWith('maint/checklist/'))return json(await equipmentChecklistMutate(path,body,member));
+ if(path.startsWith('maint/checklist/')||path.startsWith('maint/nc/'))return json(await equipmentChecklistMutate(path,body,member));
  if(path.startsWith('maint/'))return json(await maintenanceMutate(path,body,member));
  if(path==='planning/realize')return json(await realizeActivity(body,member));
  if(path.startsWith('planning/revision/'))return json(await revisionMutate(path,body,member));
