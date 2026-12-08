@@ -89,7 +89,7 @@ function HhBar({staff,demand}:{staff:R,demand:number}){
    {cuts.map((x,i)=><i key={i} className="cut" style={{left:`${cutAt(x)}%`}}/>)}
   </div>
   <div className="pd-windows">{(staff.windows as R[]).map(w=><span key={w.label}>{w.label} · {(w.groups as string[]).join(' + ')} · <b>{h(w.hh)} HH</b></span>)}
-   {!(staff.windows as R[]).length&&<span className="pending-text">Sem expediente neste dia (ou sem equipe com escala no cadastro).</span>}</div>
+   {!(staff.windows as R[]).length&&staff.source!=='dia'&&<span className="pending-text">Sem expediente neste dia (ou sem equipe com escala no cadastro).</span>}</div>
  </div>;
 }
 

@@ -147,11 +147,11 @@ const hTxt=(n:number)=>String(Math.round(n*100)/100).replace('.',',');
 /** Total da duração: horas por dia × dias contados na barra (dias sem expediente não contam, salvo OS só de fim de semana). */
 function DurationTotal({bar,start,end,value}:{bar:string,start:string,end:string,value:string}){
  const [n,setN]=useState<number|null>(null);
- const ok=!dayIssue(start)&&!dayIssue(end)&&end>=start;
- useEffect(()=>{if(!ok){setN(null);return}let live=true;const t=setTimeout(()=>{load<R>(`planning/d1/days?bar=${bar}&start=${start}&end=${end}`).then(r=>{if(live)setN(Number(r.count))},()=>{if(live)setN(null)})},350);return()=>{live=false;clearTimeout(t)};},[bar,start,end,ok]);
+ const ok=!!start&&!!end&&!dayIssue(start)&&!dayIssue(end)&&end>=start;
+ useEffect(()=>{setN(null);if(!ok)return;let live=true;const t=setTimeout(()=>{load<R>(`planning/d1/days?bar=${bar}&start=${start}&end=${end}`).then(r=>{if(live)setN(Number(r.count))},()=>{if(live)setN(null)})},350);return()=>{live=false;clearTimeout(t)};},[bar,start,end,ok]);
  const v=Number(value.replace(',','.'));
  if(!ok||n==null||!n||value.trim()===''||!Number.isFinite(v)||v<=0)return null;
- if(v>24){const x=Math.min(24,Math.floor(v/n*4)/4);return <div className="n-field wide"><small role="alert" className="pending-text">Este campo é por dia. Para {hTxt(v)} h em {n} {n===1?'dia':'dias'}, use {hTxt(x)} h/dia.</small></div>}
+ if(v>24){const x=Math.max(0.25,Math.min(24,Math.floor(v/n*4)/4));return <div className="n-field wide"><small role="alert" className="pending-text">Este campo é por dia. Para {hTxt(v)} h em {n} {n===1?'dia':'dias'}, use {hTxt(x)} h/dia.</small></div>}
  if(!durationOk(value))return null;
  return <div className="n-field wide"><small>{hTxt(v)} h/dia × {n} {n===1?'dia':'dias'} = {hTxt(v*n)} h</small></div>;
 }
@@ -266,7 +266,7 @@ function PlanEditor({planId,refs,onRefs,onClose,onReplaced,onLaunched,details}:{
     {!realized&&<div className="n-field wide"><label className="ru-check" style={{display:'flex',gap:8,alignItems:'center'}}><Checkbox checked={form.thirdParty} disabled={!editable} onCheckedChange={v=>update(f=>({...f,thirdParty:v===true}))}/><span>Executada por terceiros</span></label>
      <small>Não consome HH nem a barra de duração; a equipe passa a ser opcional.</small></div>}
     {!realized&&<TeamEditor thirdParty={form.thirdParty} team={form.team} refs={refs} onRefs={onRefs} editable={editable} onChange={team=>update(f=>({...f,team}))}/>}
-    {!realized&&org&&dayIssue(form.start)==null&&form.start&&<DayBarPreview bar={org.bar||'equinor'} day={form.start} planId={planId} hours={durationOk(form.estimatedHours)?Number(form.estimatedHours.replace(',','.')):0} people={form.team.reduce((t,x)=>t+x.quantity,0)}/>}
+    {!realized&&org&&!!form.start&&!dayIssue(form.start)&&<DayBarPreview bar={org.bar||'equinor'} day={form.start} planId={planId} hours={durationOk(form.estimatedHours)?Number(form.estimatedHours.replace(',','.')):0} people={form.thirdParty?0:form.team.reduce((t,x)=>t+x.quantity,0)}/>}
     <Field label="Descrição" wide><Textarea maxLength={2000} value={form.description} onChange={e=>update(f=>({...f,description:e.target.value}))} placeholder="O que será feito, observações para a operação"/></Field>
     {org&&<div className="n-field"><label>Etiqueta</label><OrgTag org={org}/></div>}
    </div>

@@ -27,7 +27,7 @@ Para quem planeja, lidera ou acompanha as atividades da base. Sem horário, sem 
 - **Equipe da atividade**: funções e quantidade de pessoas, no topo do formulário. Vale para a OS inteira.
 - **HH da OS no dia = duração por dia × total de pessoas.**
 - Exemplo: 2 h por dia com 3 pessoas = 6 HH por dia.
-- Ao preencher, a barra do dia aparece ao vivo, já com o HH desta OS somado.
+- Ao escolher o dia de início, a barra de HH desse dia aparece ao vivo, já com o HH desta OS somado (duração × pessoas da equipe). Se a OS for de terceiros, ela soma 0 HH.
 
 ## 4. Duração por dia e total
 - O campo se chama **Duração estimada por dia (h)**.

@@ -3,6 +3,7 @@
 // Ordem por arrastar, ajuste do HH do dia, adiar com prévia, recursos do dia.
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {freshDatabase,addMember,seedOperation} from './helpers';
 import {mutate} from '../lib/service';
 import {registryMutate} from '../lib/registry';
@@ -229,6 +230,20 @@ test('consolidação: marcar terceiros muda o fingerprint',async()=>{
  assert.equal(v2.version,2);
  const snap=(await d1Get('planning/d1/consolidated',new URL(`http://x/?bar=equinor&day=${day}`),planner) as Row).snapshot;
  assert.deepEqual((snap.cards as Row[]).map(x=>[x.thirdParty,x.hh]),[[true,0]]);
+});
+
+test('consolidação salva antes do Parte P (sem a marca de terceiros) não aparece como alterada',async()=>{
+ const day='2031-08-19';
+ await os(eqnOrg,day,day,3,[{f:'Líder de Operações',q:1}],{title:'Antes do Parte P',equipment:['eq1'],material:2});
+ await d1Mutate('planning/d1/consolidate',{bar:'equinor',day,participants:['Ivo Azevedo']},planner);
+ const row=(await db.first("SELECT snapshot FROM plan_day_consolidations WHERE bar='equinor' AND day=?::date ORDER BY version DESC LIMIT 1",day))!;
+ const snap=(typeof row.snapshot==='string'?JSON.parse(row.snapshot as string):row.snapshot) as {cards:Row[]};
+ // fórmula de antes do Parte P: sem a marca de terceiros na linha do cartão
+ const old=createHash('sha256').update(JSON.stringify(snap.cards.map(c=>[c.workOrderId||c.planId,c.position,c.hours,c.people,
+  (c.byFunction as Row[]).map(f=>[f.functionId,f.people]),(c.equipment as Row[]).map(e=>e.tag),(c.materials as Row[]).map(m=>[m.name,m.unit,m.amount])]))).digest('hex');
+ // a consolidação é imutável: grava a versão seguinte com o hash antigo, como se tivesse sido salva antes do deploy
+ await db.run("INSERT INTO plan_day_consolidations(id,bar,day,version,fingerprint,snapshot,participants,notes,consolidated_at,consolidated_by,consolidated_by_name) SELECT ?,bar,day,version+1,?,snapshot,participants,notes,consolidated_at,consolidated_by,consolidated_by_name FROM plan_day_consolidations WHERE bar='equinor' AND day=?::date ORDER BY version DESC LIMIT 1",crypto.randomUUID(),old,day);
+ assert.equal((await board('equinor',day)).consolidation.changed,false);
 });
 
 test('dias contados da duração: OCP seg–sex; período só de fim de semana conta o fim de semana; ajuste conta',async()=>{

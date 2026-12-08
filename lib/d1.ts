@@ -170,7 +170,7 @@ async function retrato(b:Board){
   resources:await resourcesOf(cards,b.staff.maxShiftHours)};
 }
 type Retrato=Awaited<ReturnType<typeof retrato>>;
-const fingerprintOf=(r:Retrato)=>createHash('sha256').update(JSON.stringify(r.cards.map(c=>[keyOf(c),c.position,c.hours,c.people,c.thirdParty,c.byFunction.map(f=>[f.functionId,f.people]),c.equipment.map(e=>e.tag),c.materials.map(m=>[m.name,m.unit,m.amount])]))).digest('hex');
+const fingerprintOf=(r:Retrato)=>createHash('sha256').update(JSON.stringify(r.cards.map(c=>[keyOf(c),c.position,c.hours,c.people,c.byFunction.map(f=>[f.functionId,f.people]),c.equipment.map(e=>e.tag),c.materials.map(m=>[m.name,m.unit,m.amount]),...(c.thirdParty?['terceiros']:[])]))).digest('hex');
 async function barDay(bar:BarId,day:string){
  const board=await compose(bar,day,await loadPlans(bar,day,day),await firstKeys(bar,day));
  return {board,retrato:await retrato(board)};
