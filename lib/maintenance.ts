@@ -1,11 +1,15 @@
 // Manutenção: critérios por equipamento, painel de preventivas (ciclos calculados), registros de
 // preventiva e corretiva com apontamentos, leituras de horímetro/odômetro e parada do equipamento.
+// A corretiva tem origem, parada própria (da falha até a volta à operação), lucro cessante congelado na
+// conclusão e custos de peças e de mão de obra, que podem ser lançados depois de concluída.
 // Quem tem "Manutenção" registra; Planejamento e Operação consultam o painel; Operação registra leituras.
 import {db,type Executor,type Row} from './db';
 import {AppError,required,text,isoDay} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
 import {audit,hourlyCents} from './registry';
-import {macroOf} from './maintenance-macro';
+import {reaisToCents} from './finance-requests';
+import {macroOf,type Origin} from './maintenance-macro';
+import {exclusiveHours,lostCents,type Span} from './maintenance-cost';
 import {computeCycle,usageRate,localDay,dateOf,markLabel,unitOf,previewMarks,type CyclePlan,type CycleRecord,type CycleStatus,type Method} from './maintenance-cycle';
 
 const id=()=>crypto.randomUUID();
@@ -27,6 +31,23 @@ function textList(value:unknown,label:string,max=60,len=300){
  if(new Set(out.map(x=>x.toLocaleLowerCase('pt-BR'))).size!==out.length)throw new AppError(`${label}: item repetido.`);
  return out;
 }
+/** Origem da corretiva lançada pela tela: vazio vira "outro". "checklist" só vem do checklist do equipamento. */
+const ORIGINS:Origin[]=['operacao','inspecao','outro'];
+function originOf(value:unknown):Origin{
+ if(value==null||value==='')return 'outro';
+ if(typeof value!=='string'||!(ORIGINS as string[]).includes(value))throw new AppError('Origem inválida.');
+ return value as Origin;
+}
+/** Custos e lucro cessante ficam em colunas integer (centavos): custo até R$ 20.000.000,00. */
+const MAX_COST_CENTS=2000000000,INT_MAX=2147483647;
+const PARTS='Custo de peças',LABOR='Custo de mão de obra';
+/** Custo em reais (peças ou mão de obra) em centavos; vazio fica em branco. */
+function costOf(value:unknown,label:string){
+ if(value==null||value==='')return null;
+ const cents=reaisToCents(value,label);
+ if(cents>MAX_COST_CENTS)throw new AppError(`${label}: valor acima do limite.`);
+ return cents;
+}
 const num=(value:unknown,label:string,min=0,max=100000000)=>{
  const n=Number(typeof value==='string'?value.replace(',','.'):value);
  if(value===''||value==null||!Number.isFinite(n)||n<min||n>max)throw new AppError(`${label}: valor inválido.`);
@@ -41,6 +62,7 @@ function dbError(e:unknown):never{
  if(/Horímetro avançou mais que o tempo decorrido/.test(m))throw new AppError('O horímetro avançou mais horas do que se passaram desde a leitura anterior. Confira o valor e a data.',409);
  if(/Leitura com data no futuro|com início no futuro|com fim no futuro/.test(m))throw new AppError('Data e hora não podem estar no futuro.',400);
  if(/Fim da manutenção deve ser depois do início/.test(m))throw new AppError('O fim da manutenção deve ser depois do início.',400);
+ if(/record_downtime/.test(m))throw new AppError('O fim da parada deve ser depois do início.',400);
  if(/maintenance_records_cycle|maintenance_records_open_plan/.test(m))throw new AppError('Este marco já tem manutenção registrada ou em andamento. Atualize a tela.',409);
  throw e;
 }
@@ -191,15 +213,56 @@ function instant(value:unknown,label:string){
  return d.toISOString();
 }
 const when=(value:unknown,label:string)=>{const v=instant(value,label);if(!v)throw new AppError(`${label}: informe data e hora.`);if(Date.parse(v)>Date.now()+5*60000)throw new AppError(`${label}: não pode estar no futuro.`);return v;};
+/** Como `when`, mas vazio fica em branco. */
+const whenOptional=(value:unknown,label:string)=>value==null||value===''?null:when(value,label);
 
 /** Para a operação: o equipamento fica bloqueado para reservas e início de etapas até o fim da manutenção. */
-async function stopEquipment(tx:Executor,a:Actor,equipmentId:string,reason:string,ref:string){
+async function stopEquipment(tx:Executor,a:Member,equipmentId:string,reason:string,ref:string){
  const iid=id();
  await tx.run("INSERT INTO equipment_impediments(id,equipment_id,kind,reason,source_ref,opened_at,opened_by,opened_by_name) VALUES(?,?,'manutencao',?,?,?,?,?)",iid,equipmentId,reason,ref,now(),a.id,a.name);
  return iid;
 }
+/** Liberação técnica do impedimento pela Manutenção: a parada das corretivas abertas ligadas a ele termina aqui. */
 async function release(tx:Executor,a:Actor,impedimentId:string,reason:string,evidence:string){
- return tx.run('UPDATE equipment_impediments SET released_at=?,released_by=?,released_by_name=?,release_reason=?,release_evidence=? WHERE id=? AND released_at IS NULL',now(),a.id,a.name,reason,evidence,impedimentId);
+ const t=now();
+ const n=await tx.run('UPDATE equipment_impediments SET released_at=?,released_by=?,released_by_name=?,release_reason=?,release_evidence=? WHERE id=? AND released_at IS NULL',t,a.id,a.name,reason,evidence,impedimentId);
+ if(n)await endDowntime(tx,impedimentId,t);
+ return n;
+}
+/** O equipamento voltou a operar na liberação técnica do impedimento: termina a parada das corretivas em andamento
+ * ligadas a ele, mesmo sem concluí-las. Uma parada que começa depois da liberação (início informado à frente)
+ * continua aberta e termina na conclusão. Registro sem parada (início nulo) não muda. */
+export async function endDowntime(tx:Executor,impedimentId:string,at:string):Promise<number>{
+ return tx.run("UPDATE maintenance_records SET downtime_end=? WHERE impediment_id=? AND status='em_andamento' AND downtime_end IS NULL AND downtime_start::timestamptz < ?::timestamptz",at,impedimentId,at);
+}
+/** Horas paradas da corretiva sem a parte já coberta por parada anterior do mesmo equipamento (outras corretivas
+ * paradas e não anuladas) e o lucro cessante pelo valor/hora atual do tipo. São gravados ao concluir e não mudam. */
+async function frozenLoss(tx:Executor,equipmentId:string,own:Span){
+ const others=await tx.all("SELECT id,downtime_start,downtime_end FROM maintenance_records WHERE equipment_id=? AND kind='corretiva' AND stopped=1 AND status<>'anulada' AND downtime_start IS NOT NULL AND id<>?",equipmentId,own.id);
+ const type=await tx.first('SELECT t.hourly_cents FROM equipment e LEFT JOIN equipment_types t ON t.id=e.type_id WHERE e.id=?',equipmentId);
+ const hours=exclusiveHours(own,others.map(o=>({id:o.id,start:o.downtime_start,end:o.downtime_end})),now());
+ const cents=lostCents(hours,type?.hourly_cents??null);
+ if(cents!=null&&cents>INT_MAX)throw new AppError('Lucro cessante acima do limite: confira o valor/hora do tipo.');
+ return {hours,cents};
+}
+
+/** Abre uma corretiva em andamento a partir de outra tela (checklist do equipamento, não conformidade comum).
+ * O responsável é quem abriu. Parada: começa na falha informada (ou no início); com a chave `impedimentId`, adota
+ * esse impedimento (nulo quando já foi liberado, e aí vem o fim da parada); sem a chave, impede o equipamento até o
+ * fim, como a corretiva aberta pela tela. Sem parada, nada de impedimento. */
+export async function openCorrective(tx:Executor,a:Member,o:{equipmentId:string,origin:Origin,failure:string,reading:number|null,stopped:boolean,startedAt?:string|null,downtimeStart?:string|null,downtimeEnd?:string|null,impedimentId?:string|null,checklistInstanceId?:string|null,checklistQuestionId?:string|null,operationKey:string}):Promise<string>{
+ const e=await tx.first('SELECT id,tag FROM equipment WHERE id=?',o.equipmentId);
+ if(!e)throw new AppError('Equipamento não encontrado.',404);
+ const rid=id(),t=now(),startedAt=o.startedAt||o.downtimeStart||t;
+ const downtimeStart=o.stopped?o.downtimeStart||startedAt:null,downtimeEnd=o.stopped?o.downtimeEnd||null:null;
+ const impediment=!o.stopped?null:'impedimentId' in o?o.impedimentId??null
+  :await stopEquipment(tx,a,e.id,`Em manutenção corretiva${o.failure?': '+o.failure.slice(0,200):''}`,rid);
+ await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,responsible_name,reading,reading_kind,failure,stopped,impediment_id,origin,checklist_instance_id,checklist_question_id,downtime_start,downtime_end,operation_key,created_at,created_by,created_by_name)
+  VALUES(?,'corretiva',?,'em_andamento',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,rid,e.id,startedAt,a.name,o.reading,o.reading==null?null:'horimetro',o.failure,o.stopped?1:0,impediment,
+  o.origin,o.checklistInstanceId??null,o.checklistQuestionId??null,downtimeStart,downtimeEnd,o.operationKey,t,a.id,a.name);
+ await audit(tx,a,o.origin==='checklist'?'Manutenção: corretiva aberta por NC crítica':'Manutenção: corretiva iniciada',rid,
+  {tag:e.tag,origin:o.origin,startedAt,stopped:o.stopped,downtimeStart,downtimeEnd,impediment,checklist:o.checklistInstanceId||undefined});
+ return rid;
 }
 
 async function startPreventive(a:Actor,b:Row){
@@ -231,23 +294,35 @@ async function createCorrective(a:Actor,b:Row){
  const again=await first('SELECT id FROM maintenance_records WHERE operation_key=?',key);if(again)return {id:again.id,repeated:true};
  const equipment=await first('SELECT id,tag,active FROM equipment WHERE id=?',idOf(b.equipmentId,'Equipamento'));
  if(!equipment)throw new AppError('Equipamento não encontrado.',404);
+ const origin=originOf(b.origin);
  const startedAt=when(b.startedAt,'Início'),endedAt=b.endedAt?when(b.endedAt,'Fim'):null;
  if(endedAt&&Date.parse(endedAt)<=Date.parse(startedAt))throw new AppError('O fim da manutenção deve ser depois do início.');
+ // Parada: aberta, começa na falha informada (ou no início) e impede o equipamento até o fim; registrada já
+ // concluída, informa o início e o fim e não impede nada. Sem "parado", não há parada.
+ const stopped=!!b.stopped;
+ const downtimeStart=!stopped?null:endedAt?when(b.downtimeStart,'Início da parada'):whenOptional(b.downtimeStart,'Início da parada')||startedAt;
+ const downtimeEnd=stopped&&endedAt?when(b.downtimeEnd,'Fim da parada'):null;
+ if(downtimeEnd&&Date.parse(downtimeEnd)<=Date.parse(downtimeStart!))throw new AppError('O fim da parada deve ser depois do início.');
  const points=textList(b.points,'Pontos manutenidos',80,500);
  if(endedAt&&!points.length)throw new AppError('Informe ao menos um ponto manutenido.');
  const resp=await responsibleOf(b),team=await operatorsOf(b.teamIds,'Equipe');
  const notes=text(b.notes,4000),failure=text(b.failure,1000);
  const reading=readingOf(b);
+ const parts=costOf(b.partsCost,PARTS),labor=costOf(b.laborCost,LABOR);
  try{
   return await db().tx(async tx=>{
    const rid=id(),t=now();
-   const impediment=b.stopped&&!endedAt?await stopEquipment(tx,a,equipment.id,`Em manutenção corretiva${failure?': '+failure.slice(0,200):''}`,rid):null;
-   await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,ended_at,responsible_id,responsible_name,team_ids,reading,reading_kind,items,notes,failure,stopped,impediment_id,late,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name)
-    VALUES(?,'corretiva',?,?,?,?,?,?,?::text[],?,?,?::text::jsonb,?,?,?,?,?,?,?,?,?,?,?,?)`,rid,equipment.id,endedAt?'concluida':'em_andamento',startedAt,endedAt,resp.id,resp.name,team.map(x=>x.id),reading?.value??null,reading?.kind??null,
-    JSON.stringify(points.map(text=>({text}))),notes,failure,b.stopped&&!endedAt?1:0,impediment,endedAt&&Date.now()-Date.parse(endedAt)>24*HOUR?1:0,key,t,a.id,a.name,endedAt?t:null,endedAt?a.id:null,endedAt?a.name:null);
+   const impediment=stopped&&!endedAt?await stopEquipment(tx,a,equipment.id,`Em manutenção corretiva${failure?': '+failure.slice(0,200):''}`,rid):null;
+   const loss=downtimeEnd?await frozenLoss(tx,equipment.id,{id:rid,start:downtimeStart!,end:downtimeEnd}):null;
+   await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,ended_at,responsible_id,responsible_name,team_ids,reading,reading_kind,items,notes,failure,stopped,impediment_id,late,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name,
+    origin,downtime_start,downtime_end,parts_cents,labor_cents,lost_hours,lost_cents)
+    VALUES(?,'corretiva',?,?,?,?,?,?,?::text[],?,?,?::text::jsonb,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,rid,equipment.id,endedAt?'concluida':'em_andamento',startedAt,endedAt,resp.id,resp.name,team.map(x=>x.id),reading?.value??null,reading?.kind??null,
+    JSON.stringify(points.map(text=>({text}))),notes,failure,stopped?1:0,impediment,endedAt&&Date.now()-Date.parse(endedAt)>24*HOUR?1:0,key,t,a.id,a.name,endedAt?t:null,endedAt?a.id:null,endedAt?a.name:null,
+    origin,downtimeStart,downtimeEnd,parts,labor,loss?.hours??null,loss?.cents??null);
    if(reading&&endedAt)await insertReading(tx,a,equipment.id,reading.kind,reading.value,endedAt,'manutencao',rid,'Leitura na manutenção corretiva');
    const released=endedAt?await releaseOthers(tx,a,equipment.id,b,rid):0;
-   await audit(tx,a,endedAt?'Manutenção: corretiva registrada':'Manutenção: corretiva iniciada',rid,{tag:equipment.tag,startedAt,endedAt,points:points.length,stopped:!!impediment,released});
+   await audit(tx,a,endedAt?'Manutenção: corretiva registrada':'Manutenção: corretiva iniciada',rid,{tag:equipment.tag,origin,startedAt,endedAt,points:points.length,stopped,downtimeStart,downtimeEnd,
+    lostHours:loss?.hours,lostCents:loss?.cents,parts,labor,released});
    return {id:rid,message:endedAt?`Corretiva de ${equipment.tag} registrada${released?' e equipamento liberado':''}.`:`Corretiva de ${equipment.tag} aberta${impediment?'; equipamento bloqueado para reservas até o fim':''}.`};
   });
  }catch(e){dbError(e);}
@@ -318,6 +393,8 @@ async function addNote(a:Actor,b:Row){
 
 async function finish(a:Actor,b:Row){
  const endedAt=when(b.endedAt,'Fim');
+ // Custos da corretiva (opcionais): campo ausente mantém o que havia.
+ const parts=b.partsCost===undefined?undefined:costOf(b.partsCost,PARTS),labor=b.laborCost===undefined?undefined:costOf(b.laborCost,LABOR);
  try{
   return await db().tx(async tx=>{
    const r=await lockRecord(tx,idOf(b.id,'Registro'));
@@ -332,17 +409,45 @@ async function finish(a:Actor,b:Row){
     ?{kind:r.method as 'horimetro'|'odometro',value:num(b.reading,`Leitura do ${r.method==='horimetro'?'horímetro':'odômetro'} no fim`,0)}
     :readingOf(b);
    const t=now(),late=Date.now()-Date.parse(endedAt)>24*HOUR?1:0;
-   await tx.run(`UPDATE maintenance_records SET status='concluida',ended_at=?,items=?::text::jsonb,nonconformities=?::text::jsonb,notes=?,failure=?,reading=?,reading_kind=?,late=?,closed_at=?,closed_by=?,closed_by_name=? WHERE id=?`,
-    endedAt,JSON.stringify(items),JSON.stringify(ncs),b.notes===undefined?r.notes:text(b.notes,4000),b.failure===undefined?r.failure:text(b.failure,1000),reading?.value??null,reading?.kind??null,late,t,a.id,a.name,r.id);
+   // Corretiva parada: a parada termina na liberação técnica ou na conclusão, o que veio primeiro. As horas
+   // paradas e o lucro cessante congelam aqui.
+   const corrective=r.kind==='corretiva',stop=corrective&&!!r.stopped&&!!r.downtime_start;
+   const downtimeEnd:string|null=!stop?r.downtime_end:r.downtime_end&&Date.parse(r.downtime_end)<Date.parse(endedAt)?r.downtime_end:endedAt;
+   if(stop&&Date.parse(downtimeEnd!)<=Date.parse(r.downtime_start))throw new AppError('O fim da manutenção deve ser depois do início da parada.');
+   const loss=stop?await frozenLoss(tx,r.equipment_id,{id:r.id,start:r.downtime_start,end:downtimeEnd}):null;
+   const partsCents=corrective&&parts!==undefined?parts:r.parts_cents,laborCents=corrective&&labor!==undefined?labor:r.labor_cents;
+   await tx.run(`UPDATE maintenance_records SET status='concluida',ended_at=?,items=?::text::jsonb,nonconformities=?::text::jsonb,notes=?,failure=?,reading=?,reading_kind=?,late=?,closed_at=?,closed_by=?,closed_by_name=?,
+    downtime_end=?,lost_hours=?,lost_cents=?,parts_cents=?,labor_cents=? WHERE id=?`,
+    endedAt,JSON.stringify(items),JSON.stringify(ncs),b.notes===undefined?r.notes:text(b.notes,4000),b.failure===undefined?r.failure:text(b.failure,1000),reading?.value??null,reading?.kind??null,late,t,a.id,a.name,
+    downtimeEnd,loss?.hours??null,loss?.cents??null,partsCents,laborCents,r.id);
    if(reading)await insertReading(tx,a,r.equipment_id,reading.kind,reading.value,endedAt,'manutencao',r.id,r.kind==='preventiva'?`Preventiva: ${r.plan_name}`:'Manutenção corretiva');
    let released=0;
    if(r.impediment_id)released+=await release(tx,a,r.impediment_id,`Fim da manutenção ${r.kind}`,`Registro de manutenção ${r.id.slice(0,8)}`);
    released+=await releaseOthers(tx,a,r.equipment_id,b,r.id);
    const hours=Math.round((Date.parse(endedAt)-Date.parse(r.started_at))/36000)/100;
-   await audit(tx,a,r.kind==='preventiva'?'Manutenção: preventiva concluída':'Manutenção: corretiva concluída',r.id,{tag:r.tag,plan:r.plan_name||undefined,cycle:r.cycle||undefined,endedAt,hours,done:items.filter(x=>(x as Row).done).length,nonconformities:ncs.length,released,late:!!late});
+   await audit(tx,a,r.kind==='preventiva'?'Manutenção: preventiva concluída':'Manutenção: corretiva concluída',r.id,{tag:r.tag,plan:r.plan_name||undefined,cycle:r.cycle||undefined,endedAt,hours,done:items.filter(x=>(x as Row).done).length,nonconformities:ncs.length,released,late:!!late,
+    downtimeEnd:stop?downtimeEnd:undefined,lostHours:loss?.hours,lostCents:loss?.cents,parts:corrective?partsCents:undefined,labor:corrective?laborCents:undefined});
    return {ok:true,hours,message:`Manutenção concluída: ${hours.toLocaleString('pt-BR')} h${released?' · equipamento liberado':''}${late?' · registrada como tardia':''}.`};
   });
  }catch(e){dbError(e);}
+}
+
+/** Custos de peças e de mão de obra lançados depois da conclusão: na corretiva concluída, só eles mudam, com
+ * auditoria de antes e depois. Campo ausente mantém o que havia; vazio limpa, desde que o outro venha preenchido. */
+async function saveCosts(a:Actor,b:Row){
+ const recordId=idOf(b.id,'Registro');
+ const parts=b.partsCost===undefined?undefined:costOf(b.partsCost,PARTS),labor=b.laborCost===undefined?undefined:costOf(b.laborCost,LABOR);
+ if(parts==null&&labor==null)throw new AppError('Informe o custo de peças ou de mão de obra.');
+ return db().tx(async tx=>{
+  const r=await lockRecord(tx,recordId);
+  if(r.kind!=='corretiva'||r.status!=='concluida')throw new AppError('Custos só se lançam em corretiva concluída.',409);
+  const after={parts:parts===undefined?r.parts_cents:parts,labor:labor===undefined?r.labor_cents:labor};
+  // Envio repetido com os mesmos valores (toque duplo) não grava nem audita de novo.
+  if(after.parts===r.parts_cents&&after.labor===r.labor_cents)return {id:r.id,repeated:true,message:'Custos lançados.'};
+  await tx.run('UPDATE maintenance_records SET parts_cents=?,labor_cents=? WHERE id=?',after.parts,after.labor,r.id);
+  await audit(tx,a,'Manutenção: custos lançados',r.id,{tag:r.tag,before:{parts:r.parts_cents,labor:r.labor_cents},after});
+  return {id:r.id,message:'Custos lançados.'};
+ });
 }
 
 async function voidRecord(a:Actor,b:Row){
@@ -411,6 +516,7 @@ export async function maintenanceMutate(path:string,b:Row,member:Member){
  if(path==='maint/update')return updateRecord(a,b);
  if(path==='maint/note')return addNote(a,b);
  if(path==='maint/finish')return finish(a,b);
+ if(path==='maint/costs')return saveCosts(a,b);
  if(path==='maint/void')return voidRecord(a,b);
  if(path==='maint/reading/void')return voidReading(a,b);
  if(path==='maint/equipment-type')return saveEquipmentType(a,b);
@@ -420,10 +526,12 @@ export async function maintenanceMutate(path:string,b:Row,member:Member){
 /* ───────────── consultas de registros e leituras ───────────── */
 
 const durationH=(r:Row)=>r.ended_at?Math.round((Date.parse(r.ended_at)-Date.parse(r.started_at))/36000)/100:null;
+/** Horas da parada própria do registro (aberta conta até agora); sem parada, null. */
+const downtimeH=(r:Row)=>r.downtime_start?Math.max(0,Math.round(((r.downtime_end?Date.parse(r.downtime_end):Date.now())-Date.parse(r.downtime_start))/36000)/100):null;
 
 export async function maintenanceRecord(member:Member,recordId:string){
  const a=await requireAny(member,[...VIEW]) as Actor;
- const r=await first(`SELECT r.*,r.reading::float8 reading,e.tag,e.description equipment_description,t.name type_name,p.name plan_name,p.method,p.tasks plan_tasks,p.attention,p.nonconformities plan_nonconformities,p.estimated_minutes
+ const r=await first(`SELECT r.*,r.reading::float8 reading,r.lost_hours::float8 lost_hours,e.tag,e.description equipment_description,t.name type_name,t.hourly_cents,p.name plan_name,p.method,p.tasks plan_tasks,p.attention,p.nonconformities plan_nonconformities,p.estimated_minutes
   FROM maintenance_records r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN equipment_types t ON t.id=e.type_id LEFT JOIN maintenance_plans p ON p.id=r.plan_id WHERE r.id=?`,idOf(recordId,'Registro'));
  if(!r)throw new AppError('Registro de manutenção não encontrado.',404);
  const [notes,team,impediments]=await Promise.all([
@@ -431,7 +539,7 @@ export async function maintenanceRecord(member:Member,recordId:string){
   r.team_ids.length?all('SELECT id,name FROM operators WHERE id = ANY(?::text[])',r.team_ids):[],
   all('SELECT id,kind,reason,opened_at FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL AND id IS DISTINCT FROM ?',r.equipment_id,r.impediment_id),
  ]);
- return {record:{...r,hours:durationH(r),manHours:r.ended_at?Math.round(durationH(r)!*(1+r.team_ids.length)*100)/100:null},notes,team,impediments,canEdit:canMaintain(a),canVoid:isManager(a)};
+ return {record:{...r,hours:durationH(r),manHours:r.ended_at?Math.round(durationH(r)!*(1+r.team_ids.length)*100)/100:null,downtimeHours:downtimeH(r)},notes,team,impediments,canEdit:canMaintain(a),canVoid:isManager(a)};
 }
 
 export async function maintenanceRecords(member:Member,url:URL){
@@ -440,13 +548,14 @@ export async function maintenanceRecords(member:Member,url:URL){
  const days=periodDays(url.searchParams.get('periodo'));
  const where=['r.kind=?'],values:unknown[]=[kind];
  if(days){where.push("r.started_at::timestamptz > now() - make_interval(days => ?)");values.push(days);}
- for(const [param,col] of [['equipment','r.equipment_id'],['type','e.type_id'],['status','r.status']] as const){const v=url.searchParams.get(param);if(v){where.push(col+'=?');values.push(v);}}
+ for(const [param,col] of [['equipment','r.equipment_id'],['type','e.type_id'],['status','r.status'],['origin','r.origin']] as const){const v=url.searchParams.get(param);if(v){where.push(col+'=?');values.push(v);}}
  if(!url.searchParams.get('status'))where.push("r.status<>'anulada'");
  const rows=await all(`SELECT r.id,r.kind,r.equipment_id,r.plan_id,r.cycle,r.due_label,r.status,r.started_at,r.ended_at,r.responsible_name,r.team_ids,r.items,r.notes,r.failure,r.stopped,r.late,r.void_reason,r.reading::float8 reading,r.reading_kind,
-  e.tag,e.type_id,t.name type_name,p.name plan_name,(SELECT count(*)::int FROM maintenance_notes n WHERE n.record_id=r.id) notes_count
+  r.origin,r.checklist_instance_id,r.downtime_start,r.downtime_end,r.lost_hours::float8 lost_hours,r.lost_cents,r.parts_cents,r.labor_cents,
+  e.tag,e.type_id,t.name type_name,t.hourly_cents,p.name plan_name,(SELECT count(*)::int FROM maintenance_notes n WHERE n.record_id=r.id) notes_count
   FROM maintenance_records r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN equipment_types t ON t.id=e.type_id LEFT JOIN maintenance_plans p ON p.id=r.plan_id
   WHERE ${where.join(' AND ')} ORDER BY r.started_at DESC LIMIT 500`,...values);
- const list:Row[]=rows.map(r=>({...r,hours:durationH(r)}));
+ const list:Row[]=rows.map(r=>({...r,hours:durationH(r),downtimeHours:downtimeH(r)}));
  const done=list.filter(r=>r.status==='concluida');
  const byEquipment=new Map<string,{tag:string,n:number}>();for(const r of list.filter(x=>x.status!=='anulada')){const v=byEquipment.get(r.equipment_id)||{tag:r.tag,n:0};v.n++;byEquipment.set(r.equipment_id,v);}
  const top=[...byEquipment.values()].sort((x,y)=>y.n-x.n)[0]||null;

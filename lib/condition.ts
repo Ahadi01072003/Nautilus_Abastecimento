@@ -1,10 +1,11 @@
 // Condição técnica dos equipamentos: impedimentos (manuais agora; NC crítica na Operação)
-// e liberação técnica com justificativa e evidência. Nada é apagado.
+// e liberação técnica com justificativa e evidência, que também termina a parada da corretiva ligada. Nada é apagado.
 import {db,type Row} from './db';
 import {AppError,required,text} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
 import {audit} from './registry';
 import {period,osNumber} from './planning';
+import {endDowntime} from './maintenance';
 
 const id=()=>crypto.randomUUID();
 const now=()=>new Date().toISOString();
@@ -48,8 +49,11 @@ export async function conditionMutate(path:string,b:Row,member:Member){
   if(!imp)throw new AppError('Impedimento não encontrado.',404);
   if(imp.released_at)throw new AppError('Este impedimento já foi liberado.',409);
   await db().tx(async tx=>{
-   const changed=await tx.run('UPDATE equipment_impediments SET released_at=?,released_by=?,released_by_name=?,release_reason=?,release_evidence=? WHERE id=? AND released_at IS NULL',now(),a.id,a.name,reason,evidence,imp.id);
+   const t=now();
+   const changed=await tx.run('UPDATE equipment_impediments SET released_at=?,released_by=?,released_by_name=?,release_reason=?,release_evidence=? WHERE id=? AND released_at IS NULL',t,a.id,a.name,reason,evidence,imp.id);
    if(!changed)throw new AppError('Este impedimento já foi liberado.',409);
+   // O equipamento volta a operar: a parada da corretiva ligada ao impedimento termina aqui, mesmo aberta.
+   await endDowntime(tx,imp.id,t);
    await audit(tx,a,'Condição técnica: liberação técnica',imp.equipment_id,{tag:imp.tag,impediment:imp.id,reason,evidence});
   });
   const still=await db().first('SELECT count(*) n FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL',imp.equipment_id);

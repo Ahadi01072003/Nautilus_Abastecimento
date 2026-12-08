@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import {freshDatabase,addMember,seedOperation} from './helpers';
 import {mutate} from '../lib/service';
 import {registryMutate} from '../lib/registry';
-import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '../lib/maintenance';
+import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate,openCorrective,endDowntime} from '../lib/maintenance';
 import {conditionMutate} from '../lib/condition';
 import {dateOf,localDay} from '../lib/maintenance-cycle';
 import type {Member} from '../lib/permissions';
 import type {Database,Row} from '../lib/db';
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database;
-let manager:Member,tech:Member,operator:Member,planner:Member,requester:Member;
+let manager:Member,tech:Member,operator:Member,planner:Member,requester:Member,typeId:string;
 const rejects=(p:Promise<unknown>,status:number,pattern?:RegExp)=>assert.rejects(p,(e:{status?:number;message:string})=>{if(status)assert.equal(e.status,status,e.message);if(pattern)assert.match(e.message,pattern);return true;});
 const key=()=>crypto.randomUUID();
 const ago=(h:number)=>new Date(Date.now()-h*3600000).toISOString();
@@ -27,8 +27,8 @@ before(async()=>{
  operator=await set(await addMember(db,'operator'),[],'operator');
  planner=await set(await addMember(db,'planner'),['planejamento'],'planner');
  requester=await addMember(db,'fueler');// só Abastecimento: sem Manutenção, Planejamento nem Operação
- const type=(await registryMutate('registry/equipment-types',{name:'Empilhadeira'},manager) as Row).id;
- await db.run("UPDATE equipment SET type_id=? WHERE id IN ('eq1','eq2')",type);
+ typeId=(await registryMutate('registry/equipment-types',{name:'Empilhadeira',hourlyValue:'180,00'},manager) as Row).id;
+ await db.run("UPDATE equipment SET type_id=? WHERE id IN ('eq1','eq2')",typeId);
 });
 after(async()=>{await ctx.drop();});
 
@@ -134,4 +134,182 @@ test('corretivas: registro completo, em andamento com parada, liberação técni
  await rejects(maintenanceRecords(planner,new URL('http://x/')),403);
  await rejects(maintenanceCriteria(operator),403);
  await rejects(m('corrective',{operationKey:key(),equipmentId:'eq1',startedAt:ago(1),responsibleName:'x'},planner),403);
+});
+
+/* ───────────── corretiva: origem, parada, lucro cessante e custos ───────────── */
+
+/** Equipamento novo (cada teste de parada usa o seu, para as paradas de um teste não cobrirem as de outro). */
+const equip=async(id:string,type:string|null=typeId)=>{await db.run("INSERT INTO equipment(id,tag,description,type,type_id,fuel_ids,active) VALUES(?,?,?,'Empilhadeira',?,ARRAY['diesel'],1)",id,id.toUpperCase(),'Empilhadeira '+id,type);return id;};
+const rec=(id:string)=>db.first('SELECT *,lost_hours::float8 lost_hours FROM maintenance_records WHERE id=?',id) as Promise<Row>;
+const impediment=(id:string)=>db.first('SELECT * FROM equipment_impediments WHERE id=?',id) as Promise<Row>;
+const inMinutes=(n:number)=>new Date(Date.now()+n*60000).toISOString();
+
+test('corretiva parada: parada começa na falha informada, termina na conclusão e o lucro cessante congela',async()=>{
+ const eq=await equip('eq-falha'),failedAt=ago(5);
+ const s=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(4),downtimeStart:failedAt,responsibleName:'Oficina',stopped:true,failure:'Mangueira rompida'});
+ let r=await rec(s.id);
+ assert.deepEqual([r.stopped,r.downtime_start,r.downtime_end,r.lost_hours,r.lost_cents],[1,failedAt,null,null,null],'a parada começa na falha, antes do início do trabalho');
+ assert.equal((await impediment(r.impediment_id)).released_at,null,'equipamento impedido enquanto parado');
+ const open=(await maintenanceRecord(tech,s.id)).record as Row;
+ assert.ok(open.downtimeHours>=5&&open.downtimeHours<5.1,`parada aberta conta até agora (${open.downtimeHours})`);
+ const endedAt=ago(1);
+ await m('finish',{id:s.id,endedAt,items:['Troca da mangueira']});
+ r=await rec(s.id);
+ assert.deepEqual([r.downtime_end,r.lost_hours,r.lost_cents],[endedAt,4,72000],'4 h × R$ 180,00');
+ assert.ok((await impediment(r.impediment_id)).released_at,'a conclusão libera o equipamento');
+ // Mudar o valor/hora do tipo depois não muda o lucro cessante já congelado.
+ await m('equipment-type',{id:typeId,hourlyValue:'250,00'});
+ try{
+  const d=(await maintenanceRecord(tech,s.id)).record as Row;
+  assert.deepEqual([d.downtimeHours,d.lost_hours,d.lost_cents,d.hourly_cents,d.origin],[4,4,72000,25000,'outro']);
+ }finally{await m('equipment-type',{id:typeId,hourlyValue:'180,00'});}
+ const listed=(await maintenanceRecords(tech,new URL('http://x/?periodo=todos&equipment='+eq))).records[0];
+ assert.deepEqual([listed.downtime_start,listed.downtime_end,listed.downtimeHours,listed.lost_hours,listed.lost_cents,listed.hourly_cents,listed.parts_cents,listed.labor_cents,listed.checklist_instance_id],
+  [failedAt,endedAt,4,4,72000,18000,null,null,null]);
+});
+
+test('liberação técnica avulsa encerra a parada sem concluir a corretiva',async()=>{
+ const eq=await equip('eq-liberada');
+ const s=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(3),responsibleName:'Oficina',stopped:true,failure:'Freio'});
+ let r=await rec(s.id);
+ assert.equal(r.downtime_start,r.started_at,'sem a hora da falha, a parada começa no início');
+ await conditionMutate('condition/release',{id:r.impediment_id,reason:'Freio regulado',evidence:'Teste de frenagem'},tech);
+ r=await rec(s.id);
+ const releasedAt=(await impediment(r.impediment_id)).released_at;
+ assert.deepEqual([r.downtime_end,r.status],[releasedAt,'em_andamento']);
+ // Concluir depois mantém o fim da parada na liberação, que veio primeiro.
+ await m('finish',{id:s.id,endedAt:inMinutes(2),items:['Regulagem do freio']});
+ r=await rec(s.id);
+ assert.deepEqual([r.status,r.downtime_end,r.lost_hours,r.lost_cents],['concluida',releasedAt,3,54000]);
+ assert.notEqual(r.ended_at,releasedAt);
+});
+
+test('paradas sobrepostas do mesmo equipamento: a hora em comum fica com a corretiva mais antiga',async()=>{
+ const eq=await equip('eq-sobreposta');
+ const a=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(6),responsibleName:'Oficina',stopped:true,failure:'Motor'});
+ const b=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(4),responsibleName:'Oficina',stopped:true,failure:'Hidráulico'});
+ // A conclusão da corretiva A faz a liberação técnica do impedimento da B: a parada da B termina ali, com a B aberta.
+ const bImpediment=(await rec(b.id)).impediment_id;
+ await m('finish',{id:a.id,endedAt:ago(3),items:['Motor revisado'],releaseImpedimentIds:[bImpediment],releaseReason:'Hidráulico testado junto com o motor'});
+ let rb=await rec(b.id);
+ assert.deepEqual([rb.status,rb.downtime_end],['em_andamento',(await impediment(bImpediment)).released_at]);
+ // A B é concluída com o fim informado antes da liberação: a parada termina no que veio primeiro.
+ const endedAt=ago(1);
+ await m('finish',{id:b.id,endedAt,items:['Vedação trocada']});
+ const ra=await rec(a.id);rb=await rec(b.id);
+ assert.deepEqual([ra.lost_hours,ra.lost_cents],[3,54000],'A: 6 h → 3 h atrás, nada antes dela');
+ assert.deepEqual([rb.downtime_end,rb.lost_hours,rb.lost_cents],[endedAt,2,36000],'B: 4 h → 1 h atrás, menos a 1 h já coberta pela A');
+ assert.equal(ra.lost_hours+rb.lost_hours,5,'a soma bate com a união das paradas (6 h → 1 h atrás)');
+});
+
+test('corretiva registrada depois do fato com início e fim da parada',async()=>{
+ const eq=await equip('eq-depois'),downtimeStart=ago(32),downtimeEnd=ago(26);
+ const body={equipmentId:eq,startedAt:ago(30),endedAt:ago(26),responsibleId:'op1',points:['Troca do alternador'],stopped:true,downtimeStart,origin:'inspecao'};
+ await rejects(m('corrective',{...body,operationKey:key()}),400,/^Fim da parada: informe data e hora\.$/);
+ await rejects(m('corrective',{...body,operationKey:key(),downtimeStart:undefined,downtimeEnd}),400,/^Início da parada: informe data e hora\.$/);
+ await rejects(m('corrective',{...body,operationKey:key(),downtimeEnd:downtimeStart}),400,/^O fim da parada deve ser depois do início\.$/);
+ const c=await m('corrective',{...body,operationKey:key(),downtimeEnd});
+ const r=await rec(c.id);
+ assert.deepEqual([r.status,r.stopped,r.impediment_id,r.origin,r.downtime_start,r.downtime_end,r.lost_hours,r.lost_cents],['concluida',1,null,'inspecao',downtimeStart,downtimeEnd,6,108000]);
+ assert.equal(await db.first('SELECT 1 FROM equipment_impediments WHERE equipment_id=?',eq),null,'registrada depois: nenhum impedimento');
+ // Sem "parado", nada de parada nem de lucro cessante, mesmo com as horas informadas.
+ const plain=await m('corrective',{...body,operationKey:key(),stopped:false,downtimeEnd});
+ const p=await rec(plain.id);
+ assert.deepEqual([p.stopped,p.downtime_start,p.downtime_end,p.lost_hours,p.lost_cents],[0,null,null,null,null]);
+ assert.equal((await maintenanceRecord(tech,plain.id)).record.downtimeHours,null);
+});
+
+test('custos lançados depois da conclusão, com auditoria; nada mais muda',async()=>{
+ const eq=await equip('eq-custos');
+ const s=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(3),responsibleName:'Oficina',failure:'Pneu furado',partsCost:'80,00'});
+ await rejects(m('costs',{id:s.id,partsCost:'100,00'}),409,/^Custos só se lançam em corretiva concluída\.$/);
+ await rejects(m('finish',{id:s.id,endedAt:ago(1),items:['Pneu trocado'],laborCost:'20.000.000,01'}),400,/^Custo de mão de obra: valor acima do limite\.$/);
+ await m('finish',{id:s.id,endedAt:ago(1),items:['Pneu trocado'],laborCost:'300,00'});
+ let r=await rec(s.id);
+ assert.deepEqual([r.parts_cents,r.labor_cents],[8000,30000],'custos ao concluir; peças informadas na abertura continuam');
+ await rejects(m('costs',{id:s.id}),400,/^Informe o custo de peças ou de mão de obra\.$/);
+ await rejects(m('costs',{id:s.id,partsCost:'',laborCost:null}),400,/^Informe o custo de peças ou de mão de obra\.$/);
+ await rejects(m('costs',{id:s.id,partsCost:'20.000.000,01'}),400,/^Custo de peças: valor acima do limite\.$/);
+ await rejects(m('costs',{id:s.id,partsCost:'abc'}),400,/^Custo de peças: informe o valor em reais\.$/);
+ await rejects(m('costs',{id:s.id,partsCost:'1.200,00'},operator),403);
+ const res=await m('costs',{id:s.id,partsCost:'1.200,00'});
+ assert.equal(res.message,'Custos lançados.');
+ r=await rec(s.id);
+ assert.deepEqual([r.parts_cents,r.labor_cents],[120000,30000],'campo ausente fica como estava');
+ const log=await db.first("SELECT author_id,detail FROM audits WHERE action='Manutenção: custos lançados' AND entity_id=?",s.id);
+ assert.equal(log!.author_id,tech.id);
+ assert.deepEqual(JSON.parse(log!.detail),{tag:'EQ-CUSTOS',before:{parts:8000,labor:30000},after:{parts:120000,labor:30000}});
+ // O gestor também lança; o teto vale até R$ 20.000.000,00.
+ await m('costs',{id:s.id,laborCost:'20.000.000,00'},manager);
+ assert.equal((await rec(s.id)).labor_cents,2000000000);
+ // Nada mais muda na corretiva concluída.
+ await rejects(m('update',{id:s.id,notes:'x'}),409);
+ await assert.rejects(db.run("UPDATE maintenance_records SET failure='x' WHERE id=?",s.id),/concluído não pode ser alterado/);
+ // Só corretiva concluída: preventiva concluída e registro anulado são recusados.
+ const preventive=await db.first("SELECT id FROM maintenance_records WHERE kind='preventiva' AND status='concluida' LIMIT 1");
+ await rejects(m('costs',{id:preventive!.id,partsCost:'10,00'}),409,/^Custos só se lançam em corretiva concluída\.$/);
+ await m('void',{id:s.id,reason:'Registro em equipamento errado'},manager);
+ await rejects(m('costs',{id:s.id,partsCost:'10,00'}),409,/^Custos só se lançam em corretiva concluída\.$/);
+ assert.equal((await db.first("SELECT count(*)::int n FROM audits WHERE action='Manutenção: custos lançados' AND entity_id=?",s.id))!.n,2);
+});
+
+test('tipo sem valor/hora: lucro cessante em branco',async()=>{
+ const bare=(await registryMutate('registry/equipment-types',{name:'Ponte rolante'},manager) as Row).id;
+ const body=(equipmentId:string)=>({operationKey:key(),equipmentId,startedAt:ago(5),endedAt:ago(2),responsibleId:'op1',points:['Cabo de aço trocado'],stopped:true,downtimeStart:ago(5),downtimeEnd:ago(2)});
+ for(const eq of [await equip('eq-sem-valor',bare),await equip('eq-sem-tipo',null)]){
+  const c=await m('corrective',body(eq));
+  const r=await rec(c.id);
+  assert.deepEqual([r.lost_hours,r.lost_cents],[3,null],eq);
+  const d=(await maintenanceRecord(tech,c.id)).record as Row;
+  assert.deepEqual([d.downtimeHours,d.lost_cents,d.hourly_cents],[3,null,null],eq);
+ }
+});
+
+test('origem: padrão outro, aceita operacao e inspecao, recusa checklist',async()=>{
+ const eq=await equip('eq-origem');
+ const create=(o:Row)=>m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(2),endedAt:ago(1),responsibleId:'op1',points:['Ajuste'],...o});
+ const plain=await create({}),operation=await create({origin:'operacao'}),inspection=await create({origin:'inspecao'});
+ assert.deepEqual([(await rec(plain.id)).origin,(await rec(operation.id)).origin,(await rec(inspection.id)).origin],['outro','operacao','inspecao']);
+ await rejects(create({origin:'checklist'}),400,/^Origem inválida\.$/);
+ await rejects(create({origin:'planilha'}),400,/^Origem inválida\.$/);
+ const list=await maintenanceRecords(tech,new URL('http://x/?periodo=todos&origin=inspecao&equipment='+eq));
+ assert.deepEqual(list.records.map((r:Row)=>[r.id,r.origin]),[[inspection.id,'inspecao']]);
+});
+
+test('openCorrective: a chave impedimentId adota o valor (mesmo nulo), sem a chave abre impedimento; endDowntime encerra a parada',async()=>{
+ const eq=await equip('eq-aberta');
+ const base={equipmentId:eq,failure:'Freio de serviço',reading:1250,stopped:true};
+ // Sem a chave: abre um impedimento de manutenção novo; o início do trabalho e da parada é agora.
+ const fresh=await db.tx(tx=>openCorrective(tx,tech,{...base,origin:'operacao',operationKey:key()}));
+ let r=await rec(fresh);
+ const imp=await impediment(r.impediment_id);
+ assert.deepEqual([r.status,r.origin,r.stopped,r.responsible_name,Number(r.reading),r.reading_kind,r.downtime_start,imp.kind,imp.released_at],
+  ['em_andamento','operacao',1,tech.name,1250,'horimetro',r.started_at,'manutencao',null]);
+ assert.equal((await db.first("SELECT 1 n FROM audits WHERE action='Manutenção: corretiva iniciada' AND entity_id=?",fresh))!.n,1);
+ // endDowntime: encerra a parada das corretivas abertas daquele impedimento, uma vez só.
+ const at=new Date().toISOString();
+ assert.equal(await db.tx(tx=>endDowntime(tx,r.impediment_id,at)),1);
+ assert.equal(await db.tx(tx=>endDowntime(tx,r.impediment_id,new Date().toISOString())),0,'parada já encerrada não muda');
+ assert.equal((await rec(fresh)).downtime_end,at);
+ // Com a chave nula (impedimento já liberado): parada com início e fim informados e nenhum impedimento novo.
+ const templateId=(await registryMutate('registry/checklists',{code:'PRE-ABERTA',title:'Pré-uso',moment:'pre_uso',generalUse:true,
+  questions:[{text:'Freio de serviço',required:true,critical:true,target:'equipamento',allowNa:false,noteOn:['NC']}]},manager) as Row).id;
+ const version=await db.first('SELECT v.id,q.id question_id FROM checklist_versions v JOIN checklist_questions q ON q.version_id=v.id WHERE v.template_id=?',templateId);
+ await db.run('INSERT INTO checklist_instances(id,version_id,equipment_id,hourmeter,created_at,created_by,created_by_name,operation_key) VALUES(?,?,?,?,?,?,?,?)','ci-aberta',version!.id,eq,1250,ago(3),operator.id,operator.name,key());
+ const before=(await db.first('SELECT count(*)::int n FROM equipment_impediments WHERE equipment_id=?',eq))!.n;
+ const answeredAt=ago(3),releasedAt=ago(2);
+ const nc=await db.tx(tx=>openCorrective(tx,operator,{...base,origin:'checklist',downtimeStart:answeredAt,downtimeEnd:releasedAt,impedimentId:null,
+  checklistInstanceId:'ci-aberta',checklistQuestionId:version!.question_id,operationKey:'nccor:ci-aberta:'+version!.question_id}));
+ r=await rec(nc);
+ assert.deepEqual([r.origin,r.started_at,r.downtime_start,r.downtime_end,r.impediment_id,r.checklist_instance_id,r.checklist_question_id,r.responsible_name,r.operation_key],
+  ['checklist',answeredAt,answeredAt,releasedAt,null,'ci-aberta',version!.question_id,operator.name,'nccor:ci-aberta:'+version!.question_id]);
+ assert.equal((await db.first('SELECT count(*)::int n FROM equipment_impediments WHERE equipment_id=?',eq))!.n,before,'nenhum impedimento novo');
+ assert.equal((await db.first("SELECT author_id FROM audits WHERE action='Manutenção: corretiva aberta por NC crítica' AND entity_id=?",nc))!.author_id,operator.id);
+ // Com a chave e um impedimento aberto: adota o impedimento; sem parada, nada de parada nem de impedimento.
+ const manual=await conditionMutate('condition/open',{equipmentId:eq,reason:'Vazamento de óleo'},tech) as Row;
+ const adopted=await db.tx(tx=>openCorrective(tx,tech,{...base,origin:'inspecao',impedimentId:manual.id,operationKey:key()}));
+ assert.equal((await rec(adopted)).impediment_id,manual.id);
+ const running=await db.tx(tx=>openCorrective(tx,tech,{...base,stopped:false,reading:null,origin:'outro',operationKey:key()}));
+ r=await rec(running);
+ assert.deepEqual([r.stopped,r.impediment_id,r.downtime_start,r.reading,r.reading_kind],[0,null,null,null,null]);
 });
