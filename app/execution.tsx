@@ -16,8 +16,8 @@ import {Choice,Badge,Empty,Field,OrgTag,fmt,post,load,fromLocalInput,Period,type
 import {RecoveryBadge} from './recovery-badge';
 import {osLabel} from './planning';
 import OsRuler,{effective} from './os-ruler';
-import StepTimeline from './step-timeline';
-import {markerOf} from '@/lib/step-marker';
+import StepTimeline,{type TimelineStep} from './step-timeline';
+import {markerOf,freeMarkers,type Marker} from '@/lib/step-marker';
 import {Digits,hms} from './ops-board';
 
 const MIN=60000;
@@ -96,8 +96,12 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
  const dependents=(s:R)=>steps.filter(x=>(x.plan.depends_on as string[]).includes(s.step_key)&&x.status==='nao_iniciada');
 
  const openSince=(x:R)=>{const iv=(x.intervals as R[]).filter(i=>!i.end_at&&i.kind!=='ativo');return iv.length?iv[iv.length-1].start_at:null};
- const timeline=steps.map(x=>({id:x.id as string,name:x.plan.name as string,status:x.status as string,marker:markerOf({status:x.status,planned_start:x.plan.planned_start,planned_end:x.plan.planned_end,actual_end:x.actual_end,openSince:openSince(x),blocked:openBlocks(x).length>0},now)}));
- const selMarker=sel?timeline.find(t=>t.id===sel.id)?.marker:null;
+ const markerStep=(x:R)=>({status:x.status,planned_start:x.plan.planned_start,planned_end:x.plan.planned_end,actual_end:x.actual_end,openSince:openSince(x),blocked:openBlocks(x).length>0});
+ // OS sem fluxo: a etapa única vira três pontos (Início, Execução e Fim), com o fim medido contra o prazo da OS.
+ const free=plan.free&&steps.length===1?freeMarkers({...markerStep(steps[0]),actual_start:steps[0].actual_start,effective_ms:sum(steps[0].intervals,'ativo')},order.planned_end,now):null;
+ const timeline:TimelineStep[]=free?([['inicio','Início',!!steps[0].actual_start],['execucao','Execução',steps[0].status==='concluida'],['fim','Fim',steps[0].status==='concluida']] as const).map(([k,label,done])=>({key:`${steps[0].id}:${k}`,id:steps[0].id,name:label,done,marker:free[k]}))
+  :steps.map(x=>({key:x.id,id:x.id,name:x.plan.name,done:['concluida','dispensada'].includes(x.status),marker:markerOf(markerStep(x),now)}));
+ const selMarker:Marker|null|undefined=sel?(free?free.execucao:timeline.find(t=>t.id===sel.id)?.marker):null;
  const rulerSteps=steps.map(s=>({id:s.id,status:s.status,name:s.plan.name,planned_start:s.plan.planned_start,planned_end:s.plan.planned_end,position:s.plan.position}));
  const eff=effective(data.intervals as R[],now);
  const ps=Date.parse(order.planned_start),pe=Date.parse(order.planned_end),first=order.actual_start?Date.parse(order.actual_start):null;
