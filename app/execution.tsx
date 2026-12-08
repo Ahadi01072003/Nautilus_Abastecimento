@@ -2,7 +2,7 @@
 // Operação › OS: linha do tempo das etapas, etapa selecionada com ações e cronômetros,
 // apontamentos, checklists e histórico. Os horários vêm do servidor; o relógio da tela
 // só anda entre as atualizações (nunca é a referência gravada).
-import {useCallback,useEffect,useMemo,useState,FormEvent} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,FormEvent} from 'react';
 import {Ban,MessageSquarePlus,ListChecks,History,AlertTriangle,CheckCircle2,Lock,Clock,LoaderCircle,Truck,Users,ShieldAlert,FileText,ArrowLeftRight} from 'lucide-react';
 import {toast} from 'sonner';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
@@ -20,7 +20,7 @@ import StepTimeline,{type TimelineStep} from './step-timeline';
 import {markerOf,freeMarkers,type Marker} from '@/lib/step-marker';
 import {Digits,hms} from './ops-board';
 import {ActionStrip,MobileBar,PauseBanner,pausingImpacts,impactEventLabel,finishedImpactText,finishTarget,impactOptions,usePhone,type OsActs} from './os-actions';
-import {NoteFields,NoteSheet,noteStep,noteBody} from './note-fields';
+import {NoteFields,NoteSheet,noteStep,noteBody,noteDraft,resumeNote} from './note-fields';
 
 const MIN=60000;
 /** Duração em HH:MM com horas acumuladas (02:15, 27:35, 125:08). */
@@ -53,6 +53,8 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
  const [offset,setOffset]=useState(0);
  // Celular: Apontar e Impacto abrem o formulário rápido (bottom sheet) no lugar do diálogo.
  const phone=usePhone();
+ // Rascunho do apontamento desta OS: fechar sem salvar guarda o texto; Apontar ou Impacto o traz de volta; salvar apaga.
+ const draft=useRef<R|null>(null);
  // Régua detalhada (planejado × executado): recolhida por padrão, lembrada neste navegador.
  const [rulerOpen,setRulerOpen]=useState(()=>{try{return localStorage.getItem('nautilus.os.ruler')==='1'}catch{return false}});
  const toggleRuler=(v:boolean)=>{setRulerOpen(v);try{localStorage.setItem('nautilus.os.ruler',v?'1':'0')}catch{/* sem armazenamento: só nesta tela */}};
@@ -98,7 +100,7 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
  async function run(path:string,body:R,done?:()=>void){setBusy(true);setFormError('');try{const r=await post(path,body);toast.success(r.message||'Registrado.');done?.();await refresh();onChanged?.()}catch(e){setFormError((e as Error).message);toast.error((e as Error).message)}finally{setBusy(false)}}
  const simple=(path:string,s:R)=>run(path,{operationKey:crypto.randomUUID(),stepId:s.id});
  async function submit(e:FormEvent){e.preventDefault();if(!action)return;const f=form,k=action.key,s=action.step;
-  if(action.kind==='note'){if(!f.stepId){setFormError('Escolha a etapa do apontamento.');return}await run('ops/note',noteBody(f,k),()=>setAction(null))}
+  if(action.kind==='note'){if(!f.stepId){setFormError('Escolha a etapa do apontamento.');return}await run('ops/note',noteBody(f,k),()=>{draft.current=null;setAction(null)})}
   if(action.kind==='impact')await run('ops/impact/finish',{operationKey:k,id:f.impactId||action.item!.id,resolution:f.resolution||null},()=>setAction(null));
   if(action.kind==='pause')await run('ops/pause',{operationKey:k,stepId:s!.id,reason:f.reason},()=>setAction(null));
   if(action.kind==='finish')await run('ops/finish',{operationKey:k,stepId:s!.id,resolution:f.resolution},()=>setAction(null));
@@ -127,9 +129,11 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
  const finishImpact=(id?:string)=>{const t=finishTarget(pauseImpacts,id);if(t)open('impact',undefined,t.item,{impactId:t.item.id},t.pick)};
  const impactItem=action?.kind==='impact'?pauseImpacts.find(o=>o.id===form.impactId)??action.item:undefined;
  const quick=phone&&action?.kind==='note';
+ // Fechar sem salvar (Esc, alça, toque fora, Fechar, Voltar): o apontamento com texto vira rascunho, nunca some calado.
+ const close=()=>{if(action?.kind==='note')draft.current=noteDraft(form);setAction(null)};
  // Apontar e Impacto funcionam sem etapa escolhida: o campo Etapa vem com a escolhida, a ativa ou a primeira não iniciada.
  const acts:OsActs={canExecute:!!can.execute,canPlan:!!can.plan,busy,osPaused,orderClosed:['concluida','cancelada'].includes(order.status),
-  onNote:kind=>open('note',undefined,undefined,{kind,stepId:noteStep(steps,sel?.id??null)}),
+  onNote:kind=>open('note',undefined,undefined,resumeNote({kind,stepId:noteStep(steps,sel?.id??null)},draft.current)),
   onStart:()=>{if(sel)void simple('ops/start',sel)},onPause:()=>{if(sel)open('pause',sel)},onResume:()=>{if(sel)void simple('ops/resume',sel)},
   onFinish:()=>{if(sel)open('finish',sel)},onDispense:()=>{if(sel)open('dispense',sel)},onFinishImpact:finishImpact};
  return <>
@@ -191,12 +195,12 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
   </aside>
   <MobileBar step={sel} index={sel?steps.indexOf(sel):0} marker={selMarker??null} free={!!free} acts={acts} pauseImpacts={pauseImpacts} startBlocked={blockers}/>
 
-  <NoteSheet open={quick} onClose={()=>{if(!busy)setAction(null)}} eyebrow={<><Clock size={16}/> {osLabel(order.number)}</>} title="Registrar apontamento">
+  <NoteSheet open={quick} onClose={()=>{if(!busy)close()}} eyebrow={<><Clock size={16}/> {osLabel(order.number)}</>} title="Registrar apontamento">
    {quick&&<form onSubmit={submit} className="os-quick-form"><NoteFields compact form={form} setForm={setForm} steps={steps} categories={categories} askPause={askPause}/>
     {formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}
     <div className="os-quick-foot"><Button type="submit" className="primary-action os-quick-save" disabled={busy}>{busy?<LoaderCircle className="animate-spin" size={16}/>:null} Salvar</Button></div></form>}
   </NoteSheet>
-  <Dialog open={!!action&&!quick} onOpenChange={v=>{if(!busy&&!v)setAction(null)}}><DialogContent className="n-dialog os-dialog"><DialogHeader><div className="modal-eyebrow"><Clock size={16}/> {osLabel(order.number)}{action?.step?` · ${action.step.plan.name}`:impactItem?` · ${impactItem.category_name||'Impacto'}`:''}</div><DialogTitle>{{note:'Registrar apontamento',pause:'Pausar etapa',finish:'Finalizar etapa',impact:'Finalizar impacto',resolve:action?.item?.kind==='impacto'?'Registrar solução do impacto':'Registrar resolução',dispense:'Dispensar etapa',cancel:'Cancelar OS'}[action?.kind||'note']}</DialogTitle><DialogDescription>{action?.kind==='cancel'?(order.status==='em_andamento'?'A OS já começou: as etapas abertas serão encerradas agora como canceladas, os períodos de trabalho ficam registrados e os equipamentos são liberados. Não pode ser desfeito.':'A OS deixa de valer e as reservas de equipamento são liberadas. Não pode ser desfeito.'):action?.kind==='finish'?'Registra o término real agora. Etapa bloqueada só termina informando como o impedimento foi resolvido.':action?.kind==='dispense'?'A etapa não será executada. Dependentes deixam de esperar por ela e as reservas dela são liberadas.':action?.kind==='impact'?'O fim do impacto fica registrado com a hora atual. Se for o último impacto que pausa a OS, as etapas pausadas por ele são retomadas.':action?.kind==='resolve'?(action.item?.kind==='impacto'?'A solução e o fim do impacto ficam registrados no apontamento.':'A resolução fica registrada. Retomar a etapa é uma ação separada.'):'O registro fica ligado à etapa e não pode ser apagado.'}</DialogDescription></DialogHeader>
+  <Dialog open={!!action&&!quick} onOpenChange={v=>{if(!busy&&!v)close()}}><DialogContent className="n-dialog os-dialog"><DialogHeader><div className="modal-eyebrow"><Clock size={16}/> {osLabel(order.number)}{action?.step?` · ${action.step.plan.name}`:impactItem?` · ${impactItem.category_name||'Impacto'}`:''}</div><DialogTitle>{{note:'Registrar apontamento',pause:'Pausar etapa',finish:'Finalizar etapa',impact:'Finalizar impacto',resolve:action?.item?.kind==='impacto'?'Registrar solução do impacto':'Registrar resolução',dispense:'Dispensar etapa',cancel:'Cancelar OS'}[action?.kind||'note']}</DialogTitle><DialogDescription>{action?.kind==='cancel'?(order.status==='em_andamento'?'A OS já começou: as etapas abertas serão encerradas agora como canceladas, os períodos de trabalho ficam registrados e os equipamentos são liberados. Não pode ser desfeito.':'A OS deixa de valer e as reservas de equipamento são liberadas. Não pode ser desfeito.'):action?.kind==='finish'?'Registra o término real agora. Etapa bloqueada só termina informando como o impedimento foi resolvido.':action?.kind==='dispense'?'A etapa não será executada. Dependentes deixam de esperar por ela e as reservas dela são liberadas.':action?.kind==='impact'?'O fim do impacto fica registrado com a hora atual. Se for o último impacto que pausa a OS, as etapas pausadas por ele são retomadas.':action?.kind==='resolve'?(action.item?.kind==='impacto'?'A solução e o fim do impacto ficam registrados no apontamento.':'A resolução fica registrada. Retomar a etapa é uma ação separada.'):'O registro fica ligado à etapa e não pode ser apagado.'}</DialogDescription></DialogHeader>
    {action&&<form onSubmit={submit}>{action.kind==='note'?<NoteFields form={form} setForm={setForm} steps={steps} categories={categories} askPause={askPause}/>:<div className="form-grid">
     {(action.kind==='pause'||action.kind==='dispense'||action.kind==='cancel')&&<Field label={action.kind==='pause'?'Justificativa da pausa *':action.kind==='cancel'?'Justificativa do cancelamento *':'Motivo da dispensa *'} wide><Textarea required maxLength={1200} value={form.reason} onChange={e=>setForm(f=>({...f,reason:e.target.value}))}/></Field>}
     {action.kind==='resolve'&&openImpact(action.item!)&&<Field label="Fim do impacto (Brasília) *" hint="Pode ser anterior ao registro."><Input required type="datetime-local" value={form.impactEnd} onChange={e=>setForm(f=>({...f,impactEnd:e.target.value}))}/></Field>}
@@ -204,7 +208,7 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
     {action.kind==='impact'&&action.pick&&<Field label="Impacto *" wide><Choice value={form.impactId} onChange={v=>setForm(f=>({...f,impactId:v}))} options={impactOptions(pauseImpacts,now)}/></Field>}
     {action.kind==='impact'&&<Field label="Solução (opcional)" wide><Textarea maxLength={1200} value={form.resolution} onChange={e=>setForm(f=>({...f,resolution:e.target.value}))}/></Field>}
     {action.kind==='finish'&&action.step!.status!=='bloqueada'&&!openBlocks(action.step!).length&&<p className="wide notice"><CheckCircle2 size={16}/> Término registrado com o horário do servidor no momento da confirmação.</p>}
-   </div>}{formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}<div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setAction(null)} disabled={busy}>Voltar</Button><Button type="submit" className="primary-action" disabled={busy}>{busy?<LoaderCircle className="animate-spin" size={16}/>:null} Confirmar</Button></div></form>}
+   </div>}{formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}<div className="modal-footer"><Button type="button" variant="outline" onClick={close} disabled={busy}>Voltar</Button><Button type="submit" className="primary-action" disabled={busy}>{busy?<LoaderCircle className="animate-spin" size={16}/>:null} Confirmar</Button></div></form>}
   </DialogContent></Dialog>
   {checklist&&<ChecklistFill instanceId={checklist} data={data} steps={steps} can={can.execute} tags={tags} onClose={()=>{setChecklist(null);void refresh()}} onSaved={refresh}/>}
  </>;

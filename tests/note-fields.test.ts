@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {NoteFields,noteStep,noteBody,dragCloses} from '../app/note-fields';
+import {NoteFields,noteStep,noteBody,dragCloses,noteDraft,resumeNote} from '../app/note-fields';
 import type {R} from '../app/kit';
 
 const st=(id:string,status:string,name=id):R=>({id,status,plan:{name}});
@@ -129,4 +129,42 @@ test('dragCloses: arrastar a alça mais de 80 px para baixo fecha o formulário 
  assert.equal(dragCloses(80),false);
  assert.equal(dragCloses(81),true);
  assert.equal(dragCloses(-200),false);
+});
+
+/** Posição de cada rótulo no texto renderizado (ordem dos campos na tela). */
+const order=(t:string,labels:string[])=>labels.map(l=>{const i=t.indexOf(l);assert.ok(i>=0,`falta ${l}`);return i;});
+const ascending=(xs:number[])=>xs.every((x,i)=>i===0||xs[i-1]<x);
+
+test('NoteFields compacto: Descrição logo depois de Etapa (fica à vista acima do Salvar ao abrir)',()=>{
+ assert.ok(ascending(order(render(base,true,true),['Tipo *','Etapa *','Descrição *','Categoria (opcional)','Quando ocorreu (Brasília)'])),'ocorrência');
+ const imp={...base,kind:'impacto'};
+ assert.ok(ascending(order(render(imp,true,true),['Tipo *','Etapa *','Descrição *','Este impacto pausa a OS? *','Categoria','Quando ocorreu (Brasília)','Fim do impacto (Brasília)'])),'impacto');
+});
+
+test('NoteFields fora do compacto: Descrição continua por último',()=>{
+ assert.ok(ascending(order(render(base,true,false),['Tipo *','Etapa *','Categoria','Quando ocorreu (Brasília)','Descrição *'])),'ocorrência');
+ assert.ok(ascending(order(render({...base,kind:'impacto'},true,false),['Este impacto pausa a OS? *','Fim do impacto (Brasília)','Descrição *'])),'impacto');
+});
+
+test('noteDraft: fechar sem salvar guarda o formulário quando a Descrição tem texto; sem texto, não há rascunho',()=>{
+ const typed={...base,description:'Guindaste parado esperando o cliente',categoryId:'k2'};
+ assert.deepEqual(noteDraft(typed),typed);
+ assert.equal(noteDraft(base),null);
+ assert.equal(noteDraft({...base,description:'   \n '}),null,'só espaços não é rascunho');
+ assert.equal(noteDraft({...base,description:undefined}),null);
+});
+
+test('resumeNote: sem rascunho, o formulário novo; com rascunho, ele volta com o tipo do botão tocado',()=>{
+ const fresh={kind:'ocorrencia',stepId:'c'};
+ assert.deepEqual(resumeNote(fresh,null),fresh);
+ const draft={...base,stepId:'e',categoryId:'k2',description:'Texto digitado',occurredAt:'2026-12-08T09:15'};
+ assert.deepEqual(resumeNote(fresh,draft),draft,'mesmo tipo: tudo como ficou (etapa, categoria, hora e texto)');
+ const asImpact=resumeNote({kind:'impacto',stepId:'c'},{...draft,pausesOs:false});
+ assert.equal(asImpact.kind,'impacto');
+ assert.equal(asImpact.description,'Texto digitado','o texto nunca se perde');
+ assert.equal(asImpact.stepId,'e');
+ assert.equal(asImpact.categoryId,'','trocar o tipo limpa a categoria, como no campo Tipo');
+ assert.equal(asImpact.pausesOs,false);
+ assert.equal(resumeNote({kind:'ocorrencia',stepId:'c'},{...draft,kind:'impacto',pausesOs:true}).pausesOs,false);
+ assert.equal(resumeNote(fresh,{...draft,stepId:''}).stepId,'c','rascunho sem etapa recebe a do formulário novo');
 });

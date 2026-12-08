@@ -8,7 +8,10 @@
 //  - a pílula do contador (.stl-count) não cobre o nome nem o texto do marcador (.stl-copy);
 //  - abaixo de 760 px, todo botão visível da linha do tempo, da barra fixa ([data-os-bar]), do aviso de OS pausada
 //    (.os-paused) e do "Trocar OS" (.os-switch) tem 44 × 44 px;
-//  - com a página rolada até o fim, o último elemento do conteúdo não fica embaixo da barra fixa.
+//  - com a página rolada até o fim, o último elemento do conteúdo não fica embaixo da barra fixa;
+//  - abaixo de 760 px, numa tela baixa da mesma largura (320 × 568, 360 × 640, 390 × 664, 414 × 736), o primeiro
+//    botão da barra abre o formulário rápido com o foco na Descrição e ela (rótulo e campo) inteira à vista entre a
+//    alça e o Salvar fixo.
 // Grava report.json em --out e sai com código 1 se alguma checagem falhar.
 const fs=require('node:fs');
 const path=require('node:path');
@@ -55,6 +58,34 @@ function inspect(){
  return out;
 }
 
+/** Altura da tela baixa de cada largura de celular (outras larguras: 16:9). */
+const SHORT={320:568,360:640,390:664,414:736};
+/** Formulário rápido aberto pela barra fixa: a Descrição (onde cai o foco) aparece inteira acima do Salvar. */
+async function quickForm(page,width){
+ const name='formulário rápido: Descrição à vista acima do Salvar';
+ const btn=page.locator('[data-os-bar] .os-bar-acts button').first();
+ if(!await btn.isVisible().catch(()=>false))return {name,ok:true,detail:'sem barra fixa nesta tela'};
+ const height=SHORT[width]||Math.round(width*16/9);
+ await page.setViewportSize({width,height});
+ try{
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await btn.click();
+  await page.waitForSelector('.os-quick');
+  await page.waitForTimeout(800);// animação de abertura (500 ms) e rolagem até o campo em foco
+  const m=await page.evaluate(()=>{
+   const q=document.querySelector('.os-quick'),t=q.querySelector('textarea'),f=t.closest('.n-field').getBoundingClientRect();
+   return {focus:document.activeElement===t,top:Math.round(f.top),bottom:Math.round(f.bottom),
+    grip:Math.round(q.querySelector('.os-quick-grip').getBoundingClientRect().bottom),foot:Math.round(q.querySelector('.os-quick-foot').getBoundingClientRect().top)};
+  });
+  return {name,ok:m.focus&&m.top>=m.grip-1&&m.bottom<=m.foot+1,
+   detail:`${width}×${height}: Descrição de ${m.top} a ${m.bottom}; alça termina em ${m.grip}; Salvar começa em ${m.foot}${m.focus?'':'; foco fora da Descrição'}`};
+ }finally{
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.os-quick',{state:'detached'}).catch(()=>{});
+  await page.setViewportSize({width,height:844});
+ }
+}
+
 (async()=>{
  const o=args();
  fs.mkdirSync(o.out,{recursive:true});
@@ -89,6 +120,7 @@ function inspect(){
      await page.waitForTimeout(400);
      await page.screenshot({path:png,fullPage:true});
      checks=await page.evaluate(inspect);
+     if(width<760)checks.push(await quickForm(page,width).catch(e=>({name:'formulário rápido: Descrição à vista acima do Salvar',ok:false,detail:e.message.split('\n')[0]})));
     }catch(e){
      await page.screenshot({path:png,fullPage:true}).catch(()=>{});
      const text=await page.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,300)).catch(()=>'');

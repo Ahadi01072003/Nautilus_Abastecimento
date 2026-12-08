@@ -947,10 +947,15 @@ body{font-family:var(--f-body)}
 .os-bar-menu [role=menuitem][data-highlighted]{background:color-mix(in srgb,var(--line) 55%,transparent)}
 .os-bar-menu [role=menuitem][data-disabled]{opacity:.45;pointer-events:none}
 /* Formulário rápido (bottom sheet): alça, campos numa coluna com toques de 44 px e Salvar na largura toda. */
-.os-quick{max-height:92dvh;overflow-y:auto;gap:0!important;border-radius:14px 14px 0 0;padding:0 16px calc(12px + env(safe-area-inset-bottom))}
+.os-quick{max-height:92dvh;overflow-y:auto;gap:0!important;border-radius:14px 14px 0 0;padding:0 16px calc(12px + env(safe-area-inset-bottom));
+ /* o campo em foco rola para a vista descontando a alça presa no topo e o Salvar preso embaixo */
+ scroll-padding:52px 0 calc(84px + env(safe-area-inset-bottom))}
 /* Filhos sem encolher (a coluna flex do Sheet encolheria a alça); a alça fica presa no topo ao rolar. */
 .os-quick>*{flex-shrink:0}
-.os-quick-grip{display:grid;place-items:center;height:44px;margin:0 -16px;position:sticky;top:0;z-index:1;background:var(--background,#fff);touch-action:none;cursor:grab}
+.os-quick-top{position:sticky;top:0;z-index:1;margin:0 -16px;background:var(--background,#fff)}
+.os-quick-grip{display:grid;place-items:center;height:44px;touch-action:none;cursor:grab}
+.os-quick-close{position:absolute;top:0;right:4px;display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:8px;background:none;color:var(--ink-2);cursor:pointer}
+.os-quick-close:focus-visible{outline:2px solid var(--ring,#1fc7b6);outline-offset:-2px}
 .os-quick-grip span{width:44px;height:5px;border-radius:3px;background:#c9d2d5}
 .os-quick-head{display:grid;gap:4px;padding-bottom:12px}
 .os-quick-head [data-slot=sheet-title]{font-size:1.15rem;color:var(--ink)}
