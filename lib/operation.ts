@@ -160,6 +160,11 @@ export async function checkClosure(tx:Executor,a:Member,wo:Row){
  const steps=await tx.all('SELECT status,actual_end FROM os_steps WHERE work_order_id=?',wo.id);
  if(!steps.length||steps.some(s=>!['concluida','dispensada'].includes(s.status)))return null;
  if(await tx.first('SELECT 1 FROM step_intervals i JOIN os_steps s ON s.id=i.os_step_id WHERE s.work_order_id=? AND i.end_at IS NULL',wo.id))return null;
+ // Etapas encerradas (as pausadas por impacto foram finalizadas ou dispensadas): o impacto que pausa a OS ainda
+ // aberto termina agora, com a OS. Só os abertos: repetir o encerramento não muda nada. Os demais seguem como estão.
+ const t=now();
+ await tx.run("UPDATE occurrences SET status='resolvido',resolved_at=?,resolved_by=?,resolved_by_name=?,resolution=?,impact_end=? WHERE work_order_id=? AND pauses_os=1 AND status='aberto'",
+  t,a.id,a.name,'Etapas encerradas: impacto finalizado com a OS.',t,wo.id);
  const pending=await tx.all("SELECT r.id,v.title FROM checklist_requirements r JOIN checklist_versions v ON v.id=r.version_id WHERE r.work_order_id=? AND r.mandatory=1 AND r.waived_at IS NULL AND NOT EXISTS (SELECT 1 FROM checklist_instances i WHERE i.requirement_id=r.id AND i.status='concluido')",wo.id);
  const physicalEnd=steps.map(s=>s.actual_end).filter(Boolean).sort().pop()||null;
  if(pending.length){

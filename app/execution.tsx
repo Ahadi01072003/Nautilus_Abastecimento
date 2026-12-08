@@ -19,7 +19,7 @@ import OsRuler,{effective} from './os-ruler';
 import StepTimeline,{type TimelineStep} from './step-timeline';
 import {markerOf,freeMarkers,type Marker} from '@/lib/step-marker';
 import {Digits,hms} from './ops-board';
-import {ActionStrip,PauseBanner,pausingImpacts,impactEventLabel,type OsActs} from './os-actions';
+import {ActionStrip,PauseBanner,pausingImpacts,impactEventLabel,finishedImpactText,type OsActs} from './os-actions';
 import {NoteFields,noteStep,noteBody} from './note-fields';
 
 const MIN=60000;
@@ -88,7 +88,7 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
  async function run(path:string,body:R,done?:()=>void){setBusy(true);setFormError('');try{const r=await post(path,body);toast.success(r.message||'Registrado.');done?.();await refresh();onChanged?.()}catch(e){setFormError((e as Error).message);toast.error((e as Error).message)}finally{setBusy(false)}}
  const simple=(path:string,s:R)=>run(path,{operationKey:crypto.randomUUID(),stepId:s.id});
  async function submit(e:FormEvent){e.preventDefault();if(!action)return;const f=form,k=action.key,s=action.step;
-  if(action.kind==='note'){if(!f.stepId){setFormError('Escolha a etapa do apontamento.');return}await run('ops/note',noteBody(f,askPause,k),()=>setAction(null))}
+  if(action.kind==='note'){if(!f.stepId){setFormError('Escolha a etapa do apontamento.');return}await run('ops/note',noteBody(f,k),()=>setAction(null))}
   if(action.kind==='impact')await run('ops/impact/finish',{operationKey:k,id:action.item!.id,resolution:f.resolution||null},()=>setAction(null));
   if(action.kind==='pause')await run('ops/pause',{operationKey:k,stepId:s!.id,reason:f.reason},()=>setAction(null));
   if(action.kind==='finish')await run('ops/finish',{operationKey:k,stepId:s!.id,resolution:f.resolution},()=>setAction(null));
@@ -146,9 +146,9 @@ export default function OrderExecution({orderId,onChanged}:{orderId:string,onCha
    <ul className="eu-list">{(data.realizedUses as R[]).map((u,i)=><li key={i}><div className="eu-line"><b>{u.tag}</b><span>{fmt(u.start)} → {fmt(u.end)}</span><span className="eu-dur">{Number(u.hours).toLocaleString('pt-BR')} h</span>{u.recoverable?<Badge tone="info">Recobrável</Badge>:<Badge>Não recobrável</Badge>}</div></li>)}</ul></section>:null}
   <EquipmentUses orderId={orderId} refreshKey={Date.parse(data.serverNow)} onChanged={()=>void refresh()}/>
   <Tabs defaultValue="notes"><TabsList className="n-tabs"><TabsTrigger value="notes">Apontamentos{sel?` · ${sel.plan.name}`:''}</TabsTrigger><TabsTrigger value="checklists">Checklists</TabsTrigger><TabsTrigger value="history">Histórico</TabsTrigger></TabsList>
-   <TabsContent value="notes"><section className="n-panel">{occ.length?<ul className="occ-list">{occ.map(o=>{const pauses=Number(o.pauses_os)===1;return <li key={o.id} className={(o.blocking||pauses)&&o.status==='aberto'?'open':''}><div><Badge tone={o.blocking?'danger':o.kind==='impacto'?'warning':'info'}>{kindNames[o.kind]}{o.kind==='impacto'&&o.blocking?' com bloqueio':''}</Badge>{pauses&&<Badge tone="warning">Pausa a OS</Badge>}{openImpact(o)&&<Badge tone="warning">Em aberto</Badge>}{o.category_name&&<Badge>{o.category_name}</Badge>}{o.late?<Badge tone="warning">Registro tardio</Badge>:null}{o.impediment_id&&<Badge tone="danger">NC crítica</Badge>}<b>{o.description}</b></div>
+   <TabsContent value="notes"><section className="n-panel">{occ.length?<ul className="occ-list">{occ.map(o=>{const pauses=Number(o.pauses_os)===1;return <li key={o.id} className={(o.blocking||pauses)&&o.status==='aberto'?'open':''}><div><Badge tone={o.blocking?'danger':o.kind==='impacto'?'warning':'info'}>{kindNames[o.kind]}{o.kind==='impacto'&&o.blocking?' com bloqueio':''}</Badge>{pauses&&(o.status==='aberto'?<Badge tone="warning">Pausa a OS</Badge>:<Badge>Pausou a OS</Badge>)}{openImpact(o)&&<Badge tone="warning">Em aberto</Badge>}{o.category_name&&<Badge>{o.category_name}</Badge>}{o.late?<Badge tone="warning">Registro tardio</Badge>:null}{o.impediment_id&&<Badge tone="danger">NC crítica</Badge>}<b>{o.description}</b></div>
      <small>{!sel&&<>Etapa “{name(o.os_step_id)}” · </>}Ocorrido {fmt(o.occurred_at)} · registrado {fmt(o.registered_at)} por {o.author_name}{o.severity?` · severidade ${({baixa:'baixa',media:'média',alta:'alta'} as Record<string,string>)[o.severity]||o.severity}`:''}{o.impact_start?` · impacto ${fmt(o.impact_start)} → ${o.impact_end?fmt(o.impact_end):'em aberto'}`:''}</small>
-     {o.status==='resolvido'?<small className="positive">{o.resolution?<>Resolvido por {o.resolved_by_name} em {fmt(o.resolved_at)}: {o.resolution}</>:<>Encerrado no registro por {o.resolved_by_name}</>}</small>:pauses&&can.execute?<button className="text-action" onClick={()=>finishImpact(o.id)}>Finalizar impacto</button>
+     {o.status==='resolvido'?<small className="positive">{pauses?finishedImpactText(o):o.resolution?<>Resolvido por {o.resolved_by_name} em {fmt(o.resolved_at)}: {o.resolution}</>:<>Encerrado no registro por {o.resolved_by_name}</>}</small>:pauses&&can.execute?<button className="text-action" onClick={()=>finishImpact(o.id)}>Finalizar impacto</button>
       :(o.blocking||o.kind==='impacto')&&can.execute?<button className="text-action" onClick={()=>open('resolve',undefined,o)}>{o.kind==='impacto'?'Registrar solução':'Registrar resolução'}</button>:null}</li>})}</ul>
      :<Empty icon={MessageSquarePlus} title={sel?'Nenhuma ocorrência registrada nesta etapa':'Nenhum apontamento registrado'} description="Ocorrências não alteram o estado. Um impacto pode pausar a OS inteira: o tempo efetivo para e o prazo continua correndo."/>}</section></TabsContent>
    <TabsContent value="checklists"><Checklists data={data} steps={steps} can={can.execute} onOpen={setChecklist} onRefresh={refresh} complementary={complementary} setComplementary={setComplementary} tags={tags}/></TabsContent>

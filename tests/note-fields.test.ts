@@ -50,6 +50,14 @@ test('NoteFields: impacto que pode pausar pergunta; com Não, categoria opcional
  assert.ok(!/bloqueia/i.test(t));
 });
 
+test('NoteFields: com o Sim já respondido, a pergunta fica mesmo se a OS deixou de ter o que pausar',()=>{
+ // A tela atualiza a cada 20 s: se a única etapa em execução parou com o diálogo aberto, o Sim não some em silêncio.
+ const t=render({...base,kind:'impacto',pausesOs:true},false);
+ assert.ok(t.includes('Este impacto pausa a OS? *'));
+ assert.ok(t.includes('Categoria *'));
+ assert.ok(!t.includes('Fim do impacto'));
+});
+
 test('NoteFields: impacto que pausa exige categoria, some o fim e explica a pausa',()=>{
  const t=render({...base,kind:'impacto',pausesOs:true},true);
  assert.ok(t.includes('Categoria *'));
@@ -58,22 +66,28 @@ test('NoteFields: impacto que pausa exige categoria, some o fim e explica a paus
 });
 
 test('noteBody: ocorrência vai para a etapa do campo, sem blocking e sem pausar',()=>{
- const b=noteBody({...base,description:'Chuva forte',categoryId:'k2'},true,'op-1');
+ const b=noteBody({...base,description:'Chuva forte',categoryId:'k2'},'op-1');
  assert.deepEqual(b,{operationKey:'op-1',stepId:'b',kind:'ocorrencia',categoryId:'k2',description:'Chuva forte',occurredAt:'2026-12-08T13:42:00.000Z',impactEnd:null,pausesOs:false});
  assert.ok(!('blocking' in b));
 });
 
 test('noteBody: impacto que pausa manda pausesOs e nunca o fim',()=>{
- const b=noteBody({...base,kind:'impacto',categoryId:'k1',description:'Sem tubos',pausesOs:true,impactEnd:'2026-12-08T11:00'},true,'op-2');
+ const b=noteBody({...base,kind:'impacto',categoryId:'k1',description:'Sem tubos',pausesOs:true,impactEnd:'2026-12-08T11:00'},'op-2');
  assert.equal(b.pausesOs,true);
  assert.equal(b.impactEnd,null);
  assert.equal(b.categoryId,'k1');
  assert.ok(!('blocking' in b));
 });
 
-test('noteBody: impacto que não pausa manda o fim informado; sem a pergunta, nunca pausa',()=>{
- assert.equal(noteBody({...base,kind:'impacto',impactEnd:'2026-12-08T11:00'},true,'k').impactEnd,'2026-12-08T14:00:00.000Z');
- assert.equal(noteBody({...base,kind:'impacto',pausesOs:true},false,'k').pausesOs,false,'a pergunta não apareceu: o impacto só registra');
- assert.equal(noteBody({...base,pausesOs:true},true,'k').pausesOs,false,'ocorrência nunca pausa');
- assert.equal(noteBody({...base,categoryId:''},true,'k').categoryId,null);
+test('noteBody: impacto que não pausa manda o fim informado; ocorrência nunca pausa',()=>{
+ assert.equal(noteBody({...base,kind:'impacto',impactEnd:'2026-12-08T11:00'},'k').impactEnd,'2026-12-08T14:00:00.000Z');
+ assert.equal(noteBody({...base,kind:'impacto'},'k').pausesOs,false);
+ assert.equal(noteBody({...base,pausesOs:true},'k').pausesOs,false,'ocorrência nunca pausa');
+ assert.equal(noteBody({...base,categoryId:''},'k').categoryId,null);
+});
+
+test('noteBody: o Sim respondido nunca é descartado (o servidor recusa com a mensagem se não houver o que pausar)',()=>{
+ const b=noteBody({...base,kind:'impacto',categoryId:'k1',pausesOs:true,impactEnd:'2026-12-08T11:00'},'k');
+ assert.equal(b.pausesOs,true);
+ assert.equal(b.impactEnd,null);
 });

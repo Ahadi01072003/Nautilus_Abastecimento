@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement,type ReactNode} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {ActionStrip,PauseBanner,pausingImpacts,pauseSince,impactEventLabel,type OsActs} from '../app/os-actions';
+import {ActionStrip,PauseBanner,pausingImpacts,pauseSince,impactEventLabel,finishedImpactText,type OsActs} from '../app/os-actions';
 import type {R} from '../app/kit';
 import type {Marker} from '../lib/step-marker';
 
@@ -115,6 +115,12 @@ test('impactEventLabel: pausa e retomada do impacto têm nome próprio no histó
  assert.equal(impactEventLabel({kind:'pausa',detail:{reason:'Almoço'}}),null);
  assert.equal(impactEventLabel({kind:'retomada',detail:null}),null);
  assert.equal(impactEventLabel({kind:'inicio',detail:{impact:'o1'}}),null);
+});
+
+test('finishedImpactText: impacto que pausa finalizado diz quem e quando, com a solução se houver',()=>{
+ const o={pauses_os:1,status:'resolvido',resolved_by_name:'Ana',resolved_at:'2026-12-08T15:29:00.000Z'};
+ assert.equal(finishedImpactText({...o,resolution:null}),'Finalizado por Ana em 08/12/2026 12:29');
+ assert.equal(finishedImpactText({...o,resolution:'Peça chegou'}),'Finalizado por Ana em 08/12/2026 12:29: Peça chegou');
 });
 
 const banner=(impacts:R[],canExecute=true,now?:number)=>renderToStaticMarkup(createElement(PauseBanner,{impacts,canExecute,onFinish:noop,now}));

@@ -5,7 +5,7 @@
 import type {ReactNode} from 'react';
 import {AlertTriangle,MessageSquarePlus,Pause,PauseCircle,Play,RotateCcw,Square,Zap} from 'lucide-react';
 import type {Marker} from '@/lib/step-marker';
-import type {R} from './kit';
+import {fmt,type R} from './kit';
 
 /** Ações da OS aberta, para a faixa (tablet e computador) e para a barra fixa do celular.
  * `orderClosed` vale para OS concluída ou cancelada. `onFinishImpact` sem id finaliza o impacto mais antigo. */
@@ -41,6 +41,12 @@ export function pauseSince(start:string,now?:number):string{
 export function impactEventLabel(e:R):string|null{
  if(!e.detail?.impact)return null;
  return e.kind==='pausa'?'Pausada por impacto':e.kind==='retomada'?'Retomada ao finalizar o impacto':null;
+}
+
+/** Linha do impacto que pausa a OS depois de finalizado: quem finalizou e quando, com a solução só se houver
+ * (finalizar sem texto grava resolution null; no encerramento da OS vai o texto do sistema). */
+export function finishedImpactText(o:R):string{
+ return `Finalizado por ${o.resolved_by_name} em ${fmt(o.resolved_at)}${o.resolution?`: ${o.resolution}`:''}`;
 }
 
 /** Faixa "Apontando": etapa escolhida (index na ordem do fluxo, a partir de 0), texto do marcador e as ações.

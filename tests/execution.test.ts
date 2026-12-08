@@ -486,3 +486,25 @@ test('cancelar a OS encerra o impacto que pausa',async()=>{
  const c=(await db.first('SELECT cancelled_at FROM work_orders WHERE id=?',wo))!;
  assert.deepEqual([o.status,o.impact_end,o.resolved_at,o.resolution],['resolvido',c.cancelled_at,c.cancelled_at,'OS cancelada: Cliente desistiu']);
 });
+
+// Depois do teste de exportação (OS iniciada no dia 24).
+test('OS que encerra com impacto que pausa aberto: o impacto termina com a OS; o que não pausa segue aberto',async()=>{
+ const {wo,prep,insp,move}=await running(24);
+ const other=await ops('note',{stepId:insp.id,kind:'impacto',categoryId:catImpact,description:'Chuva fina, sem parar'});
+ const r=await pausing(prep.id);
+ assert.deepEqual(await statuses(wo),['pausada','pausada']);
+ // Finalizar etapa pausada por impacto é permitido; a Movimentação é dispensada pelo Planejamento e a OS encerra.
+ await ops('finish',{stepId:prep.id});await ops('finish',{stepId:insp.id});
+ const d=await operationMutate('ops/dispense',{stepId:move.id,reason:'Não será necessária'},planner) as Row;
+ assert.equal(d.closure,'encerramento_pendente');
+ const o=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.equal(o.status,'resolvido');assert.ok(o.impact_end);
+ assert.deepEqual([o.impact_end,o.resolved_by,o.resolved_by_name,o.resolution],[o.resolved_at,planner.id,planner.name,'Etapas encerradas: impacto finalizado com a OS.']);
+ assert.equal((await db.first('SELECT status FROM occurrences WHERE id=?',other.id))!.status,'aberto','impacto que não pausa segue em aberto');
+ // Encerramento definitivo depois (checklist pós-atividade): o impacto já finalizado não muda.
+ const pos=await fill(wo,'CK-POS',{'Área limpa?':{answer:'C'}});
+ assert.equal((await ops('checklist/complete',{instanceId:pos.id})).closure,'concluida');
+ const again=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.deepEqual([again.resolved_at,again.impact_end,again.resolved_by],[o.resolved_at,o.impact_end,o.resolved_by]);
+ assert.equal((await db.first('SELECT status FROM occurrences WHERE id=?',other.id))!.status,'aberto');
+});
