@@ -91,6 +91,23 @@ const stepEquipment=(tx:Executor,s:Row)=>tx.all(`SELECT r.equipment_id,e.tag,r.s
  (r.start_at::timestamptz <= now() OR r.start_at::timestamptz <= p.planned_start::timestamptz) used_now
  FROM reservations r JOIN equipment e ON e.id=r.equipment_id JOIN plan_steps p ON p.id=r.plan_step_id WHERE r.plan_step_id=? AND r.status<>'liberada'`,s.plan_step_id);
 const openBlocks=(tx:Executor,stepId:string)=>tx.all("SELECT * FROM occurrences WHERE os_step_id=? AND blocking=1 AND status='aberto'",stepId);
+/** Impactos que pausam a OS ainda abertos: enquanto houver um, nenhuma etapa da OS inicia nem retoma. */
+async function openPausingImpacts(tx:Executor,workOrderId:string):Promise<Row[]>{
+ return tx.all("SELECT * FROM occurrences WHERE work_order_id=? AND pauses_os=1 AND status='aberto' ORDER BY impact_start,id",workOrderId);
+}
+const PAUSED_BY_IMPACT='OS pausada por impacto: finalize o impacto para retomar.';
+
+/** Motivo que impede retomar a etapa (bloqueio aberto ou equipamento impedido), ou null se pode retomar. */
+async function resumeBlocker(tx:Executor,s:Row):Promise<string|null>{
+ const blocks=await openBlocks(tx,s.id);
+ if(blocks.length)return `Resolva antes ${blocks.length===1?'o bloqueio aberto':`os ${blocks.length} bloqueios abertos`} desta etapa.`;
+ for(const e of await stepEquipment(tx,s)){
+  await tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',e.equipment_id);
+  const imp=await tx.first('SELECT reason FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL LIMIT 1',e.equipment_id);
+  if(imp)return `Equipamento ${e.tag} continua bloqueado (${imp.reason}). Só a liberação técnica ou a substituição pelo Planejamento permitem retomar.`;
+ }
+ return null;
+}
 
 /** Equipamentos desta etapa que nenhuma outra etapa aberta da OS usa: o uso deles termina aqui. */
 const lastUseOf=async(tx:Executor,wo:Row,s:Row)=>(await tx.all(`SELECT DISTINCT r.equipment_id FROM reservations r WHERE r.plan_step_id=?
@@ -101,6 +118,29 @@ const lastUseOf=async(tx:Executor,wo:Row,s:Row)=>(await tx.all(`SELECT DISTINCT 
 async function interrupt(tx:Executor,s:Row,eventId:string,at:string){
  if(s.status==='em_execucao'){await closeInterval(tx,s.id,eventId,at);await openInterval(tx,s.id,'interrompido',eventId,at);}
  if(ACTIVE.includes(s.status))await tx.run("UPDATE os_steps SET status='bloqueada' WHERE id=?",s.id);
+}
+
+/** Finaliza agora um impacto que pausa a OS. Se era o último aberto, retoma as etapas que os impactos
+ * pausaram e que continuam pausadas; a etapa que uma regra de hoje impede de retomar fica pausada, com o motivo. */
+async function finishPausingImpact(tx:Executor,a:Actor,wo:Row,o:Row,resolution:string|null,t:string):Promise<{ok:true,message:string}>{
+ await tx.run("UPDATE occurrences SET status='resolvido',resolved_at=?,resolved_by=?,resolved_by_name=?,resolution=?,impact_end=? WHERE id=?",t,a.id,a.name,resolution,t,o.id);
+ const stillPaused=(await openPausingImpacts(tx,wo.id)).length>0;
+ const resumed:string[]=[],held:string[]=[],reasons:string[]=[];
+ if(!stillPaused){
+  // Pausada por impacto: o trecho aberto da etapa começou num evento de pausa por impacto.
+  const steps=await tx.all(`SELECT s.*,p.name FROM os_steps s JOIN plan_steps p ON p.id=s.plan_step_id JOIN step_intervals i ON i.os_step_id=s.id AND i.end_at IS NULL
+   JOIN execution_events e ON e.id=i.start_event_id WHERE s.work_order_id=? AND s.status='pausada' AND e.detail->>'impact' IS NOT NULL ORDER BY p.position FOR UPDATE OF s`,wo.id);
+  for(const s of steps){
+   const why=await resumeBlocker(tx,s);
+   if(why){held.push(s.step_key);reasons.push(`Etapa “${s.name}” continua pausada: ${why}`);continue;}
+   const ev=await event(tx,a,wo,s.id,'retomada',`impact-resume:${o.id}:${s.id}`,{impact:o.id},t);
+   await closeInterval(tx,s.id,ev,t);await openInterval(tx,s.id,'ativo',ev,t);
+   await tx.run("UPDATE os_steps SET status='em_execucao' WHERE id=?",s.id);
+   resumed.push(s.step_key);
+  }
+ }
+ await audit(tx,a,'Operação: impacto finalizado',wo.id,{number:wo.number,occurrence:o.id,impactEnd:t,resolution,resumed,held});
+ return {ok:true,message:stillPaused?'Impacto finalizado. A OS continua pausada por outro impacto.':[`Impacto finalizado. ${resumed.length} etapa(s) retomada(s).`,...reasons].join(' ')};
 }
 
 /** Encerra a OS quando todas as etapas aplicáveis e obrigações estão atendidas (uma única vez). */
@@ -180,7 +220,7 @@ export async function operationMutate(path:string,b:Row,member:Member){
  const a=await requireAny(member,['operacao']);
  const key=required(b.operationKey,'Identificador da operação',100);
  const repeated=async()=>(await db().first('SELECT 1 FROM execution_events WHERE operation_key=?',key))||(await db().first('SELECT 1 FROM occurrences WHERE operation_key=?',key))||(await db().first('SELECT 1 FROM checklist_instances WHERE operation_key=?',key));
- if(path!=='ops/checklist/answer'&&path!=='ops/checklist/complete'&&path!=='ops/resolve'&&await repeated())return {ok:true,repeated:true};
+ if(path!=='ops/checklist/answer'&&path!=='ops/checklist/complete'&&path!=='ops/resolve'&&path!=='ops/impact/finish'&&await repeated())return {ok:true,repeated:true};
  const t=now();
 
  if(path.startsWith('ops/checklist/'))return checklistMutate(path,b,a,key);
@@ -189,14 +229,27 @@ export async function operationMutate(path:string,b:Row,member:Member){
   return db().tx(async tx=>{
    const o=await tx.first('SELECT * FROM occurrences WHERE id=? FOR UPDATE',idOf(b.id,'Apontamento'));
    if(!o)throw new AppError('Apontamento não encontrado.',404);
-   await lockOrder(tx,a,o.work_order_id);
+   const wo=await lockOrder(tx,a,o.work_order_id);
    if(o.status==='resolvido')return {ok:true,repeated:true};
    const resolution=required(b.resolution,'Como foi resolvido',1200);
+   // Impacto que pausa a OS: a solução o finaliza agora (o fim informado não vale) e pode retomar as etapas.
+   if(o.pauses_os)return finishPausingImpact(tx,a,wo,o,resolution,t);
    // Impacto em aberto: a solução registra também quando ele terminou (agora ou antes).
    const impactEnd=o.kind==='impacto'&&!o.impact_end?impactEndOf(b.impactEnd,o.impact_start||o.occurred_at)||t:null;
    await tx.run("UPDATE occurrences SET status='resolvido',resolved_at=?,resolved_by=?,resolved_by_name=?,resolution=?,impact_end=coalesce(impact_end,?) WHERE id=?",t,a.id,a.name,resolution,impactEnd,o.id);
    await audit(tx,a,'Operação: apontamento resolvido',o.work_order_id,{occurrence:o.id,resolution,...(impactEnd?{impactEnd}:{})});
    return {ok:true,message:o.impediment_id?'Bloqueio local resolvido. O equipamento continua bloqueado até a liberação técnica.':o.blocking?'Bloqueio resolvido. Use “Retomar” quando a etapa puder continuar.':o.kind==='impacto'?'Solução do impacto registrada.':'Apontamento resolvido.'};
+  });
+ }
+
+ if(path==='ops/impact/finish'){
+  return db().tx(async tx=>{
+   const o=await tx.first('SELECT * FROM occurrences WHERE id=? FOR UPDATE',idOf(b.id,'Impacto'));
+   if(!o)throw new AppError('Impacto não encontrado.',404);
+   const wo=await lockOrder(tx,a,o.work_order_id);
+   if(o.status==='resolvido')return {ok:true,repeated:true};
+   if(o.kind!=='impacto'||!o.pauses_os)throw new AppError('Só o impacto que pausa a OS é finalizado aqui. Para os demais, registre a solução.',409);
+   return finishPausingImpact(tx,a,wo,o,text(b.resolution,1200)||null,t);
   });
  }
 
@@ -208,6 +261,7 @@ export async function operationMutate(path:string,b:Row,member:Member){
   const label=`Etapa “${s.name}”`;
 
   if(path==='ops/start'){
+   if((await openPausingImpacts(tx,wo.id)).length)throw new AppError(PAUSED_BY_IMPACT,409);
    if(s.status!=='nao_iniciada')throw new AppError(`${label} já foi iniciada ou encerrada. Atualize a tela.`,409);
    if(!['programada','em_andamento'].includes(wo.status))throw new AppError('Esta OS não aceita novos inícios.',409);
    const blockers=await startBlockers(tx,wo,s);
@@ -223,31 +277,49 @@ export async function operationMutate(path:string,b:Row,member:Member){
   if(path==='ops/block'||path==='ops/note'){
    const kind=path==='ops/block'?'bloqueio':b.kind;
    if(!['ocorrencia','impacto','bloqueio'].includes(kind))throw new AppError('Escolha o tipo de apontamento.');
+   // Impacto não bloqueia mais a etapa: a pergunta passou a ser se ele pausa a OS.
+   if(kind==='impacto'&&b.blocking===true)throw new AppError('Impacto não bloqueia mais a etapa: responda se ele pausa a OS.');
    // Bloqueio para a etapa. Impacto é registrado como o apontamento: o "quando ocorreu" é o início e
-   // o fim é opcional (sem fim, fica em aberto até alguém registrar a solução). Impacto marcado como
-   // "bloqueia" para a etapa igual ao bloqueio: exige categoria e termina só quando for resolvido.
-   const impactBlocks=kind==='impacto'&&b.blocking===true;
-   const blocking=kind==='bloqueio'||impactBlocks?1:0;
+   // o fim é opcional (sem fim, fica em aberto até alguém registrar a solução). Impacto que pausa a OS
+   // pausa todas as etapas em execução desde o "quando ocorreu" e termina só em "Finalizar impacto".
+   const pausesOs=kind==='impacto'&&b.pausesOs===true;
+   const blocking=kind==='bloqueio'?1:0;
    const description=required(b.description,blocking?'Justificativa do bloqueio':'Descrição',2000);
    const category=b.categoryId?await tx.first('SELECT * FROM occurrence_categories WHERE id=? AND active=1',idOf(b.categoryId,'Categoria')):null;
    if(b.categoryId&&!category)throw new AppError('Categoria inativa ou inexistente.');
    if(category&&category.kind!==kind)throw new AppError('A categoria escolhida é de outro tipo de apontamento.');
-   if(blocking&&!category)throw new AppError(impactBlocks?'Escolha a categoria do impacto que bloqueia.':'Escolha a categoria do bloqueio.');
-   if(impactBlocks&&b.impactEnd)throw new AppError('Impacto que bloqueia termina quando for resolvido: deixe o fim do impacto em branco.');
+   if(blocking&&!category)throw new AppError('Escolha a categoria do bloqueio.');
+   if(pausesOs&&!category)throw new AppError('Escolha a categoria do impacto que pausa a OS.');
+   if(pausesOs&&b.impactEnd)throw new AppError('Impacto que pausa a OS termina em "Finalizar impacto": deixe o fim em branco.');
    const occurred=instant(b.occurredAt,'Momento ocorrido')||t;
    if(Date.parse(occurred)>Date.now()+60000)throw new AppError('O momento ocorrido não pode estar no futuro.');
    if(blocking&&!['nao_iniciada','em_execucao','pausada','bloqueada'].includes(s.status))throw new AppError(`${label} já foi encerrada: não aceita bloqueio.`,409);
    const late=['concluida','dispensada'].includes(s.status)?1:0;
-   const impactEnd=kind==='impacto'&&!impactBlocks?impactEndOf(b.impactEnd,occurred):null;
+   // Etapas em execução da OS (com o início do trecho atual): são as que o impacto pausa.
+   const running=pausesOs?await tx.all(`SELECT s.id,s.step_key,i.start_at FROM os_steps s LEFT JOIN step_intervals i ON i.os_step_id=s.id AND i.end_at IS NULL
+    WHERE s.work_order_id=? AND s.status='em_execucao' FOR UPDATE OF s`,wo.id):[];
+   if(pausesOs){
+    // Sem etapa em execução, o impacto só se junta a uma pausa por impacto que já está aberta.
+    if(!running.length&&!(await openPausingImpacts(tx,wo.id)).length)throw new AppError('Nenhuma etapa em execução: o impacto não tem o que pausar.',409);
+    if(wo.status!=='em_andamento')throw new AppError('Esta OS não está em andamento: registre o impacto sem pausar a OS.',409);
+   }
+   const impactEnd=kind==='impacto'&&!pausesOs?impactEndOf(b.impactEnd,occurred):null;
    const oid=id();
-   await tx.run('INSERT INTO occurrences(id,work_order_id,os_step_id,kind,blocking,category_id,description,impact_start,impact_end,occurred_at,registered_at,late,author_id,author_name,operation_key,status,resolved_at,resolved_by,resolved_by_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    oid,wo.id,s.id,kind,blocking,category?.id||null,description,kind==='impacto'?occurred:null,impactEnd,occurred,t,late,a.id,a.name,key,impactEnd?'resolvido':'aberto',impactEnd?t:null,impactEnd?a.id:null,impactEnd?a.name:null);
+   await tx.run('INSERT INTO occurrences(id,work_order_id,os_step_id,kind,blocking,pauses_os,category_id,description,impact_start,impact_end,occurred_at,registered_at,late,author_id,author_name,operation_key,status,resolved_at,resolved_by,resolved_by_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    oid,wo.id,s.id,kind,blocking,pausesOs?1:0,category?.id||null,description,kind==='impacto'?occurred:null,impactEnd,occurred,t,late,a.id,a.name,key,impactEnd?'resolvido':'aberto',impactEnd?t:null,impactEnd?a.id:null,impactEnd?a.name:null);
    if(blocking){
     const ev=await event(tx,a,wo,s.id,'bloqueio','block:'+key,{occurrence:oid,category:category?.name});
     await interrupt(tx,s,ev,t);
    }
-   await audit(tx,a,`Operação: ${kind==='bloqueio'?'bloqueio registrado':impactBlocks?'impacto que bloqueia registrado':kind==='impacto'?'impacto registrado':'ocorrência registrada'}`,wo.id,{number:wo.number,step:s.step_key,occurrence:oid,late:!!late,...(kind==='impacto'?{impactEnd}:{})});
-   return {ok:true,id:oid,message:blocking?`${label} bloqueada. O tempo efetivo parou; o prazo continua correndo.`:kind==='impacto'&&!impactEnd?'Impacto registrado em aberto. Registre a solução quando ele terminar.':'Apontamento registrado.'};
+   for(const r of running){
+    // A pausa começa no "quando ocorreu" ou no início do trecho atual, o que for mais tarde: trecho fechado não muda.
+    const from=r.start_at&&Date.parse(r.start_at)>Date.parse(occurred)?r.start_at as string:occurred;
+    const ev=await event(tx,a,wo,r.id,'pausa',`impact-pause:${oid}:${r.id}`,{reason:`Impacto: ${category!.name}`,impact:oid},from);
+    await closeInterval(tx,r.id,ev,from);await openInterval(tx,r.id,'interrompido',ev,from);
+    await tx.run("UPDATE os_steps SET status='pausada' WHERE id=?",r.id);
+   }
+   await audit(tx,a,`Operação: ${kind==='bloqueio'?'bloqueio registrado':pausesOs?'impacto que pausa a OS registrado':kind==='impacto'?'impacto registrado':'ocorrência registrada'}`,wo.id,{number:wo.number,step:s.step_key,occurrence:oid,late:!!late,...(kind==='impacto'?{impactEnd}:{}),...(pausesOs?{paused:running.map(r=>r.step_key)}:{})});
+   return {ok:true,id:oid,message:blocking?`${label} bloqueada. O tempo efetivo parou; o prazo continua correndo.`:pausesOs?(running.length?`OS pausada por impacto: ${running.length} etapa(s) pausada(s).`:'Impacto registrado. A OS continua pausada.'):kind==='impacto'&&!impactEnd?'Impacto registrado em aberto. Registre a solução quando ele terminar.':'Apontamento registrado.'};
   }
 
   if(path==='ops/pause'){
@@ -261,14 +333,10 @@ export async function operationMutate(path:string,b:Row,member:Member){
   }
 
   if(path==='ops/resume'){
+   if((await openPausingImpacts(tx,wo.id)).length)throw new AppError(PAUSED_BY_IMPACT,409);
    if(!['pausada','bloqueada'].includes(s.status))throw new AppError(`${label} não está pausada nem bloqueada.`,409);
-   const blocks=await openBlocks(tx,s.id);
-   if(blocks.length)throw new AppError(`Resolva antes ${blocks.length===1?'o bloqueio aberto':`os ${blocks.length} bloqueios abertos`} desta etapa.`,409);
-   for(const e of await stepEquipment(tx,s)){
-    await tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',e.equipment_id);
-    const imp=await tx.first('SELECT reason FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL LIMIT 1',e.equipment_id);
-    if(imp)throw new AppError(`Equipamento ${e.tag} continua bloqueado (${imp.reason}). Só a liberação técnica ou a substituição pelo Planejamento permitem retomar.`,409);
-   }
+   const why=await resumeBlocker(tx,s);
+   if(why)throw new AppError(why,409);
    const ev=await event(tx,a,wo,s.id,'retomada',key);
    await closeInterval(tx,s.id,ev,t);await openInterval(tx,s.id,'ativo',ev,t);
    await tx.run("UPDATE os_steps SET status='em_execucao' WHERE id=?",s.id);

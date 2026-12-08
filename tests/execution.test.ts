@@ -162,34 +162,159 @@ test('bloqueios: dois bloqueios exigem duas resoluções; ocorrência e impacto 
  assert.equal((await db.first('SELECT late FROM occurrences WHERE id=?',late.id))!.late,1);
 });
 
-test('impacto que bloqueia: para a etapa como o bloqueio, exige categoria, fica em aberto até a solução',async()=>{
- // Dia antes de 21/02: o teste de exportação conta, nesse dia, as OS iniciadas que terminariam depois dele.
- const wo=await launch(3,'eq2');
+/** OS em andamento com Preparação e Inspeção em execução (nenhuma das duas depende de outra etapa). */
+async function running(day:number,eq='eq1'){
+ const wo=await launch(day,eq);
  const ck=await fill(wo,'CK-ATV',{'Área isolada?':{answer:'C'},'Risco de queda?':{answer:'C'}});await ops('checklist/complete',{instanceId:ck.id});
- const prep=await step(wo,'prep-0001');
- await ops('start',{stepId:prep.id});
- const t0=new Date(Date.now()-3600000).toISOString(),t1=new Date(Date.now()-1800000).toISOString();
- await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,description:'Sem categoria'}),400,/categoria/);
- await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catBlock,description:'Categoria de bloqueio'}),400,/outro tipo/);
- await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catImpact,description:'Com fim',occurredAt:t0,impactEnd:t1}),400,/termina quando for resolvido/);
- // "Bloqueia" só vale para impacto: numa ocorrência é ignorado.
- await ops('note',{stepId:prep.id,kind:'ocorrencia',blocking:true,description:'Visita'});
+ const prep=await step(wo,'prep-0001'),insp=await step(wo,'insp-0001'),move=await step(wo,'move-0001');
+ await ops('start',{stepId:prep.id});await ops('start',{stepId:insp.id});
+ return {wo,prep,insp,move};
+}
+const pausing=(stepId:string,b:Row={})=>ops('note',{stepId,kind:'impacto',pausesOs:true,categoryId:catImpact,description:'Material não chegou',...b});
+const intervalsOf=(stepId:string)=>db.all('SELECT * FROM step_intervals WHERE os_step_id=? ORDER BY start_at,end_at NULLS LAST',stepId);
+const statuses=async(wo:string)=>[(await step(wo,'prep-0001')).status,(await step(wo,'insp-0001')).status];
+
+// Dias abaixo de 21/02 para OS iniciadas: o teste de exportação conta, nesse dia, as OS iniciadas que terminariam depois dele.
+test('impacto não bloqueia mais a etapa: a pergunta é se pausa a OS',async()=>{
+ const {wo,prep}=await running(1);
+ await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catImpact,description:'Guindaste quebrou'}),400,/pausa a OS/);
  assert.equal((await step(wo,'prep-0001')).status,'em_execucao');
- const r=await ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catImpact,description:'Guindaste quebrou',occurredAt:t0});
- assert.match(r.message,/bloqueada/);
- const o=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
- assert.deepEqual([o.kind,o.blocking,o.status,o.impact_start,o.impact_end],['impacto',1,'aberto',t0,null]);
- const d=await detail(wo);
- assert.equal(d.steps.find((s:Row)=>s.id===prep.id)!.status,'bloqueada');
- assert.deepEqual(d.intervals.filter((i:Row)=>i.os_step_id===prep.id).map((i:Row)=>[i.kind,!!i.end_at]),[['ativo',true],['interrompido',false]]);
+ // Impacto com bloqueio aberto antes da mudança: segue até a solução e o Retomar, como antes.
+ const t0=new Date().toISOString(),ev=key(),oid=key();
+ await db.run("INSERT INTO execution_events(id,work_order_id,os_step_id,kind,occurred_at,registered_at,author_id,author_name,operation_key) VALUES(?,?,?,'bloqueio',?,?,?,?,?)",ev,wo,prep.id,t0,t0,operator.id,operator.name,key());
+ await db.run('UPDATE step_intervals SET end_at=?,end_event_id=? WHERE os_step_id=? AND end_at IS NULL',t0,ev,prep.id);
+ await db.run("INSERT INTO step_intervals(id,os_step_id,kind,start_at,start_event_id) VALUES(?,?,'interrompido',?,?)",key(),prep.id,t0,ev);
+ await db.run("UPDATE os_steps SET status='bloqueada' WHERE id=?",prep.id);
+ await db.run("INSERT INTO occurrences(id,work_order_id,os_step_id,kind,blocking,category_id,description,impact_start,occurred_at,registered_at,author_id,author_name,operation_key) VALUES(?,?,?,'impacto',1,?,?,?,?,?,?,?,?)",oid,wo,prep.id,catImpact,'Guindaste quebrou',t0,t0,t0,operator.id,operator.name,key());
  await rejects(ops('resume',{stepId:prep.id}),409,/bloqueio aberto/);
- const res=await ops('resolve',{id:r.id,resolution:'Guindaste reserva',impactEnd:t1});
- assert.match(res.message,/Retomar/);
- assert.equal((await db.first('SELECT impact_end FROM occurrences WHERE id=?',r.id))!.impact_end,t1);
+ assert.match((await ops('resolve',{id:oid,resolution:'Guindaste reserva'})).message,/Retomar/);
  await ops('resume',{stepId:prep.id});
  assert.equal((await step(wo,'prep-0001')).status,'em_execucao');
- await ops('finish',{stepId:prep.id});
- await rejects(ops('note',{stepId:prep.id,kind:'impacto',blocking:true,categoryId:catImpact,description:'Tarde demais'}),409,/encerrada/);
+});
+
+test('impacto que pausa a OS: pausa as etapas em execução desde a hora informada',async()=>{
+ const {wo,prep}=await running(2);
+ await rejects(ops('note',{stepId:prep.id,kind:'impacto',pausesOs:true,description:'Sem categoria'}),400,/categoria/);
+ await rejects(pausing(prep.id,{categoryId:catBlock}),400,/outro tipo/);
+ await rejects(pausing(prep.id,{impactEnd:new Date().toISOString()}),400,/Finalizar impacto/);
+ const start=(await intervalsOf(prep.id))[0].start_at as string;
+ const occurredAt=new Date(Date.parse(start)+5).toISOString();
+ assert.ok(Date.parse(occurredAt)<Date.now());
+ const r=await pausing(prep.id,{occurredAt});
+ assert.match(r.message,/2 etapa/);
+ assert.deepEqual(await statuses(wo),['pausada','pausada']);
+ assert.deepEqual((await intervalsOf(prep.id)).map(i=>[i.kind,i.start_at,i.end_at]),[['ativo',start,occurredAt],['interrompido',occurredAt,null]]);
+ const o=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.deepEqual([o.pauses_os,o.blocking,o.impact_start,o.impact_end,o.status],[1,0,occurredAt,null,'aberto']);
+ const ev=await db.all("SELECT * FROM execution_events WHERE work_order_id=? AND kind='pausa'",wo);
+ assert.equal(ev.length,2);
+ for(const e of ev)assert.deepEqual([e.detail.impact,e.detail.reason],[r.id,'Impacto: Atraso de material']);
+ assert.equal(ev.find(e=>e.os_step_id===prep.id)!.occurred_at,occurredAt);
+});
+
+test('pausa por impacto não muda trecho fechado',async()=>{
+ const {prep}=await running(4);
+ await ops('pause',{stepId:prep.id,reason:'Almoço'});await ops('resume',{stepId:prep.id});
+ const before=await intervalsOf(prep.id);
+ assert.equal(before.length,3);
+ await pausing(prep.id,{occurredAt:new Date(Date.now()-3600000).toISOString()});
+ const after=await intervalsOf(prep.id);
+ assert.deepEqual(after.slice(0,2),before.slice(0,2),'trechos fechados antes continuam iguais');
+ const current=before[2].start_at;
+ assert.deepEqual(after.slice(2).map(i=>[i.kind,i.start_at,i.end_at]),[['ativo',current,current],['interrompido',current,null]],'a pausa começa no início do trecho atual');
+ assert.equal((await db.first("SELECT occurred_at FROM execution_events WHERE os_step_id=? AND kind='pausa' AND detail->>'impact' IS NOT NULL",prep.id))!.occurred_at,current);
+});
+
+test('com a OS pausada por impacto, Iniciar e Retomar são recusados',async()=>{
+ const {prep,move}=await running(6);
+ await pausing(prep.id);
+ await rejects(ops('resume',{stepId:prep.id}),409,/OS pausada por impacto/);
+ // Movimentação ainda espera Preparação e Inspeção: a pausa por impacto é conferida antes.
+ await rejects(ops('start',{stepId:move.id}),409,/OS pausada por impacto/);
+});
+
+test('finalizar o impacto retoma só as etapas que ele pausou',async()=>{
+ const {wo,prep,insp}=await running(8);
+ await ops('pause',{stepId:insp.id,reason:'Troca de turno'});
+ const r=await pausing(prep.id);
+ assert.match(r.message,/1 etapa/);
+ const done=await ops('impact/finish',{id:r.id});
+ assert.match(done.message,/1 etapa\(s\) retomada/);
+ assert.deepEqual(await statuses(wo),['em_execucao','pausada']);
+ const o=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.equal(o.status,'resolvido');assert.ok(o.impact_end);
+ assert.equal(o.impact_end,o.resolved_at);assert.equal(o.resolution,null);
+ const back=await db.all("SELECT * FROM execution_events WHERE work_order_id=? AND kind='retomada'",wo);
+ assert.deepEqual(back.map(e=>[e.os_step_id,e.detail.impact]),[[prep.id,r.id]]);
+});
+
+test('dois impactos que pausam: a OS só volta ao finalizar o último',async()=>{
+ const {wo,prep,insp}=await running(10);
+ const first=await pausing(prep.id);
+ // Nenhuma etapa em execução, mas a OS já está pausada: o novo impacto se junta à pausa.
+ const second=await pausing(insp.id,{description:'Guindaste parado'});
+ assert.match(second.message,/continua pausada/);
+ assert.match((await ops('impact/finish',{id:first.id})).message,/continua pausada/);
+ assert.deepEqual(await statuses(wo),['pausada','pausada']);
+ assert.match((await ops('impact/finish',{id:second.id,resolution:'Guindaste reserva'})).message,/2 etapa\(s\) retomada/);
+ assert.deepEqual(await statuses(wo),['em_execucao','em_execucao']);
+ assert.equal((await db.first('SELECT resolution FROM occurrences WHERE id=?',second.id))!.resolution,'Guindaste reserva');
+});
+
+test('impacto que pausa exige etapa em execução ou OS já pausada',async()=>{
+ // OS lançada sem nada iniciado (fora do dia 21/02, que a exportação conta).
+ const wo=await launch(25);
+ await rejects(pausing((await step(wo,'prep-0001')).id),409,/Nenhuma etapa em execução/);
+});
+
+test('retomada barrada ao finalizar: a etapa fica pausada e a mensagem diz por quê',async()=>{
+ const {wo,prep,insp}=await running(12);
+ const r=await pausing(prep.id);
+ const imp=await conditionMutate('condition/open',{equipmentId:'eq1',reason:'Pneu furado'},manager) as {id:string};
+ try{
+  const done=await ops('impact/finish',{id:r.id});
+  assert.match(done.message,/1 etapa\(s\) retomada/);
+  assert.match(done.message,/Inspeção/);assert.match(done.message,/continua pausada/);
+  assert.equal((await db.first('SELECT status FROM occurrences WHERE id=?',r.id))!.status,'resolvido');
+  assert.deepEqual(await statuses(wo),['em_execucao','pausada']);
+ }finally{await conditionMutate('condition/release',{id:imp.id,reason:'Pneu trocado',evidence:'OM 81'},manager);}
+ // Depois da liberação técnica, o Retomar de sempre volta a valer.
+ await ops('resume',{stepId:insp.id});
+ assert.deepEqual(await statuses(wo),['em_execucao','em_execucao']);
+});
+
+test('ops/resolve num impacto que pausa também retoma',async()=>{
+ const {wo,prep}=await running(15);
+ const r=await pausing(prep.id);
+ await rejects(ops('resolve',{id:r.id}),400,/Como foi resolvido/);
+ const before=Date.now();
+ // O fim informado é ignorado (aqui seria antes do início): vale a hora atual.
+ const done=await ops('resolve',{id:r.id,resolution:'ok',impactEnd:new Date(Date.now()-86400000).toISOString()});
+ assert.match(done.message,/2 etapa\(s\) retomada/);
+ assert.deepEqual(await statuses(wo),['em_execucao','em_execucao']);
+ const o=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.deepEqual([o.status,o.resolution,o.impact_end],['resolvido','ok',o.resolved_at]);
+ assert.ok(Date.parse(o.impact_end)>=before);
+});
+
+test('toque duplo não duplica',async()=>{
+ const {wo,prep}=await running(16);
+ const body={operationKey:key(),stepId:prep.id,kind:'impacto',pausesOs:true,categoryId:catImpact,description:'Material não chegou'};
+ const r=await operationMutate('ops/note',body,operator) as Row;
+ assert.equal((await operationMutate('ops/note',body,operator) as Row).repeated,true);
+ const count=async(kind:string)=>(await db.all('SELECT count(*)::int n FROM execution_events WHERE work_order_id=? AND kind=? GROUP BY os_step_id',wo,kind)).map(x=>x.n);
+ assert.deepEqual(await count('pausa'),[1,1]);
+ const finish={operationKey:key(),id:r.id};
+ await operationMutate('ops/impact/finish',finish,operator);
+ assert.equal((await operationMutate('ops/impact/finish',finish,operator) as Row).repeated,true);
+ assert.equal((await ops('impact/finish',{id:r.id})).repeated,true);
+ assert.deepEqual(await count('retomada'),[1,1]);
+});
+
+test('pauses_os não pode ser alterado',async()=>{
+ const {prep}=await running(18);
+ const r=await pausing(prep.id);
+ await pgRejects(db.run("UPDATE occurrences SET status='resolvido',resolved_at=?,pauses_os=0 WHERE id=?",new Date().toISOString(),r.id),/não pode ser alterado/);
 });
 
 test('NC crítica de equipamento: bloqueio global imediato, interrupção, sem liberação por resposta C',async()=>{
