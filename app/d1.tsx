@@ -140,6 +140,7 @@ function BarColumn({bar,day,data,onRefresh}:{bar:string,day:string,data:R,onRefr
       {c.emergency&&<Badge tone="danger"><Siren size={11}/> Emergencial</Badge>}
       {c.status==='rascunho'&&<Badge tone="warning">{c.number!=null?'Revisão em rascunho':'Não entra na consolidação'}</Badge>}
       {c.noDuration&&<Badge tone="warning">Sem duração</Badge>}
+      {c.thirdParty&&<Badge tone="info">Terceiros</Badge>}
       {c.org?.acronym&&<span className="pd-org" style={{borderColor:c.org.color||undefined}}>{c.org.acronym}</span>}
       <span className="pd-days">{c.firstDay===c.lastDay?dayText(c.firstDay):`${dayText(c.firstDay)} a ${dayText(c.lastDay)}`}</span></div>
      <h4>{c.title}</h4>

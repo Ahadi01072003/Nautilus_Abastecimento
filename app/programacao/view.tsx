@@ -40,7 +40,7 @@ export default function ProgramView({bar,day:initial}:{bar:string,day:string}){
     <header><h2>{b==='ocp'?'OCP':'Equinor'}</h2><p>{h(s.demandHh)} de {h(s.staff.hh)} HH{s.extraHh>0?` · ${h(s.extraHh)} HH além do limite`:''} · {s.cards.length} OS · consolidado {at(c.consolidatedAt)}{c.version>1?` (v${c.version})`:''}</p></header>
     <ol className="pg-cards">{(s.cards as R[]).map(c=><li key={c.planId} className={c.emergency?'em':''}>
      <span className="pg-pos">{c.position}</span>
-     <div><div className="pg-head"><b className="pg-os">{c.label}</b>{c.emergency&&<span className="pg-em"><Siren size={13}/> Emergencial</span>}{c.org?.acronym&&<span className="pg-org">{c.org.acronym}</span>}{c.location&&<span><MapPin size={13}/> {c.location}</span>}</div>
+     <div><div className="pg-head"><b className="pg-os">{c.label}</b>{c.emergency&&<span className="pg-em"><Siren size={13}/> Emergencial</span>}{c.thirdParty&&<span className="pg-tp">Terceiros</span>}{c.org?.acronym&&<span className="pg-org">{c.org.acronym}</span>}{c.location&&<span><MapPin size={13}/> {c.location}</span>}</div>
       <h3>{c.title}</h3>
       <div className="pg-chips">{(c.byFunction as R[]).map(f=><span key={f.functionId}><Users size={13}/> {f.people}× {f.name}</span>)}
        {(c.equipment as R[]).map((e,i)=><span key={i}><Truck size={13}/> {e.tag}</span>)}

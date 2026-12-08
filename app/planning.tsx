@@ -60,7 +60,7 @@ type Note={key:string,kind:string,categoryId:string,description:string,at:string
 /** Horas de uso de um equipamento no registro de atividade realizada (horários locais de Brasília). */
 type RUse={key:string,equipmentId:string,start:string,end:string,recoverable:boolean};
 type TeamItem={functionId:string,quantity:number};
-type Form={estimatedHours:string,team:TeamItem[],title:string,code:string,description:string,orgId:string,personId:string,locationId:string,start:string,end:string,steps:Step[],notes:Note[],uses:RUse[]};
+type Form={estimatedHours:string,thirdParty:boolean,team:TeamItem[],title:string,code:string,description:string,orgId:string,personId:string,locationId:string,start:string,end:string,steps:Step[],notes:Note[],uses:RUse[]};
 /** Equipe da OS: a gravada ou, nas OS antigas, as funções das etapas incluídas (a maior quantidade de cada função). */
 const teamOfPlan=(p:R):TeamItem[]=>{
  if(Array.isArray(p.team)&&p.team.length)return (p.team as R[]).map(t=>({functionId:t.functionId,quantity:Number(t.quantity)}));
@@ -68,13 +68,13 @@ const teamOfPlan=(p:R):TeamItem[]=>{
  for(const s of (p.steps||[]) as R[])if(s.included)for(const n of (s.needs||[]) as R[])if(n.function_id)m.set(n.function_id,Math.max(m.get(n.function_id)||0,Number(n.quantity)||1));
  return [...m.entries()].map(([functionId,quantity])=>({functionId,quantity}));
 };
-const fromPlan=(p:R):Form=>{const realized=p.mode==='realizada',S=realized?toLocal:dayIn,E=realized?toLocal:dayInEnd;return {estimatedHours:p.estimated_hours==null?'':String(p.estimated_hours).replace('.',','),team:teamOfPlan(p),uses:((p.realized_uses||[]) as R[]).map(u=>({key:u.key,equipmentId:u.equipmentId,start:toLocal(u.start),end:toLocal(u.end),recoverable:!!u.recoverable})),notes:((p.realized_notes||[]) as R[]).map(n=>({key:n.key,kind:n.kind,categoryId:n.categoryId||'',description:n.description,at:toLocal(n.at),until:toLocal(n.until)})),title:p.title||'',code:p.code||'',description:p.description||'',orgId:p.org_id||'',personId:p.requester_person_id||'',locationId:p.location_id||'',start:S(p.planned_start),end:E(p.planned_end),steps:p.steps.map((s:R)=>({key:s.step_key,id:s.id,name:s.name,description:s.description,required:!!s.required,included:!!s.included,dependsOn:s.depends_on,defaultMinutes:s.default_minutes,start:S(s.planned_start),end:E(s.planned_end),locationId:s.location_id||'',needs:s.needs.map((n:R)=>({equipmentTypeId:n.equipment_type_id,functionId:n.function_id,materialId:n.material_id,quantity:n.quantity,amount:n.amount,unit:n.unit})),equipmentIds:s.equipment_ids,operatorIds:s.operator_ids,
+const fromPlan=(p:R):Form=>{const realized=p.mode==='realizada',S=realized?toLocal:dayIn,E=realized?toLocal:dayInEnd;return {estimatedHours:p.estimated_hours==null?'':String(p.estimated_hours).replace('.',','),thirdParty:!!p.third_party,team:teamOfPlan(p),uses:((p.realized_uses||[]) as R[]).map(u=>({key:u.key,equipmentId:u.equipmentId,start:toLocal(u.start),end:toLocal(u.end),recoverable:!!u.recoverable})),notes:((p.realized_notes||[]) as R[]).map(n=>({key:n.key,kind:n.kind,categoryId:n.categoryId||'',description:n.description,at:toLocal(n.at),until:toLocal(n.until)})),title:p.title||'',code:p.code||'',description:p.description||'',orgId:p.org_id||'',personId:p.requester_person_id||'',locationId:p.location_id||'',start:S(p.planned_start),end:E(p.planned_end),steps:p.steps.map((s:R)=>({key:s.step_key,id:s.id,name:s.name,description:s.description,required:!!s.required,included:!!s.included,dependsOn:s.depends_on,defaultMinutes:s.default_minutes,start:S(s.planned_start),end:E(s.planned_end),locationId:s.location_id||'',needs:s.needs.map((n:R)=>({equipmentTypeId:n.equipment_type_id,functionId:n.function_id,materialId:n.material_id,quantity:n.quantity,amount:n.amount,unit:n.unit})),equipmentIds:s.equipment_ids,operatorIds:s.operator_ids,
   uses:Object.fromEntries(((s.reservations||[]) as R[]).filter(r=>!realized&&(r.start_at!==s.planned_start||r.end_at!==s.planned_end)).map(r=>[r.equipment_id,{start:dayIn(r.start_at),end:dayInEnd(r.end_at)}])),
   hours:Object.fromEntries(((s.reservations||[]) as R[]).filter(r=>r.hours_per_day!=null&&Number(r.hours_per_day)!==EQUIPMENT_DAY_HOURS).map(r=>[r.equipment_id,String(Number(r.hours_per_day)).replace('.',',')]))}))};};
 const usedIds=(f:Form)=>new Set(f.steps.filter(s=>s.included).flatMap(s=>s.equipmentIds));
 const toBody=(f:Form,realized=false)=>({...(realized?{uses:f.uses.filter(u=>usedIds(f).has(u.equipmentId)).map(u=>({key:u.key,equipmentId:u.equipmentId,start:toISO(u.start),end:toISO(u.end),recoverable:u.recoverable})),notes:f.notes.map(n=>({key:n.key,kind:n.kind,categoryId:n.categoryId||null,description:n.description,at:toISO(n.at),until:n.kind==='bloqueio'||(n.kind==='impacto'&&n.until)?toISO(n.until):null}))}:{}),title:f.title,code:f.code,description:f.description,orgId:f.orgId||null,requesterPersonId:f.personId||null,locationId:f.locationId||null,
  // Planejamento: dias (AAAA-MM-DD). Atividade realizada: data e hora reais.
- plannedStart:realized?toISO(f.start):f.start||null,plannedEnd:realized?toISO(f.end):f.end||null,...(realized?{}:{team:f.team,estimatedHours:f.estimatedHours.trim()===''?'':f.estimatedHours.replace(',','.')}),
+ plannedStart:realized?toISO(f.start):f.start||null,plannedEnd:realized?toISO(f.end):f.end||null,...(realized?{}:{team:f.team,thirdParty:f.thirdParty,estimatedHours:f.estimatedHours.trim()===''?'':f.estimatedHours.replace(',','.')}),
  steps:f.steps.map(s=>({key:s.key,included:s.included,plannedStart:realized?toISO(s.start):s.start||null,plannedEnd:realized?toISO(s.end):s.end||null,locationId:s.locationId||null,needs:realized?s.needs:s.needs.filter(n=>!n.functionId),equipmentIds:s.included?s.equipmentIds:[],operatorIds:s.included?s.operatorIds:[],
   equipmentWindows:realized?{}:usesBody(s,f)}))});
 
@@ -143,6 +143,18 @@ type Details={order:R,current:boolean,canPlan:boolean,canCancel:boolean,onExec:(
 /** Duração estimada da OS em edição: o equipamento usa essa duração por dia. */
 const DurationCtx=createContext<number|null>(null);
 const durationOk=(v:string)=>{const h=Number(v.replace(',','.'));return v.trim()!==''&&Number.isFinite(h)&&h>=0.25&&h<=24&&Math.round(h*4)===h*4;};
+const hTxt=(n:number)=>String(Math.round(n*100)/100).replace('.',',');
+/** Total da duração: horas por dia × dias contados na barra (dias sem expediente não contam, salvo OS só de fim de semana). */
+function DurationTotal({bar,start,end,value}:{bar:string,start:string,end:string,value:string}){
+ const [n,setN]=useState<number|null>(null);
+ const ok=!dayIssue(start)&&!dayIssue(end)&&end>=start;
+ useEffect(()=>{if(!ok){setN(null);return}let live=true;const t=setTimeout(()=>{load<R>(`planning/d1/days?bar=${bar}&start=${start}&end=${end}`).then(r=>{if(live)setN(Number(r.count))},()=>{if(live)setN(null)})},350);return()=>{live=false;clearTimeout(t)};},[bar,start,end,ok]);
+ const v=Number(value.replace(',','.'));
+ if(!ok||n==null||!n||value.trim()===''||!Number.isFinite(v)||v<=0)return null;
+ if(v>24){const x=Math.min(24,Math.floor(v/n*4)/4);return <div className="n-field wide"><small role="alert" className="pending-text">Este campo é por dia. Para {hTxt(v)} h em {n} {n===1?'dia':'dias'}, use {hTxt(x)} h/dia.</small></div>}
+ if(!durationOk(value))return null;
+ return <div className="n-field wide"><small>{hTxt(v)} h/dia × {n} {n===1?'dia':'dias'} = {hTxt(v*n)} h</small></div>;
+}
 /** Barra de HH do dia ao vivo: o que já está programado na barra e o que esta OS acrescenta (duração × pessoas). */
 function DayBarPreview({bar,day,planId,hours,people}:{bar:string,day:string,planId:string,hours:number,people:number}){
  const [d,setD]=useState<R|null>(null);
@@ -157,10 +169,10 @@ function DayBarPreview({bar,day,planId,hours,people}:{bar:string,day:string,plan
 }
 
 /** Equipe da atividade (OS inteira): funções e quantidade de pessoas. HH = duração × equipe. */
-function TeamEditor({team,refs,onRefs,editable,onChange}:{team:TeamItem[],refs:R,onRefs:()=>Promise<void>,editable:boolean,onChange:(t:TeamItem[])=>void}){
+function TeamEditor({thirdParty,team,refs,onRefs,editable,onChange}:{thirdParty:boolean,team:TeamItem[],refs:R,onRefs:()=>Promise<void>,editable:boolean,onChange:(t:TeamItem[])=>void}){
  const name=(id:string)=>(refs.functions as R[]).find(f=>f.id===id)?.name||'Função';
  const total=team.reduce((t,x)=>t+x.quantity,0);
- return <div className="n-field wide team-editor"><label>Equipe da atividade *</label>
+ return <div className="n-field wide team-editor"><label>{thirdParty?'Equipe da atividade (opcional)':'Equipe da atividade *'}</label>
   <div className="need-chips">{team.length?team.map((t,i)=><span key={t.functionId} className="need-chip"><Users size={13}/>
    <input type="number" min={1} max={99} aria-label={`Quantidade de ${name(t.functionId)}`} value={t.quantity} disabled={!editable} onChange={e=>onChange(team.map((x,j)=>j===i?{...x,quantity:Math.min(99,Math.max(1,Number(e.target.value)||1))}:x))}/>× {name(t.functionId)}
    {editable&&<button type="button" aria-label={`Remover ${name(t.functionId)}`} onClick={()=>onChange(team.filter((_,j)=>j!==i))}><X size={12}/></button>}</span>)
@@ -207,7 +219,7 @@ function PlanEditor({planId,refs,onRefs,onClose,onReplaced,onLaunched,details}:{
  const revision=!!plan?.work_order_id&&plan.status==='draft';
  // Atividade realizada (Operação): mesmo formulário, registrada depois de feita.
  const realized=plan?.mode==='realizada';
- async function launch(){if(!realized&&form){if(!durationOk(form.estimatedHours)){toast.error('Informe a duração estimada de execução antes de lançar.');return}if(!form.team.length){toast.error('Informe a equipe da atividade (funções e quantidade) antes de lançar.');return}}setLaunching(true);try{const body={id:planId,version:version.current,launchKey:launchKey.current};const r=realized?await post('planning/realize',body):revision?await post('planning/revision/launch',{...body,reason:revisionReason}):await post('planning/launch',body);toast.success(r.message);setReview(null);onLaunched(r.workOrderId)}catch(e){toast.error((e as Error).message);setReview(null);await reload()}finally{setLaunching(false)}}
+ async function launch(){if(!realized&&form){if(!durationOk(form.estimatedHours)){toast.error('Informe a duração estimada de execução antes de lançar.');return}if(!form.thirdParty&&!form.team.length){toast.error('Informe a equipe da atividade (funções e quantidade) antes de lançar.');return}}setLaunching(true);try{const body={id:planId,version:version.current,launchKey:launchKey.current};const r=realized?await post('planning/realize',body):revision?await post('planning/revision/launch',{...body,reason:revisionReason}):await post('planning/launch',body);toast.success(r.message);setReview(null);onLaunched(r.workOrderId)}catch(e){toast.error((e as Error).message);setReview(null);await reload()}finally{setLaunching(false)}}
  async function discard(){try{const r=await post('planning/discard',{id:planId,version:version.current});toast.success(r.message);onClose()}catch(e){toast.error((e as Error).message)}}
  async function doChangeType(){try{if(saveState!=='saved'&&form)await save(form);const r=await post('planning/change-type',{id:planId,version:version.current,activityTypeId:changeType});toast.success(r.message);setChangeType('');onReplaced(r.id)}catch(e){toast.error((e as Error).message);setChangeType('')}}
  /** Sugestão de dias: a partir do dia de início, cada etapa depois das que ela depende (pode começar no
@@ -249,8 +261,11 @@ function PlanEditor({planId,refs,onRefs,onClose,onReplaced,onLaunched,details}:{
      <Field label={free?'Dia de início *':'Dia de início previsto *'} hint={dayIssue(form.start)||'Planejamento por dia: a hora fica com a Operação.'}><Input type="date" min="2000-01-01" max="2100-12-31" aria-invalid={!!dayIssue(form.start)} value={form.start} onChange={e=>update(f=>({...f,start:e.target.value,end:f.end&&e.target.value>f.end?e.target.value:f.end}))}/></Field>
      <Field label={free?'Dia de fim *':'Dia de fim previsto *'} hint={dayIssue(form.end)||daysText(daysCount(form.start,form.end))||undefined}><Input type="date" min={form.start||'2000-01-01'} max="2100-12-31" aria-invalid={!!dayIssue(form.end)||(daysCount(form.start,form.end)??1)<1} value={form.end} onChange={e=>update(f=>({...f,end:e.target.value}))}/></Field>
     </>}
-    {!realized&&<Field label="Duração estimada de execução (h) *" hint="Quanto tempo a atividade leva por dia, sem horário. Ex.: 2 ou 1,5. HH = duração × pessoas."><Input inputMode="decimal" placeholder="Ex.: 2" aria-invalid={form.estimatedHours!==''&&!durationOk(form.estimatedHours)} value={form.estimatedHours} onChange={e=>update(f=>({...f,estimatedHours:e.target.value.replace(/[^\d,.]/g,'')}))}/></Field>}
-    {!realized&&<TeamEditor team={form.team} refs={refs} onRefs={onRefs} editable={editable} onChange={team=>update(f=>({...f,team}))}/>}
+    {!realized&&<Field label="Duração estimada por dia (h) *" hint="Quanto tempo a atividade leva por dia, sem horário, de 0,25 a 24. Ex.: 2 ou 1,5. HH = duração × pessoas."><Input inputMode="decimal" placeholder="Ex.: 2" aria-invalid={form.estimatedHours!==''&&!durationOk(form.estimatedHours)} value={form.estimatedHours} onChange={e=>update(f=>({...f,estimatedHours:e.target.value.replace(/[^\d,.]/g,'')}))}/></Field>}
+    {!realized&&org&&<DurationTotal bar={org.bar||'equinor'} start={form.start} end={form.end} value={form.estimatedHours}/>}
+    {!realized&&<div className="n-field wide"><label className="ru-check" style={{display:'flex',gap:8,alignItems:'center'}}><Checkbox checked={form.thirdParty} disabled={!editable} onCheckedChange={v=>update(f=>({...f,thirdParty:v===true}))}/><span>Executada por terceiros</span></label>
+     <small>Não consome HH nem a barra de duração; a equipe passa a ser opcional.</small></div>}
+    {!realized&&<TeamEditor thirdParty={form.thirdParty} team={form.team} refs={refs} onRefs={onRefs} editable={editable} onChange={team=>update(f=>({...f,team}))}/>}
     {!realized&&org&&dayIssue(form.start)==null&&form.start&&<DayBarPreview bar={org.bar||'equinor'} day={form.start} planId={planId} hours={durationOk(form.estimatedHours)?Number(form.estimatedHours.replace(',','.')):0} people={form.team.reduce((t,x)=>t+x.quantity,0)}/>}
     <Field label="Descrição" wide><Textarea maxLength={2000} value={form.description} onChange={e=>update(f=>({...f,description:e.target.value}))} placeholder="O que será feito, observações para a operação"/></Field>
     {org&&<div className="n-field"><label>Etiqueta</label><OrgTag org={org}/></div>}

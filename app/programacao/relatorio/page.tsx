@@ -29,7 +29,7 @@ tr{break-inside:avoid}.muted{color:#6c7c82}
 .noprint{position:fixed;right:18px;top:18px;background:#c8f25a;color:#0b1d25;border:0;border-radius:4px;padding:10px 16px;font-weight:700;cursor:pointer}
 @media print{.noprint{display:none}.sheet{padding:0}@page{size:A4 portrait;margin:14mm}}
 `;
-const extra=`.bar{margin-top:18px;border-top:3px solid var(--c);padding-top:6px}.bar h2{color:var(--c)}.sum{margin:0 0 6px;color:#4b5f66}.em{color:#B42318;font-weight:700}
+const extra=`.bar{margin-top:18px;border-top:3px solid var(--c);padding-top:6px}.bar h2{color:var(--c)}.sum{margin:0 0 6px;color:#4b5f66}.em{color:#B42318;font-weight:700}.tp{color:#175CD3;font-weight:700}
 .res{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:8px}.res ul{margin:2px 0;padding-left:16px}.notes{white-space:pre-wrap;border:1px solid #dde3e1;border-radius:6px;padding:8px 10px}`;
 
 export default async function Relatorio({searchParams}:{searchParams:Promise<Record<string,string|string[]|undefined>>}){
@@ -53,7 +53,7 @@ export default async function Relatorio({searchParams}:{searchParams:Promise<Rec
      <h2>Barra {b==='ocp'?'OCP':'Equinor'}</h2>
      <p className="sum">HH {h(x.demandHh)} de {h(x.staff.hh)} ({x.staff.hh>0?Math.round(x.demandHh/x.staff.hh*100):0}%){x.extraHh>0?` · ${h(x.extraHh)} HH além do limite`:''} · Duração programada {h(x.durationTotal)} h · {x.cards.length} atividade{x.cards.length===1?'':'s'}</p>
      {(x.cards as R[]).length?<table><thead><tr><th>#</th><th>OS</th><th>Atividade</th><th>Solicitante</th><th className="n">Duração</th><th className="n">Pessoas</th><th className="n">HH</th></tr></thead>
-      <tbody>{(x.cards as R[]).map(c=><tr key={c.planId}><td>{c.position}</td><td><b>{c.label}</b>{c.emergency?<><br/><span className="em">Emergencial</span></>:null}</td><td>{c.title}{c.location?<><br/><span className="muted">{c.location}</span></>:null}</td><td>{c.org?.acronym||'—'}</td><td className="n">{h(c.hours)} h</td><td className="n">{c.people}</td><td className="n">{h(c.hh)}</td></tr>)}</tbody></table>
+      <tbody>{(x.cards as R[]).map(c=><tr key={c.planId}><td>{c.position}</td><td><b>{c.label}</b>{c.emergency?<><br/><span className="em">Emergencial</span></>:null}{c.thirdParty?<><br/><span className="tp">Terceiros</span></>:null}</td><td>{c.title}{c.location?<><br/><span className="muted">{c.location}</span></>:null}</td><td>{c.org?.acronym||'—'}</td><td className="n">{h(c.hours)} h</td><td className="n">{c.people}</td><td className="n">{h(c.hh)}</td></tr>)}</tbody></table>
       :<p className="muted">Nenhuma OS consolidada nesta barra.</p>}
      <div className="res">
       <div><b>Funções</b><ul>{(r.functions as R[]).map(f=><li key={f.name}>{f.name} · {f.activities} atividade{f.activities>1?'s':''} · até {f.maxPeople}</li>)}{!(r.functions as R[]).length&&<li>—</li>}</ul></div>
