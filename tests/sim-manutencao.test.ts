@@ -1,0 +1,289 @@
+// Simulação da Manutenção (Entrega 1): o modelo determinístico (frota, checklists com horímetro, NC, corretivas e
+// preventivas) e o SQL de carga, espelho do teste e remoção. O SQL roda como dono das tabelas (sem superusuário),
+// cada arquivo numa transação dada por quem roda, e passa pelas travas do banco.
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import postgres from 'postgres';
+import {freshDatabase,addMember,ADMIN_URL} from './helpers';
+import {buildSimulation,REAL_TESTE,MACROS} from '../scripts/sim/manutencao-model';
+import {toSql} from '../scripts/sim/manutencao-sql';
+import {maintenancePanel,maintenanceRecords,maintenanceMutate} from '../lib/maintenance';
+import {equipmentChecklists,openNcGroups} from '../lib/equipment-checklist';
+import {MACRO_TYPES} from '../lib/maintenance-macro';
+import type {Member} from '../lib/permissions';
+import type {Database,Row} from '../lib/db';
+
+const TODAY='2026-12-08',SEED=20261208,HOUR=3600000;
+const sim=buildSimulation({today:TODAY,seed:SEED,real:REAL_TESTE});
+const files=toSql(sim);
+const START=Date.parse('2026-06-08T03:00:00Z'),TODAY_SP=Date.parse(TODAY+'T03:00:00Z');// meia-noite em São Paulo
+const GUARDS=['reading_guard','instance_guard','answer_guard','impediment_guard','maintenance_guard'];
+const SIM_TABLES=['maintenance_records','checklist_instances','equipment_readings','equipment_impediments','maintenance_plans','operators','members','equipment'];
+
+let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database,manager:Member;
+let owner:postgres.Sql,admin:postgres.Sql,role:string;
+let notices:string[]=[];
+/** Roda um arquivo gerado como o dono das tabelas, numa transação própria (como no teste: SET LOCAL ROLE). */
+const run=(sql:string,setup='')=>owner.begin(async tx=>{await tx.unsafe(`SET LOCAL ROLE ${role}${setup}`);await tx.unsafe(sql);});
+const rejectsWith=(p:Promise<unknown>,message:string)=>assert.rejects(p,(e:Error)=>{assert.equal(e.message,message);return true;});
+const count=async(q:string)=>(await db.first<{n:number}>(q))!.n;
+
+before(async()=>{
+ ctx=await freshDatabase();db=ctx.database;
+ manager=await addMember(db,'manager',{mustChange:false});
+ // Dono das tabelas sem superusuário, como o papel do app no teste.
+ role='sim_dono_'+Math.random().toString(36).slice(2,8);
+ admin=postgres(ADMIN_URL,{max:1,onnotice:()=>{}});
+ await admin.unsafe(`CREATE ROLE ${role} NOLOGIN NOSUPERUSER`);
+ await db.run(`DO $$ DECLARE r record; BEGIN
+  FOR r IN SELECT c.relname,c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','v') LOOP
+   EXECUTE format('ALTER %s %I OWNER TO ${role}',CASE r.relkind WHEN 'r' THEN 'TABLE' ELSE 'VIEW' END,r.relname);
+  END LOOP; END $$`);
+ const name=(await db.first<{d:string}>('SELECT current_database() d'))!.d;
+ const url=new URL(ADMIN_URL);url.pathname='/'+name;
+ owner=postgres(url.toString(),{max:1,onnotice:n=>{notices.push(n.message);}});
+});
+after(async()=>{await owner.end();await ctx.drop();await admin.unsafe(`DROP ROLE IF EXISTS ${role}`);await admin.end();});
+
+/* ───────────── modelo ───────────── */
+
+test('modelo: horímetro nunca volta nem avança mais que o tempo decorrido',()=>{
+ const byTag=new Map<string,typeof sim.readings>();
+ for(const r of sim.readings)byTag.set(r.equipment_tag,[...(byTag.get(r.equipment_tag)||[]),r]);
+ assert.equal(byTag.size,27);
+ for(const [tag,list] of byTag){
+  const sorted=[...list].sort((a,b)=>Date.parse(a.read_at)-Date.parse(b.read_at));
+  assert.deepEqual(sorted.map(r=>r.id),list.map(r=>r.id),`${tag}: leituras fora de ordem cronológica`);
+  for(let i=1;i<sorted.length;i++){
+   const a=sorted[i-1],b=sorted[i],hours=(Date.parse(b.read_at)-Date.parse(a.read_at))/HOUR;
+   assert.ok(b.value>=a.value,`${tag}: ${b.value} < ${a.value} em ${b.read_at}`);
+   assert.ok(b.value-a.value<=hours+1,`${tag}: avançou ${b.value-a.value} h em ${hours} h`);
+  }
+ }
+ const reading=new Map(sim.readings.map(r=>[r.id,r]));
+ for(const i of sim.instances){
+  const r=reading.get(i.reading_id)!;
+  assert.equal(r.value,i.hourmeter);assert.equal(r.read_at,i.completed_at);assert.equal(r.record_id,i.id);assert.equal(r.equipment_tag,i.equipment_tag);
+ }
+ // Horímetro da falha e da preventiva fica entre as leituras vizinhas do equipamento.
+ for(const m of sim.records){
+  const list=byTag.get(m.equipment_tag)!,at=Date.parse(m.started_at);
+  const prev=list.filter(r=>Date.parse(r.read_at)<=at).at(-1),next=list.find(r=>Date.parse(r.read_at)>at);
+  if(prev)assert.ok(m.reading!>=prev.value,`${m.id}: horímetro abaixo da leitura anterior`);
+  if(next)assert.ok(m.reading!<=next.value,`${m.id}: horímetro acima da leitura seguinte`);
+ }
+});
+
+test('modelo: todo id simulado começa com sim-, toda chave com sim: e toda tag nova com SIM-',()=>{
+ for(const table of ['equipment','members','operators','plans','readings','instances','impediments','records'] as const)
+  for(const row of sim[table] as {id:string}[])assert.match(row.id,/^sim-/,`${table}: ${row.id}`);
+ for(const a of sim.answers)assert.match(a.instance_id,/^sim-/);
+ for(const row of [...sim.instances,...sim.records])assert.match(row.operation_key,/^sim:/,row.id);
+ for(const e of sim.equipment){assert.match(e.tag,/^SIM-/);assert.match(e.description,/\(simulado\)$/);}
+ for(const p of [...sim.members,...sim.operators])assert.match(p.name,/^SIM /);
+ assert.ok(sim.members.length>=6&&sim.members.length<=8);
+ assert.deepEqual(new Set(sim.members.map(m=>m.profile)),new Set(['operator','maintainer']));
+ assert.equal(sim.operators.length,sim.members.length);
+ // A configuração fica depois da remoção: não leva o prefixo.
+ for(const t of sim.templates){assert.doesNotMatch(t.id,/^sim-/);assert.doesNotMatch(t.versionId,/^sim-/);for(const q of t.questions)assert.doesNotMatch(q.id,/^sim-/);}
+ for(const t of sim.types)if(t.id)assert.doesNotMatch(t.id,/^sim-/);
+ assert.deepEqual(sim.templates.map(t=>t.code),['PRE-EMP','PRE-GTR','PRE-GAP','PRE-PTR','PRE-PEMT','PRE-PTA']);
+});
+
+test('modelo: 4 a 6 equipamentos por tipo macro; datas entre 2026-06-08 e today',()=>{
+ assert.equal(sim.fleet.length,27);
+ for(const m of MACRO_TYPES){const n=sim.fleet.filter(e=>e.macro===m).length;assert.ok(n>=4&&n<=6,`${m}: ${n}`);}
+ assert.deepEqual(sim.fleet.filter(e=>e.real).map(e=>e.tag).sort(),REAL_TESTE.map(r=>r.tag).sort());
+ const stamps:[string,string|null][]=[
+  ...sim.instances.flatMap(i=>[[i.id,i.created_at],[i.id,i.completed_at]] as [string,string][]),
+  ...sim.answers.map(a=>[a.instance_id,a.answered_at] as [string,string]),
+  ...sim.readings.flatMap(r=>[[r.id,r.read_at],[r.id,r.registered_at]] as [string,string][]),
+  ...sim.impediments.flatMap(i=>[[i.id,i.opened_at],[i.id,i.released_at]] as [string,string|null][]),
+  ...sim.records.flatMap(r=>[[r.id,r.started_at],[r.id,r.ended_at],[r.id,r.created_at],[r.id,r.closed_at],[r.id,r.downtime_start],[r.id,r.downtime_end]] as [string,string|null][]),
+  ...sim.plans.map(p=>[p.id,p.created_at] as [string,string]),
+  ...sim.members.map(m=>[m.id,m.created_at] as [string,string]),
+ ];
+ for(const [id,at] of stamps){
+  if(at==null)continue;
+  assert.match(at,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,id);
+  assert.ok(Date.parse(at)>=START&&Date.parse(at)<TODAY_SP,`${id}: ${at}`);
+ }
+});
+
+test('modelo: uma empilhadeira com 40 a 50 checklists e contraste de NC entre equipamentos',()=>{
+ const checklists=(tag:string)=>sim.instances.filter(i=>i.equipment_tag===tag).length;
+ const forklifts=sim.fleet.filter(e=>e.macro==='empilhadeira');
+ assert.ok(forklifts.some(e=>checklists(e.tag)>=40&&checklists(e.tag)<=50),forklifts.map(e=>`${e.tag}:${checklists(e.tag)}`).join(' '));
+ for(const e of sim.fleet){const n=checklists(e.tag);assert.ok(n>=40&&n<=150,`${e.tag}: ${n} checklists`);}
+ const instanceTag=new Map(sim.instances.map(i=>[i.id,i.equipment_tag]));
+ const ncRate=(tag:string)=>sim.answers.filter(a=>a.answer==='NC'&&instanceTag.get(a.instance_id)===tag).length/checklists(tag);
+ for(const m of MACRO_TYPES){
+  const list=sim.fleet.filter(e=>e.macro===m);
+  const good=list.filter(e=>e.profile==='bom'),bad=list.filter(e=>e.profile==='problematico');
+  assert.ok(good.length>=1&&bad.length>=1,`${m}: falta bom ou problemático`);
+  assert.ok(Math.min(...bad.map(e=>ncRate(e.tag)))>=2*Math.max(...good.map(e=>ncRate(e.tag))),`${m}: pouco contraste de NC`);
+ }
+ // Itens crônicos: 2 ou 3 por equipamento, com mais NC que os outros itens.
+ const position=new Map(sim.templates.flatMap(t=>t.questions.map(q=>[q.id,q.position] as const)));
+ for(const e of sim.fleet){
+  assert.ok(e.chronic.length>=2&&e.chronic.length<=3,e.tag);
+  const ncs=sim.answers.filter(a=>a.answer==='NC'&&instanceTag.get(a.instance_id)===e.tag);
+  const onChronic=ncs.filter(a=>e.chronic.includes(position.get(a.question_id)!)).length;
+  if(ncs.length>=5)assert.ok(onChronic*2>=ncs.length,`${e.tag}: só ${onChronic} de ${ncs.length} NC nos crônicos`);
+ }
+});
+
+test('modelo: mesma semente, mesmo resultado',()=>{
+ assert.deepEqual(buildSimulation({today:TODAY,seed:SEED,real:REAL_TESTE}),sim);
+ assert.notDeepEqual(buildSimulation({today:TODAY,seed:SEED+1,real:REAL_TESTE}).answers,sim.answers);
+});
+
+test('modelo: corretivas nas faixas do anexo B, 2 ou 3 abertas e lucro cessante congelado na ordem de conclusão',()=>{
+ const macro=new Map(sim.fleet.map(e=>[e.tag,e.macro]));
+ const correctives=sim.records.filter(r=>r.kind==='corretiva');
+ const open=correctives.filter(r=>r.status==='em_andamento');
+ assert.ok(open.length>=2&&open.length<=3,`${open.length} abertas`);
+ for(const r of open){
+  const imp=sim.impediments.find(i=>i.id===r.impediment_id)!;
+  assert.equal(imp.kind,'nc_critica');assert.equal(imp.released_at,null);assert.equal(r.downtime_end,null);assert.equal(r.lost_hours,null);
+  assert.ok(TODAY_SP-Date.parse(r.started_at)<=5*24*HOUR,`${r.id}: aberta há mais de 5 dias`);
+ }
+ assert.equal(sim.impediments.filter(i=>!i.released_at).length,open.length);
+ assert.ok(correctives.some(r=>r.origin==='checklist')&&correctives.some(r=>r.origin==='operacao'));
+ for(const r of correctives.filter(x=>x.status==='concluida')){
+  const s=MACROS[macro.get(r.equipment_tag)!],hours=(Date.parse(r.ended_at!)-Date.parse(r.started_at))/HOUR,cost=(r.parts_cents!+r.labor_cents!)/100;
+  assert.ok(hours>=s.repair[0]&&hours<=s.repair[1],`${r.id}: ${hours} h`);
+  assert.ok(cost>=s.cost[0]&&cost<=s.cost[1],`${r.id}: R$ ${cost}`);
+  assert.equal(r.lost_cents,Math.round(r.lost_hours!*s.hourly));
+ }
+ // Congelando na ordem de conclusão, a soma das horas de cada equipamento é a união das paradas.
+ let overlapped=0;
+ for(const tag of new Set(correctives.map(r=>r.equipment_tag))){
+  const done=correctives.filter(r=>r.equipment_tag===tag&&r.status==='concluida');
+  const spans=done.map(r=>[Date.parse(r.downtime_start!),Date.parse(r.downtime_end!)]).sort((a,b)=>a[0]-b[0]);
+  let union=0,from=0,to=0;
+  for(const [s,e] of spans){if(to>from&&s<to){overlapped++;to=Math.max(to,e);continue;}union+=to-from;from=s;to=e;}
+  union+=to-from;
+  const sum=done.reduce((n,r)=>n+r.lost_hours!,0);
+  assert.ok(Math.abs(sum-union/HOUR)<=0.01*done.length,`${tag}: soma ${sum} h, união ${union/HOUR} h`);
+ }
+ assert.ok(overlapped>=1,'nenhuma parada sobreposta para exercitar a regra');
+});
+
+/* ───────────── SQL ───────────── */
+
+test('SQL: aplica num banco novo com o espelho do teste, passa pelas travas e as consultas respondem',async()=>{
+ await run(files.mirror);
+ assert.equal(await count(`SELECT count(*)::int n FROM equipment WHERE tag IN (${REAL_TESTE.map(r=>`'${r.tag}'`).join(',')})`),13);
+ assert.equal(await count('SELECT count(*)::int n FROM equipment_types'),6);
+ for(const file of files.apply)await run(file);
+ // Travas ligadas o tempo todo: a carga não desliga nada.
+ assert.equal(await count(`SELECT count(*)::int n FROM pg_trigger WHERE tgname IN (${GUARDS.map(g=>`'${g}'`).join(',')}) AND tgenabled='O'`),GUARDS.length);
+ assert.equal(await count("SELECT count(*)::int n FROM equipment WHERE id LIKE 'sim-%'"),sim.equipment.length);
+ assert.equal(await count("SELECT count(*)::int n FROM checklist_instances WHERE id LIKE 'sim-%' AND status='concluido'"),sim.instances.length);
+ assert.equal(await count("SELECT count(*)::int n FROM checklist_answers WHERE instance_id LIKE 'sim-%'"),sim.answers.length);
+ assert.equal(await count("SELECT count(*)::int n FROM equipment_readings WHERE id LIKE 'sim-%'"),sim.readings.length);
+ assert.equal(await count("SELECT count(*)::int n FROM maintenance_records WHERE id LIKE 'sim-%'"),sim.records.length);
+ assert.equal(await count("SELECT count(*)::int n FROM equipment_impediments WHERE id LIKE 'sim-%'"),sim.impediments.length);
+ // Configuração: tipo macro e valor/hora nos tipos e os 6 modelos pré-uso ligados a cada tipo do macro.
+ assert.equal(await count('SELECT count(*)::int n FROM equipment_types WHERE macro_type IS NOT NULL AND hourly_cents IS NOT NULL'),8);
+ assert.equal(await count("SELECT count(*)::int n FROM checklist_templates t JOIN checklist_versions v ON v.template_id=t.id AND v.version=1 WHERE t.code LIKE 'PRE-%' AND v.moment='pre_uso'"),6);
+ const panel=await maintenancePanel(manager,new URL('http://x/?periodo=todos'));
+ assert.equal(panel.rows.length,27);
+ const statuses=new Set(panel.rows.map(r=>r.status));
+ for(const s of ['em_dia','pendente','atrasada'])assert.ok(statuses.has(s as never),`painel sem ${s}: ${[...statuses]}`);
+ const records=await maintenanceRecords(manager,new URL('http://x/?kind=corretiva&periodo=todos'));
+ const open=records.records.filter(r=>r.status==='em_andamento');
+ assert.ok(open.length>=2&&open.length<=3,`${open.length} corretivas abertas`);
+ assert.ok(open.every(r=>r.stopped&&r.downtime_end==null));
+ const checklists=await equipmentChecklists(manager,new URL('http://x/'));
+ assert.ok(checklists.checklists.length>0);
+ for(const e of sim.fleet){const eq=checklists.equipment.find(x=>x.tag===e.tag)!;assert.ok(eq.versions.length===1,`${e.tag} sem checklist pré-uso`);assert.ok(eq.horimetro);}
+ assert.equal(checklists.equipment.filter(e=>e.impediments.length).length,open.length);
+ const groups=await openNcGroups(manager,new URL('http://x/'));
+ assert.ok(groups.groups.length>0);
+});
+
+test('SQL: segunda aplicação é recusada com a mensagem',async()=>{
+ await rejectsWith(run(files.apply[0]),'Simulação já aplicada: rode remove.sql antes.');
+ await rejectsWith(run(files.apply[1]),`Arquivo apply-02.sql já aplicado.`);
+});
+
+test('SQL: produção é recusada com a mensagem',async()=>{
+ await db.run(`CREATE SCHEMA IF NOT EXISTS nautilus; GRANT USAGE ON SCHEMA nautilus TO ${role}`);
+ const prod=`; SET LOCAL search_path TO nautilus, public`;
+ await rejectsWith(run(files.apply[0],prod),'Simulação não pode ser aplicada na produção.');
+ await rejectsWith(run(files.apply[1],prod),'Simulação não pode ser aplicada na produção.');
+ await rejectsWith(run(files.remove,prod),'Simulação não pode ser removida na produção.');
+ await rejectsWith(run(files.mirror,prod),'Espelho do teste não pode ser aplicado na produção.');
+});
+
+/** Linhas que não são da simulação, por tabela (o que a remoção não pode apagar). */
+async function realRows(){
+ const out:Row={};
+ for(const t of [...SIM_TABLES,'equipment_types','checklist_templates','checklist_versions','checklist_questions','checklist_links','audits'])out[t]=await count(`SELECT count(*)::int n FROM ${t} WHERE id NOT LIKE 'sim-%'`);
+ out.answers=await count("SELECT count(*)::int n FROM checklist_answers WHERE instance_id NOT LIKE 'sim-%'");
+ return out;
+}
+async function simRows(){
+ const out:Row={};
+ for(const t of SIM_TABLES)out[t]=await count(`SELECT count(*)::int n FROM ${t} WHERE id LIKE 'sim-%'`);
+ out.answers=await count("SELECT count(*)::int n FROM checklist_answers WHERE instance_id LIKE 'sim-%'");
+ return out;
+}
+const config=()=>db.all("SELECT t.name,t.macro_type,t.hourly_cents FROM equipment_types t ORDER BY t.name");
+
+test('SQL: sem dependência real, remover e reaplicar volta ao mesmo estado',async()=>{
+ const before=await realRows(),types=await config();
+ await run(files.remove);
+ assert.deepEqual(Object.values(await simRows()).filter(n=>n>0),[]);
+ assert.deepEqual(await realRows(),before);
+ assert.deepEqual(await config(),types);
+ for(const file of files.apply)await run(file);
+ assert.equal(await count("SELECT count(*)::int n FROM checklist_answers WHERE instance_id LIKE 'sim-%'"),sim.answers.length);
+ assert.deepEqual(await realRows(),before);
+});
+
+test('SQL: remoção apaga só o simulado, mantém configuração e reais; SIM com registro real é desativado',async()=>{
+ const target=sim.equipment[0];
+ const real=await maintenanceMutate('maint/corrective',{operationKey:crypto.randomUUID(),equipmentId:target.id,origin:'operacao',failure:'Falha real no equipamento simulado',
+  startedAt:new Date(Date.now()-2*HOUR).toISOString(),responsibleName:'Equipe real'},manager) as Row;
+ const before=await realRows(),types=await config();
+ notices=[];
+ await run(files.remove);
+ // Só o SIM com registro real fica, desativado; nada real sai e a configuração continua.
+ assert.deepEqual(await db.all("SELECT id,active FROM equipment WHERE id LIKE 'sim-%'"),[{id:target.id,active:0}]);
+ const left=await simRows();
+ assert.deepEqual(Object.entries(left).filter(([,n])=>n>0),[['equipment',1]]);
+ assert.deepEqual(await realRows(),before);
+ assert.deepEqual(await config(),types);
+ assert.ok(await db.first('SELECT 1 FROM maintenance_records WHERE id=?',real.id));
+ assert.equal(await count(`SELECT count(*)::int n FROM equipment WHERE active=1 AND tag IN (${REAL_TESTE.map(r=>`'${r.tag}'`).join(',')})`),13);
+ assert.equal(await count("SELECT count(*)::int n FROM checklist_links l JOIN checklist_versions v ON v.id=l.version_id JOIN checklist_templates t ON t.id=v.template_id WHERE t.code LIKE 'PRE-%'"),8);
+ assert.equal(await count(`SELECT count(*)::int n FROM pg_trigger WHERE tgname IN (${GUARDS.map(g=>`'${g}'`).join(',')}) AND tgenabled='O'`),GUARDS.length);
+ assert.ok(notices.some(n=>n.includes(real.id)&&n.includes(target.tag)),notices.join('\n'));
+ assert.ok(notices.some(n=>n.includes(target.tag)&&/desativado/.test(n)),notices.join('\n'));
+});
+
+test('SQL: remover duas vezes não falha',async()=>{
+ const before=await realRows(),left=await simRows();
+ await run(files.remove);
+ await run(files.remove);
+ assert.deepEqual(await realRows(),before);
+ assert.deepEqual(await simRows(),left);
+});
+
+test('SQL: cada arquivo de carga tem menos de 1,5 MB',()=>{
+ assert.ok(files.apply.length>=2);
+ for(const [i,file] of files.apply.entries())assert.ok(Buffer.byteLength(file,'utf8')<1_500_000,`apply-${String(i+1).padStart(2,'0')}: ${Buffer.byteLength(file,'utf8')} bytes`);
+});
+
+test('SQL: arquivos sem transação própria, sem troca de papel e sem esquema fixo',()=>{
+ for(const file of [...files.apply,files.remove,files.mirror]){
+  const statements=file.replace(/\$\$[\s\S]*?\$\$/g,'$$$$').replace(/'(?:[^']|'')*'/g,"''");
+  assert.doesNotMatch(statements,/^\s*(BEGIN|COMMIT|ROLLBACK|START TRANSACTION)\b/im);
+  assert.doesNotMatch(file,/\bSET\s+(LOCAL\s+)?ROLE\b|\bCREATE\s+EXTENSION\b|\b(public|nautilus|nautilus_teste)\.\w/i);
+ }
+ for(const file of files.apply)assert.doesNotMatch(file,/DISABLE TRIGGER/);
+ assert.match(files.remove,/DISABLE TRIGGER USER/);
+});
