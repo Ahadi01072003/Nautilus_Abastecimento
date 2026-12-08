@@ -337,7 +337,8 @@ function readingOf(b:Row){
  const kind=b.readingKind;if(kind!=='horimetro'&&kind!=='odometro')throw new AppError('Informe se a leitura é de horímetro ou odômetro.');
  return {kind:kind as 'horimetro'|'odometro',value:num(b.reading,'Leitura',0)};
 }
-async function insertReading(tx:Executor,a:Actor,equipmentId:string,kind:string,value:number,readAt:string,source:'manual'|'manutencao',recordId:string|null,note:string){
+/** Leitura de horímetro ou odômetro (a trava do banco confere a ordem e o ritmo). Também usada pelo checklist do equipamento. */
+export async function insertReading(tx:Executor,a:Member,equipmentId:string,kind:string,value:number,readAt:string,source:'manual'|'manutencao'|'checklist',recordId:string|null,note:string){
  const rid=id();
  await tx.run('INSERT INTO equipment_readings(id,equipment_id,kind,value,read_at,registered_at,source,record_id,note,author_id,author_name) VALUES(?,?,?,?,?,?,?,?,?,?,?)',rid,equipmentId,kind,value,readAt,now(),source,recordId,note,a.id,a.name);
  return rid;

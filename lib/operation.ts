@@ -1,6 +1,7 @@
 // Operação: execução das OS por etapa (iniciar, bloquear, pausar, retomar, finalizar,
 // dispensar), apontamentos, checklists na OS, NC crítica com bloqueio global do equipamento
 // e encerramento automático. Cada comando trava a OS e a etapa; repetições não duplicam.
+// A resposta, as pendências e a NC crítica de equipamento valem também no checklist do equipamento (Manutenção).
 import {db,type Executor,type Row} from './db';
 import {AppError,required,text} from './domain';
 import {type Member,isManager,has,requireAny,canCancelOrders} from './permissions';
@@ -420,6 +421,56 @@ async function dispense(b:Row,a:Actor){
  });
 }
 
+/** Valida e grava a resposta (C, NC ou N/A, com observação): a mesma regra no checklist da OS e no do equipamento. */
+export async function saveChecklistAnswer(tx:Executor,a:Member,inst:Row,questions:Row[],b:Row,t:string){
+ const q=questions.find(x=>x.id===b.questionId);if(!q)throw new AppError('Pergunta não pertence a este checklist.',400);
+ if(!['C','NC','NA'].includes(b.answer))throw new AppError('Responda C, NC ou N/A.');
+ if(b.answer==='NA'&&!q.allow_na)throw new AppError('Esta pergunta não aceita N/A.');
+ const note=text(b.note,1200);
+ await tx.run('INSERT INTO checklist_answers(instance_id,version_id,question_id,answer,note,answered_at,answered_by,answered_by_name) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT (instance_id,question_id) DO UPDATE SET answer=excluded.answer,note=excluded.note,answered_at=excluded.answered_at,answered_by=excluded.answered_by,answered_by_name=excluded.answered_by_name',inst.id,inst.version_id,q.id,b.answer,note,t,a.id,a.name);
+ return q;
+}
+/** Pendências para concluir o checklist (pergunta obrigatória sem resposta, observação exigida em branco). */
+export function requireNoPendencies(questions:Row[],answers:Row[]){
+ const missing:string[]=[];
+ for(const q of questions){
+  const ans=answers.find(x=>x.question_id===q.id);
+  if(!ans){if(q.required)missing.push(`${q.position}. sem resposta`);continue;}
+  if((q.note_on as string[]).includes(ans.answer)&&!ans.note.trim())missing.push(`${q.position}. observação obrigatória para ${ans.answer==='NA'?'N/A':ans.answer}`);
+ }
+ if(missing.length)throw new AppError(`Pendências: ${missing.join('; ')}.`,409);
+}
+
+/** NC crítica de equipamento: impedimento global imediato, antes de concluir o checklist, e interrupção das etapas em
+ * andamento que usam o equipamento (em qualquer OS). Com a OS de origem, o motivo cita a OS e o evento fica nela; sem
+ * OS (checklist do equipamento), o motivo cita o checklist. Com o impedimento desta resposta ainda aberto, nada muda. */
+export async function criticalNcImpediment(tx:Executor,a:Member,e:{id:string,tag:string},q:{id:string,text:string},instanceId:string,wo:Row|null):Promise<{impedimentId:string,repeated:boolean,affected:number}>{
+ const source=`checklist:${instanceId}:${q.id}`;
+ const open=await tx.first('SELECT id FROM equipment_impediments WHERE source_ref=? AND released_at IS NULL',source);
+ if(open)return {impedimentId:open.id,repeated:true,affected:0};
+ const imp=id(),t=now();
+ await tx.run("INSERT INTO equipment_impediments(id,equipment_id,kind,reason,source_ref,opened_at,opened_by,opened_by_name) VALUES(?,?,'nc_critica',?,?,?,?,?)",imp,e.id,`NC crítica: “${q.text}” (${wo?osNumber(wo.number):'checklist do equipamento'})`,source,t,a.id,a.name);
+ if(wo){
+  const inst=await tx.first('SELECT os_step_id FROM checklist_instances WHERE id=?',instanceId);
+  await event(tx,a,wo,inst?.os_step_id??null,'nc_critica','nc:'+source,{equipment:e.tag,question:q.text,impediment:imp});
+  await audit(tx,a,'Condição técnica: NC crítica',e.id,{tag:e.tag,question:q.text,workOrder:wo.number,impediment:imp});
+ }else await audit(tx,a,'Condição técnica: NC crítica',e.id,{tag:e.tag,question:q.text,impediment:imp,checklist:instanceId});
+ // Etapas em andamento que usam o equipamento (em qualquer OS) são interrompidas com o motivo.
+ const affected=await tx.all(`SELECT o.*,w.id wid,w.number FROM os_steps o JOIN reservations r ON r.plan_step_id=o.plan_step_id AND r.status<>'liberada' JOIN work_orders w ON w.id=o.work_order_id
+  WHERE r.equipment_id=? AND o.status = ANY(?::text[]) FOR UPDATE OF o`,e.id,ACTIVE);
+ for(const s of affected){
+  const ev=await event(tx,a,{id:s.wid},s.id,'interrupcao_tecnica',`ncstop:${imp}:${s.id}`,{equipment:e.tag,impediment:imp});
+  await tx.run("INSERT INTO occurrences(id,work_order_id,os_step_id,kind,blocking,description,equipment_id,impediment_id,occurred_at,registered_at,author_id,author_name,operation_key) VALUES(?,?,?,'bloqueio',1,?,?,?,?,?,?,?,?)",id(),s.wid,s.id,`Equipamento ${e.tag} bloqueado por NC crítica: “${q.text}”.`,e.id,imp,t,t,a.id,a.name,`ncocc:${imp}:${s.id}`);
+  await interrupt(tx,s,ev,t);
+ }
+ return {impedimentId:imp,repeated:false,affected:affected.length};
+}
+/** Resposta da NC crítica de equipamento para quem preencheu. */
+export function criticalNcMessage(tag:string,r:{repeated:boolean,affected:number}){
+ if(r.repeated)return `Equipamento ${tag} já está bloqueado por esta NC crítica.`;
+ return `Equipamento ${tag} bloqueado em todo o sistema por NC crítica.${r.affected?` ${r.affected} etapa(s) em andamento foram interrompidas.`:''} A liberação é feita pela liberação técnica.`;
+}
+
 async function checklistMutate(path:string,b:Row,a:Actor,key:string){
  const t=now();
  if(path==='ops/checklist/start'){
@@ -456,16 +507,14 @@ async function checklistMutate(path:string,b:Row,a:Actor,key:string){
  return db().tx(async tx=>{
   const inst=await tx.first('SELECT * FROM checklist_instances WHERE id=? FOR UPDATE',idOf(b.instanceId,'Checklist'));
   if(!inst)throw new AppError('Checklist não encontrado.',404);
+  // Checklist do equipamento (sem OS) é preenchido na Manutenção.
+  if(!inst.work_order_id)throw new AppError('Este é um checklist do equipamento: preencha em Manutenção › Checklists.',409);
   const wo=await lockOrder(tx,a,inst.work_order_id);
   if(inst.status==='concluido')throw new AppError('Checklist concluído: as respostas não podem mais ser alteradas.',409);
   const questions=await tx.all('SELECT * FROM checklist_questions WHERE version_id=? ORDER BY position',inst.version_id);
 
   if(path==='ops/checklist/answer'){
-   const q=questions.find(x=>x.id===b.questionId);if(!q)throw new AppError('Pergunta não pertence a este checklist.',400);
-   if(!['C','NC','NA'].includes(b.answer))throw new AppError('Responda C, NC ou N/A.');
-   if(b.answer==='NA'&&!q.allow_na)throw new AppError('Esta pergunta não aceita N/A.');
-   const note=text(b.note,1200);
-   await tx.run('INSERT INTO checklist_answers(instance_id,version_id,question_id,answer,note,answered_at,answered_by,answered_by_name) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT (instance_id,question_id) DO UPDATE SET answer=excluded.answer,note=excluded.note,answered_at=excluded.answered_at,answered_by=excluded.answered_by,answered_by_name=excluded.answered_by_name',inst.id,inst.version_id,q.id,b.answer,note,t,a.id,a.name);
+   const q=await saveChecklistAnswer(tx,a,inst,questions,b,t);
    let message='Resposta salva.';
    if(b.answer==='NC'&&q.critical){
     if(q.target==='equipamento'){
@@ -474,22 +523,7 @@ async function checklistMutate(path:string,b:Row,a:Actor,key:string){
      if(!equipmentId)throw new AppError('Informe qual equipamento apresentou a não conformidade crítica.');
      const e=await tx.first("SELECT e.id,e.tag FROM equipment e JOIN reservations r ON r.equipment_id=e.id JOIN plans p ON p.id=r.plan_id WHERE e.id=? AND p.id=? AND r.status<>'liberada' LIMIT 1",equipmentId,wo.current_plan_id)||(inst.equipment_id?await tx.first('SELECT id,tag FROM equipment WHERE id=?',equipmentId):null);
      if(!e)throw new AppError('Escolha um equipamento alocado nesta OS.');
-     const source=`checklist:${inst.id}:${q.id}`;
-     if(!await tx.first('SELECT 1 FROM equipment_impediments WHERE source_ref=? AND released_at IS NULL',source)){
-      const imp=id();
-      await tx.run("INSERT INTO equipment_impediments(id,equipment_id,kind,reason,source_ref,opened_at,opened_by,opened_by_name) VALUES(?,?,'nc_critica',?,?,?,?,?)",imp,e.id,`NC crítica: “${q.text}” (${osNumber(wo.number)})`,source,t,a.id,a.name);
-      await event(tx,a,wo,inst.os_step_id,'nc_critica','nc:'+source,{equipment:e.tag,question:q.text,impediment:imp});
-      await audit(tx,a,'Condição técnica: NC crítica',e.id,{tag:e.tag,question:q.text,workOrder:wo.number,impediment:imp});
-      // Etapas em andamento que usam o equipamento (em qualquer OS) são interrompidas com o motivo.
-      const affected=await tx.all(`SELECT o.*,w.id wid,w.number FROM os_steps o JOIN reservations r ON r.plan_step_id=o.plan_step_id AND r.status<>'liberada' JOIN work_orders w ON w.id=o.work_order_id
-       WHERE r.equipment_id=? AND o.status = ANY(?::text[]) FOR UPDATE OF o`,e.id,ACTIVE);
-      for(const s of affected){
-       const ev=await event(tx,a,{id:s.wid},s.id,'interrupcao_tecnica',`ncstop:${imp}:${s.id}`,{equipment:e.tag,impediment:imp});
-       await tx.run("INSERT INTO occurrences(id,work_order_id,os_step_id,kind,blocking,description,equipment_id,impediment_id,occurred_at,registered_at,author_id,author_name,operation_key) VALUES(?,?,?,'bloqueio',1,?,?,?,?,?,?,?,?)",id(),s.wid,s.id,`Equipamento ${e.tag} bloqueado por NC crítica: “${q.text}”.`,e.id,imp,t,t,a.id,a.name,`ncocc:${imp}:${s.id}`);
-       await interrupt(tx,s,ev,t);
-      }
-      message=`Equipamento ${e.tag} bloqueado em todo o sistema por NC crítica.${affected.length?` ${affected.length} etapa(s) em andamento foram interrompidas.`:''} A liberação é feita pela liberação técnica.`;
-     }else message=`Equipamento ${e.tag} já está bloqueado por esta NC crítica.`;
+     message=criticalNcMessage(e.tag,await criticalNcImpediment(tx,a,{id:e.id,tag:e.tag},{id:q.id,text:q.text},inst.id,wo));
     }else{
      // NC crítica da atividade: impedimento local na etapa informada.
      const stepId=inst.os_step_id||(b.stepId?idOf(b.stepId,'Etapa'):null);
@@ -510,13 +544,7 @@ async function checklistMutate(path:string,b:Row,a:Actor,key:string){
 
   if(path==='ops/checklist/complete'){
    const answers=await tx.all('SELECT * FROM checklist_answers WHERE instance_id=?',inst.id);
-   const missing:string[]=[];
-   for(const q of questions){
-    const ans=answers.find(x=>x.question_id===q.id);
-    if(!ans){if(q.required)missing.push(`${q.position}. sem resposta`);continue;}
-    if((q.note_on as string[]).includes(ans.answer)&&!ans.note.trim())missing.push(`${q.position}. observação obrigatória para ${ans.answer==='NA'?'N/A':ans.answer}`);
-   }
-   if(missing.length)throw new AppError(`Pendências: ${missing.join('; ')}.`,409);
+   requireNoPendencies(questions,answers);
    await tx.run("UPDATE checklist_instances SET status='concluido',completed_at=?,completed_by=?,completed_by_name=? WHERE id=?",t,a.id,a.name,inst.id);
    const nc=answers.filter(x=>x.answer==='NC').length;
    await audit(tx,a,'Operação: checklist concluído',wo.id,{number:wo.number,instance:inst.id,nc});

@@ -1,0 +1,426 @@
+// Manutenção · checklist do equipamento fora da OS: horímetro com mensagens claras, NC crítica que impede o
+// equipamento na hora e corretiva que só abre quando o checklist é concluído. O checklist da OS continua como era.
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {freshDatabase,addMember,seedOperation} from './helpers';
+import {mutate} from '../lib/service';
+import {registryMutate} from '../lib/registry';
+import {flowsMutate} from '../lib/flows';
+import {planningMutate,planDetail} from '../lib/planning';
+import {conditionMutate} from '../lib/condition';
+import {orderDetail,operationMutate} from '../lib/operation';
+import {maintenanceMutate,preventiveRows} from '../lib/maintenance';
+import {hoursValue,hourmeterProblem,equipmentChecklists,equipmentChecklist,equipmentChecklistMutate} from '../lib/equipment-checklist';
+import type {Member} from '../lib/permissions';
+import type {Database,Row} from '../lib/db';
+
+let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database;
+let manager:Member,tech:Member,operator:Member,planner:Member,viewer:Member;
+let typeId:string,templateId:string,flow:string,org:string,loc:string;
+const rejects=(p:Promise<unknown>,status:number,pattern?:RegExp)=>assert.rejects(p,(e:{status?:number;message:string})=>{assert.equal(e.status,status,e.message);if(pattern)assert.match(e.message,pattern);return true;});
+const key=()=>crypto.randomUUID();
+const ago=(h:number)=>new Date(Date.now()-h*3600000).toISOString();
+const set=async(who:Member,caps:string[],profile:string)=>{const m=await db.first('SELECT * FROM members WHERE id=?',who.id);await mutate('members',{id:who.id,username:m!.username,name:m!.name,role:profile,capabilities:caps},manager);return {...who,profile,capabilities:caps} as Member;};
+const ck=(path:string,b:Row,who:Member=operator)=>equipmentChecklistMutate('maint/checklist/'+path,b,who) as Promise<Row>;
+const ops=(path:string,b:Row,who:Member=operator)=>operationMutate('ops/'+path,{operationKey:key(),...b},who) as Promise<Row>;
+const list=(query='',who:Member=operator)=>equipmentChecklists(who,new URL('http://x/'+query));
+const QUESTIONS=[
+ {text:'Freio de serviço',required:true,critical:true,target:'equipamento',allowNa:false,noteOn:['NC']},
+ {text:'Pneus',required:true,critical:false,target:'equipamento',allowNa:true,noteOn:['NC']},
+ {text:'Extintor',required:true,critical:false,target:'equipamento',allowNa:true,noteOn:['NC']},
+];
+const BRAKE={'Freio de serviço':{answer:'NC',note:'Pedal sem resposta'}};
+/** Data e hora curtas (dd/mm hh:mm) em São Paulo, como nas mensagens de horímetro. */
+const short=(iso:string)=>{const p=Object.fromEntries(new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(iso)).map(x=>[x.type,x.value]));return `${p.day}/${p.month} ${p.hour}:${p.minute}`;};
+
+before(async()=>{
+ ctx=await freshDatabase();db=ctx.database;await seedOperation(db);
+ manager=await addMember(db,'manager',{mustChange:false});
+ tech=await addMember(db,'maintainer');// só Manutenção
+ operator=await addMember(db,'operator');// só Operação
+ planner=await set(await addMember(db,'planner'),['planejamento'],'planner');
+ viewer=await set(await addMember(db,'fueler'),['acompanhamento'],'fueler');
+ const reg=(p:string,b:Row)=>registryMutate('registry/'+p,b,manager) as Promise<{id:string}>;
+ typeId=(await reg('equipment-types',{name:'Empilhadeira',macroType:'empilhadeira',hourlyValue:'180,00'})).id;
+ await db.run("UPDATE equipment SET type_id=? WHERE id IN ('eq1','eq2')",typeId);
+ templateId=(await reg('checklists',{code:'PRE-EMP',title:'Pré-uso da empilhadeira',moment:'pre_uso',links:{equipmentTypeIds:[typeId]},questions:QUESTIONS})).id;
+ // OS com o equipamento (checklist da OS e etapas em andamento).
+ org=(await reg('orgs',{name:'Operação',acronym:'OPS',category:'interna',color:'#103B52'})).id;
+ loc=(await reg('locations',{kind:'unidade',name:'Base Açu'})).id;
+ flow=(await flowsMutate('flows/save',{code:'INSP',name:'Inspeção',steps:[{key:'insp-0001',name:'Inspeção',needs:[{equipmentTypeId:typeId,quantity:1}]}]},manager) as {id:string}).id;
+});
+after(async()=>{await ctx.drop();});
+
+let n=0;
+/** Equipamento novo, do tipo ligado ao PRE-EMP: cada teste usa o seu, sem misturar leituras e impedimentos. */
+async function equipment(type:string|null=typeId,tag?:string){
+ const id='eq-t'+(++n);
+ await db.run("INSERT INTO equipment(id,tag,description,type,type_id,fuel_ids,active) VALUES(?,?,'Empilhadeira de teste','Empilhadeira',?,ARRAY['diesel'],1)",id,tag||`EMP-T${n}`,type);
+ return id;
+}
+/** Perguntas da versão do checklist, pelo texto. */
+async function questions(instanceId:string):Promise<Record<string,string>>{
+ const qs=await db.all('SELECT q.id,q.text FROM checklist_questions q JOIN checklist_instances i ON i.version_id=q.version_id WHERE i.id=? ORDER BY q.position',instanceId);
+ return Object.fromEntries(qs.map(q=>[q.text,q.id]));
+}
+/** Inicia o checklist do equipamento e responde Conforme em tudo, menos o que vier em `answers`. */
+async function fill(equipmentId:string,hourmeter:unknown,answers:Record<string,{answer:string,note?:string}>={},who:Member=operator){
+ const {id}=await ck('start',{operationKey:key(),equipmentId,hourmeter},who);
+ const qs=await questions(id),results:Record<string,Row>={};
+ for(const [text,qid] of Object.entries(qs))results[text]=await ck('answer',{instanceId:id,questionId:qid,...(answers[text]||{answer:'C'})},who);
+ return {id:id as string,qs,results};
+}
+const correctives=(equipmentId:string)=>db.all("SELECT *,reading::float8 reading FROM maintenance_records WHERE equipment_id=? AND kind='corretiva' ORDER BY created_at,id",equipmentId);
+const openImpediments=(equipmentId:string)=>db.all('SELECT * FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL ORDER BY opened_at,id',equipmentId);
+const readings=(equipmentId:string)=>db.all('SELECT *,value::float8 value FROM equipment_readings WHERE equipment_id=? ORDER BY read_at',equipmentId);
+const instance=(id:string)=>db.first('SELECT *,hourmeter::float8 hourmeter FROM checklist_instances WHERE id=?',id) as Promise<Row>;
+const audits=(action:string,entityId:string)=>db.all('SELECT author_id,detail FROM audits WHERE action=? AND entity_id=? ORDER BY created_at',action,entityId);
+
+const at=(day:number,h:number)=>new Date(Date.UTC(2031,2,day,h+3)).toISOString();
+/** Lança uma OS de inspeção com o equipamento. */
+async function launch(day:number,eq:string){
+ const {id}=await planningMutate('planning/create',{activityTypeId:flow},planner) as {id:string};
+ const p=(await planDetail(planner,id)).plan;
+ await planningMutate('planning/save',{id,version:p.version,orgId:org,locationId:loc,plannedStart:at(day,7),plannedEnd:at(day,18),steps:p.steps.map((s:Row)=>({key:s.step_key,included:true,plannedStart:at(day,8),plannedEnd:at(day,10),
+  needs:s.needs.map((x:Row)=>({equipmentTypeId:x.equipment_type_id,functionId:x.function_id,quantity:x.quantity})),equipmentIds:[eq],operatorIds:[]}))},planner);
+ const v=(await planDetail(planner,id)).plan.version;
+ return (await planningMutate('planning/launch',{id,version:v,launchKey:key()},planner) as {workOrderId:string}).workOrderId;
+}
+/** Inicia na OS o checklist PRE-EMP previsto para o equipamento. */
+async function osChecklist(wo:string,eq:string){
+ const d=await orderDetail(operator,wo);
+ const req=d.requirements.find((r:Row)=>r.code==='PRE-EMP'&&r.equipment_id===eq)!;
+ const {id}=await ops('checklist/start',{workOrderId:wo,requirementId:req.id});
+ return {id:id as string,qs:await questions(id)};
+}
+
+test('checklist sem OS: inicia com horímetro, responde e conclui; a leitura de origem checklist move a preventiva por horas',async()=>{
+ const plan=await maintenanceMutate('maint/plan',{equipmentId:'eq1',name:'Preventiva 250 h',method:'horimetro',interval:250,tolerance:25,anchorReading:1000,tasks:['Trocar óleo'],cycleMode:'fixo'},tech) as Row;
+ const row=async()=>(await preventiveRows()).find(r=>r.planId===plan.id)!;
+ assert.equal((await row()).current,null);
+ // A lista traz o equipamento com o checklist pré-uso aplicável (pelo tipo) e ainda sem horímetro.
+ const before=await list();
+ const eq=before.equipment.find((e:Row)=>e.id==='eq1')!;
+ assert.deepEqual({...eq,versions:eq.versions.map((v:Row)=>[v.templateId,v.title])},{id:'eq1',tag:'EMP-01',description:'Empilhadeira',typeName:'Empilhadeira',macro:'empilhadeira',macroLabel:'Empilhadeiras',horimetro:null,impediments:[],
+  versions:[[templateId,'Pré-uso da empilhadeira']]});
+ assert.equal(before.canFill,true);
+ const {id}=await ck('start',{operationKey:key(),equipmentId:'eq1',hourmeter:'1.250'});
+ const qs=await questions(id);
+ assert.equal((await instance(id)).hourmeter,1250);
+ // As mesmas validações do checklist da OS.
+ await rejects(ck('answer',{instanceId:id,questionId:qs['Freio de serviço'],answer:'NA'}),400,/^Esta pergunta não aceita N\/A\.$/);
+ await rejects(ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'X'}),400,/^Responda C, NC ou N\/A\.$/);
+ await rejects(ck('answer',{instanceId:id,questionId:'outra',answer:'C'}),400,/^Pergunta não pertence a este checklist\.$/);
+ assert.equal((await ck('answer',{instanceId:id,questionId:qs['Freio de serviço'],answer:'C'})).message,'Resposta salva.');
+ await rejects(ck('complete',{instanceId:id}),409,/^Pendências: 2\. sem resposta; 3\. sem resposta\.$/);
+ await ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'NC'});
+ await ck('answer',{instanceId:id,questionId:qs['Extintor'],answer:'NA'});
+ await rejects(ck('complete',{instanceId:id}),409,/^Pendências: 2\. observação obrigatória para NC\.$/);
+ await ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'NC',note:'Desgaste no limite'});
+ const draft=await equipmentChecklist(operator,id);
+ assert.deepEqual([draft.instance.status,draft.answers.length,draft.questions.map((q:Row)=>q.text),draft.correctives],['rascunho',3,['Freio de serviço','Pneus','Extintor'],[]]);
+ const done=await ck('complete',{instanceId:id});
+ assert.equal(done.message,'Checklist concluído com 1 NC.');
+ // Conclui com a leitura de horímetro de origem "checklist", feita agora por quem concluiu.
+ const inst=await instance(id);
+ assert.deepEqual([inst.status,inst.hourmeter,inst.work_order_id,inst.completed_by],['concluido',1250,null,operator.id]);
+ const [reading]=await readings('eq1');
+ assert.deepEqual([reading.id,reading.kind,reading.value,reading.source,reading.record_id,reading.author_id],[inst.reading_id,'horimetro',1250,'checklist',id,operator.id]);
+ assert.ok(Math.abs(Date.parse(reading.read_at)-Date.now())<60000,'leitura feita agora');
+ // A preventiva por horas anda sozinha com essa leitura.
+ assert.equal((await row()).current,1250);
+ assert.equal((await correctives('eq1')).length,0,'NC comum não abre corretiva');
+ const [log]=await audits('Manutenção: checklist do equipamento concluído','eq1');
+ assert.equal(log.author_id,operator.id);
+ assert.deepEqual(JSON.parse(log.detail),{tag:'EMP-01',instance:id,nc:1,critical:0,hourmeter:1250});
+ const after=await list('?equipment=eq1');
+ assert.deepEqual(after.equipment.find((e:Row)=>e.id==='eq1')!.horimetro,{value:1250,read_at:reading.read_at});
+ assert.deepEqual(after.checklists.map((c:Row)=>[c.id,c.status,c.tag,c.title,c.hourmeter,c.nc,c.criticalNc,c.correctives]),[[id,'concluido','EMP-01','Pré-uso da empilhadeira',1250,1,0,0]]);
+});
+
+test('horímetro menor que a última leitura é recusado com a mensagem clara',async()=>{
+ const eq=await equipment(),readAt=ago(2);
+ await maintenanceMutate('maint/reading',{equipmentId:eq,kind:'horimetro',value:1245,readAt},tech);
+ const lower=/^Horímetro 1\.230 h é menor que a última leitura \(1\.245 h em \d{2}\/\d{2} \d{2}:\d{2}\)\.$/;
+ await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:'1.230'}),409,lower);
+ await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:1230}),409,new RegExp(`\\(1\\.245 h em ${short(readAt)}\\)\\.$`));
+ assert.equal((await db.first('SELECT count(*)::int n FROM checklist_instances WHERE equipment_id=?',eq))!.n,0,'nada é iniciado');
+ // Na conclusão, o horímetro final (informado ou o do início) passa pela mesma conferência: nada conclui nem é lido.
+ const {id}=await fill(eq,1246);
+ await rejects(ck('complete',{instanceId:id,hourmeter:'1230'}),409,lower);
+ assert.equal((await instance(id)).status,'rascunho');
+ assert.equal((await readings(eq)).length,1);
+ // As outras duas mensagens: maior que uma leitura registrada depois e avanço maior que o tempo decorrido.
+ const other=await equipment(),first=ago(10),later=ago(2);
+ await maintenanceMutate('maint/reading',{equipmentId:other,kind:'horimetro',value:1000,readAt:first},tech);
+ await maintenanceMutate('maint/reading',{equipmentId:other,kind:'horimetro',value:1005,readAt:later},tech);
+ assert.equal(await hourmeterProblem(db,other,1010,ago(5)),`Horímetro 1.010 h é maior que uma leitura registrada depois (1.005 h em ${short(later)}).`);
+ assert.equal(await hourmeterProblem(db,other,1004,ago(5)),null);
+ assert.equal(await hourmeterProblem(db,other,999.5,ago(5)),`Horímetro 999,5 h é menor que a última leitura (1.000 h em ${short(first)}).`);
+ assert.equal(await hourmeterProblem(db,other,1020,new Date().toISOString()),`Horímetro 1.020 h avança mais horas do que se passaram desde a última leitura (1.005 h em ${short(later)}).`);
+ assert.equal(await hourmeterProblem(db,other,1007.5,new Date().toISOString()),null);
+ await rejects(ck('start',{operationKey:key(),equipmentId:other,hourmeter:'1.020'}),409,/^Horímetro 1\.020 h avança mais horas do que se passaram desde a última leitura \(1\.005 h em \d{2}\/\d{2} \d{2}:\d{2}\)\.$/);
+});
+
+test('horímetro "1.234,5", "1234,5" e "1234.5" valem 1234,5',async()=>{
+ for(const v of ['1.234,5','1234,5','1234.5',1234.5,' 1.234,5 '])assert.equal(hoursValue(v,'Horímetro'),1234.5,String(v));
+ assert.equal(hoursValue('1.234','Horímetro'),1234);
+ assert.equal(hoursValue('12.345.678','Horímetro'),12345678);
+ assert.equal(hoursValue('0','Horímetro'),0);
+ assert.equal(hoursValue('7.5','Horímetro'),7.5);
+ for(const v of ['','  ','abc','1,2,3','1.23,5','1.234.5','-5','1234,56','1234.56',1234.56,-1,Number.NaN,Infinity,null,undefined,{},'100000000,1'])
+  assert.throws(()=>hoursValue(v,'Horímetro'),{message:'Horímetro: valor inválido.',status:400},String(v));
+ for(const v of ['1.234,5','1234,5','1234.5']){
+  const eq=await equipment();
+  const {id}=await fill(eq,v);
+  assert.equal((await instance(id)).hourmeter,1234.5,v);
+  await ck('complete',{instanceId:id,hourmeter:v});
+  assert.deepEqual((await readings(eq)).map(r=>r.value),[1234.5],v);
+ }
+ await rejects(ck('start',{operationKey:key(),equipmentId:await equipment(),hourmeter:''}),400,/^Horímetro: valor inválido\.$/);
+});
+
+test('equipamento sem checklist pré-uso vinculado: mensagem clara',async()=>{
+ const message=/^Este equipamento não tem checklist pré-uso vinculado\. Vincule um modelo em Cadastros gerais › Checklists\.$/;
+ // Tipo novo, sem tipo macro: só um checklist de outro momento ligado a ele.
+ const bare=(await registryMutate('registry/equipment-types',{name:'Manipulador telescópico'},manager) as Row).id;
+ await registryMutate('registry/checklists',{code:'ATV-MT',title:'Liberação da área',moment:'pre_atividade',links:{equipmentTypeIds:[bare]},questions:[{text:'Área isolada',required:true,critical:false,target:'atividade',allowNa:true,noteOn:[]}]},manager);
+ const eq=await equipment(bare,'MT-01'),untyped=await equipment(null,'SEM-TIPO');
+ await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:10}),409,message);
+ await rejects(ck('start',{operationKey:key(),equipmentId:untyped,hourmeter:10}),409,message);
+ const l=await list();
+ const rows=Object.fromEntries(l.equipment.map((e:Row)=>[e.id,e]));
+ assert.deepEqual([rows[eq].versions,rows[eq].typeName,rows[eq].macro,rows[eq].macroLabel],[[],'Manipulador telescópico',null,'Sem tipo macro']);
+ assert.deepEqual([rows[untyped].versions,rows[untyped].typeName,rows[untyped].macro],[[],null,null]);
+ assert.equal((await db.first('SELECT count(*)::int n FROM checklist_instances WHERE equipment_id IN (?,?)',eq,untyped))!.n,0);
+});
+
+test('mais de um checklist pré-uso: escolhe qual preencher; equipamento inativo é recusado; reenvio não duplica',async()=>{
+ const eq=await equipment();
+ const extra=(await registryMutate('registry/checklists',{code:'PRE-EXTRA',title:'Pré-uso complementar',moment:'pre_uso',links:{equipmentIds:[eq]},
+  questions:[{text:'Buzina',required:true,critical:false,target:'equipamento',allowNa:false,noteOn:['NC']}]},manager) as Row).id;
+ await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:5}),400,/^Escolha qual checklist preencher\.$/);
+ const versions=(await list()).equipment.find((e:Row)=>e.id===eq)!.versions as Row[];
+ assert.deepEqual(versions.map(v=>v.templateId).sort(),[templateId,extra].sort());
+ const chosen=versions.find(v=>v.templateId===extra)!;
+ const body={operationKey:key(),equipmentId:eq,versionId:chosen.versionId,hourmeter:5};
+ const {id}=await ck('start',body);
+ assert.equal((await instance(id)).version_id,chosen.versionId);
+ assert.deepEqual(await ck('start',body),{id,repeated:true});
+ await rejects(ck('start',{operationKey:key(),equipmentId:eq,versionId:'outra',hourmeter:5}),400,/^Este checklist não se aplica a este equipamento\.$/);
+ await rejects(ck('start',{operationKey:key(),equipmentId:'nao-existe',hourmeter:5}),404);
+ const inactive=await equipment();
+ await db.run('UPDATE equipment SET active=0 WHERE id=?',inactive);
+ await rejects(ck('start',{operationKey:key(),equipmentId:inactive,hourmeter:5}),400,/^Equipamento inativo\.$/);
+ assert.equal((await list()).equipment.some((e:Row)=>e.id===inactive),false,'a lista traz só os ativos');
+});
+
+test('NC crítica impede na hora; a corretiva só abre ao concluir com horímetro válido',async()=>{
+ const eq=await equipment(),tag=(await db.first('SELECT tag FROM equipment WHERE id=?',eq))!.tag;
+ const {id,qs,results}=await fill(eq,500,BRAKE);
+ const brake=qs['Freio de serviço'];
+ assert.equal(results['Freio de serviço'].message,`Equipamento ${tag} bloqueado em todo o sistema por NC crítica. A liberação é feita pela liberação técnica. A corretiva abre quando o checklist for concluído.`);
+ let imps=await openImpediments(eq);
+ assert.equal(imps.length,1);
+ assert.deepEqual([imps[0].kind,imps[0].reason,imps[0].source_ref,imps[0].opened_by],['nc_critica','NC crítica: “Freio de serviço” (checklist do equipamento)',`checklist:${id}:${brake}`,operator.id]);
+ const [log]=await audits('Condição técnica: NC crítica',eq);
+ assert.deepEqual(JSON.parse(log.detail),{tag,question:'Freio de serviço',impediment:imps[0].id,checklist:id});
+ assert.equal((await correctives(eq)).length,0,'depois da resposta: impedimento aberto e nenhuma corretiva');
+ // Responder de novo a mesma NC não abre outro impedimento.
+ assert.equal((await ck('answer',{instanceId:id,questionId:brake,...BRAKE['Freio de serviço']})).message,`Equipamento ${tag} já está bloqueado por esta NC crítica.`);
+ assert.equal((await openImpediments(eq)).length,1);
+ // Horímetro inválido na conclusão: recusado, sem corretiva nem leitura.
+ await maintenanceMutate('maint/reading',{equipmentId:eq,kind:'horimetro',value:520,readAt:ago(1)},tech);
+ await rejects(ck('complete',{instanceId:id}),409,/^Horímetro 500 h é menor que a última leitura \(520 h em \d{2}\/\d{2} \d{2}:\d{2}\)\.$/);
+ assert.equal((await correctives(eq)).length,0);
+ assert.equal((await instance(id)).status,'rascunho');
+ const done=await ck('complete',{instanceId:id,hourmeter:'520,5'});
+ assert.equal(done.message,'Checklist concluído com 1 NC. 1 corretiva(s) aberta(s).');
+ const list=await correctives(eq);
+ assert.equal(list.length,1);
+ const [c]=list,answer=await db.first('SELECT answered_at FROM checklist_answers WHERE instance_id=? AND question_id=?',id,brake);
+ assert.deepEqual([c.origin,c.stopped,c.status,c.impediment_id,c.checklist_instance_id,c.checklist_question_id,c.failure,c.reading,c.reading_kind,c.downtime_start,c.downtime_end,c.started_at,c.operation_key,c.created_by],
+  ['checklist',1,'em_andamento',imps[0].id,id,brake,'Freio de serviço: Pedal sem resposta',520.5,'horimetro',answer!.answered_at,null,answer!.answered_at,`nccor:${id}:${brake}`,operator.id]);
+ imps=await openImpediments(eq);
+ assert.deepEqual(imps.map(i=>i.kind),['nc_critica'],'a corretiva adota o impedimento da NC (nenhum outro)');
+ assert.equal((await instance(id)).hourmeter,520.5,'o horímetro final fica na instância');
+ const [opened]=await audits('Manutenção: corretiva aberta por NC crítica',c.id);
+ assert.equal(opened.author_id,operator.id);
+ assert.deepEqual(JSON.parse((await audits('Manutenção: checklist do equipamento concluído',eq))[0].detail),{tag,instance:id,nc:1,critical:1,hourmeter:520.5});
+ const detail=await equipmentChecklist(operator,id);
+ assert.deepEqual(detail.correctives.map((x:Row)=>[x.id,x.status,x.checklist_question_id]),[[c.id,'em_andamento',brake]]);
+});
+
+test('rascunho abandonado com NC crítica: impedimento fica, nenhuma corretiva',async()=>{
+ const eq=await equipment();
+ const {id}=await fill(eq,100,BRAKE);
+ const imps=await openImpediments(eq);
+ assert.equal(imps.length,1);
+ assert.equal((await correctives(eq)).length,0);
+ assert.equal((await instance(id)).status,'rascunho');
+ assert.equal((await readings(eq)).length,0);
+ const l=await list(`?equipment=${eq}`,tech);
+ assert.deepEqual(l.checklists.map((c:Row)=>[c.id,c.status,c.nc,c.criticalNc,c.correctives]),[[id,'rascunho',1,1,0]]);
+ assert.deepEqual(l.equipment.find((e:Row)=>e.id===eq)!.impediments,[{id:imps[0].id,reason:'NC crítica: “Freio de serviço” (checklist do equipamento)'}]);
+});
+
+test('NC crítica repetida em outro checklist abre outra corretiva',async()=>{
+ const eq=await equipment();
+ const a=await fill(eq,300,BRAKE);
+ await ck('complete',{instanceId:a.id});
+ // O equipamento impedido ainda pode ser checado; a mesma NC crítica é uma falha nova.
+ const b=await fill(eq,300.5,BRAKE);
+ assert.match(b.results['Freio de serviço'].message,/bloqueado em todo o sistema/);
+ await ck('complete',{instanceId:b.id});
+ const list=await correctives(eq),imps=await openImpediments(eq);
+ assert.deepEqual(list.map(c=>c.checklist_instance_id),[a.id,b.id]);
+ assert.equal(imps.length,2);
+ assert.deepEqual(list.map(c=>c.impediment_id).sort(),imps.map(i=>i.id).sort());
+});
+
+test('duas NC críticas no mesmo checklist abrem duas corretivas',async()=>{
+ const publish=async(qs:Row[])=>{
+  const t=await db.first('SELECT current_version FROM checklist_templates WHERE id=?',templateId);
+  await registryMutate('registry/checklists',{id:templateId,expectedVersion:t!.current_version,title:'Pré-uso da empilhadeira',moment:'pre_uso',links:{equipmentTypeIds:[typeId]},questions:qs},manager);
+ };
+ await publish([...QUESTIONS,{text:'Freio de estacionamento',required:true,critical:true,target:'equipamento',allowNa:false,noteOn:['NC']}]);
+ try{
+  const eq=await equipment();
+  const {id,qs}=await fill(eq,40,{...BRAKE,'Freio de estacionamento':{answer:'NC',note:'Não segura na rampa'}});
+  assert.equal((await openImpediments(eq)).length,2);
+  const done=await ck('complete',{instanceId:id});
+  assert.equal(done.message,'Checklist concluído com 2 NC. 2 corretiva(s) aberta(s).');
+  const list=await correctives(eq);
+  const byQuestion:Record<string,Row>=Object.fromEntries(list.map(c=>[c.checklist_question_id,c]));
+  assert.deepEqual(Object.keys(byQuestion).sort(),[qs['Freio de serviço'],qs['Freio de estacionamento']].sort());
+  assert.equal(byQuestion[qs['Freio de estacionamento']].failure,'Freio de estacionamento: Não segura na rampa');
+  for(const [q,c] of Object.entries(byQuestion)){
+   const imp=await db.first('SELECT id FROM equipment_impediments WHERE source_ref=?',`checklist:${id}:${q}`);
+   assert.equal(c.impediment_id,imp!.id);
+  }
+ }finally{await publish(QUESTIONS);}// só neste teste: o modelo volta às 3 perguntas
+});
+
+test('concluir duas vezes não duplica leitura nem corretiva',async()=>{
+ const eq=await equipment();
+ const {id,qs}=await fill(eq,800,BRAKE);
+ // Toque duplo: as duas conclusões chegam ao mesmo tempo; depois, mais uma.
+ const both=await Promise.all([ck('complete',{instanceId:id}),ck('complete',{instanceId:id})]);
+ assert.deepEqual(both.map(r=>!!r.repeated).sort(),[false,true]);
+ assert.deepEqual(await ck('complete',{instanceId:id}),{ok:true,repeated:true});
+ assert.equal((await readings(eq)).length,1);
+ assert.equal((await correctives(eq)).length,1);
+ assert.equal((await audits('Manutenção: checklist do equipamento concluído',eq)).length,1);
+ await rejects(ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'NC',note:'x'}),409,/^Checklist concluído: as respostas não podem mais ser alteradas\.$/);
+});
+
+test('liberação técnica antes de concluir: a corretiva nasce com a parada encerrada na liberação',async()=>{
+ const eq=await equipment();
+ const {id}=await fill(eq,60,BRAKE);
+ const [imp]=await openImpediments(eq);
+ await conditionMutate('condition/release',{id:imp.id,reason:'Freio regulado',evidence:'Teste de frenagem'},tech);
+ const released=(await db.first('SELECT released_at FROM equipment_impediments WHERE id=?',imp.id))!.released_at;
+ await ck('complete',{instanceId:id});
+ const [c]=await correctives(eq);
+ assert.deepEqual([c.impediment_id,c.downtime_end,c.status,c.stopped,c.origin],[null,released,'em_andamento',1,'checklist']);
+ assert.ok(Date.parse(c.downtime_start)<Date.parse(released));
+ assert.equal((await openImpediments(eq)).length,0,'a corretiva não impede de novo o equipamento já liberado');
+});
+
+test('concluir a corretiva libera o impedimento da NC crítica',async()=>{
+ const eq=await equipment();
+ const {id}=await fill(eq,70,BRAKE);
+ await ck('complete',{instanceId:id});
+ const [c]=await correctives(eq),[imp]=await openImpediments(eq);
+ assert.equal(c.impediment_id,imp.id);
+ const endedAt=new Date().toISOString();
+ await maintenanceMutate('maint/finish',{id:c.id,endedAt,items:['Freio regulado']},tech);
+ assert.equal((await openImpediments(eq)).length,0);
+ const r=await db.first('SELECT status,downtime_end FROM maintenance_records WHERE id=?',c.id);
+ const i=await db.first('SELECT released_at,release_reason FROM equipment_impediments WHERE id=?',imp.id);
+ assert.deepEqual([r!.status,r!.downtime_end],['concluida',endedAt],'a parada termina na conclusão');
+ assert.deepEqual([!!i!.released_at,i!.release_reason],[true,'Fim da manutenção corretiva']);
+ assert.deepEqual((await equipmentChecklist(tech,id)).correctives.map((x:Row)=>[x.id,x.status]),[[c.id,'concluida']]);
+});
+
+test('operador conclui checklist com NC crítica; acompanhamento consulta mas não preenche (403)',async()=>{
+ const eq=await equipment();
+ const {id,qs}=await fill(eq,90,BRAKE,operator);
+ assert.equal((await ck('complete',{instanceId:id},operator)).message,'Checklist concluído com 1 NC. 1 corretiva(s) aberta(s).');
+ const [c]=await correctives(eq);
+ assert.equal(c.created_by,operator.id);
+ for(const [action,entity] of [['Condição técnica: NC crítica',eq],['Manutenção: corretiva aberta por NC crítica',c.id],['Manutenção: checklist do equipamento concluído',eq]])
+  assert.deepEqual((await audits(action,entity)).map(x=>x.author_id),[operator.id],action);
+ // Acompanhamento consulta a lista, os filtros e o checklist, mas não preenche.
+ const l=await list('?nc=1&periodo=7&macro=empilhadeira',viewer);
+ assert.equal(l.canFill,false);
+ assert.ok(l.checklists.some((x:Row)=>x.id===id));
+ assert.equal((await list('?macro=pta',viewer)).checklists.some((x:Row)=>x.id===id),false);
+ const d=await equipmentChecklist(viewer,id);
+ assert.deepEqual([d.instance.id,d.canFill],[id,false]);
+ await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:91},viewer),403);
+ await rejects(ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'C'},viewer),403);
+ await rejects(ck('complete',{instanceId:id},viewer),403);
+ // Quem não tem Operação, Manutenção nem Acompanhamento não consulta.
+ await rejects(list('',planner),403);
+ await rejects(equipmentChecklist(planner,id),403);
+});
+
+test('checklist da OS continua igual',async()=>{
+ const eq=await equipment(),tag=(await db.first('SELECT tag FROM equipment WHERE id=?',eq))!.tag;
+ const wo=await launch(3,eq);
+ const {id,qs}=await osChecklist(wo,eq);
+ const r=await ops('checklist/answer',{instanceId:id,questionId:qs['Freio de serviço'],answer:'NC',note:'Pedal baixo'});
+ assert.equal(r.message,`Equipamento ${tag} bloqueado em todo o sistema por NC crítica. A liberação é feita pela liberação técnica.`);
+ const [imp]=await openImpediments(eq);
+ assert.match(imp.reason,/^NC crítica: “Freio de serviço” \(OS 000\d{3}\)$/);
+ assert.ok(await db.first("SELECT 1 FROM execution_events WHERE work_order_id=? AND kind='nc_critica' AND operation_key=?",wo,`nc:checklist:${id}:${qs['Freio de serviço']}`));
+ const detail=JSON.parse((await audits('Condição técnica: NC crítica',eq))[0].detail);
+ assert.deepEqual(Object.keys(detail),['tag','question','workOrder','impediment']);
+ assert.equal((await ops('checklist/answer',{instanceId:id,questionId:qs['Freio de serviço'],answer:'NC',note:'Pedal baixo'})).message,`Equipamento ${tag} já está bloqueado por esta NC crítica.`);
+ for(const q of ['Pneus','Extintor'])await ops('checklist/answer',{instanceId:id,questionId:qs[q],answer:'C'});
+ assert.equal((await ops('checklist/complete',{instanceId:id})).message,'Checklist concluído com 1 NC.');
+ assert.equal((await correctives(eq)).length,0,'o checklist da OS não abre corretiva');
+ assert.equal((await readings(eq)).length,0);
+});
+
+test('checklist do equipamento não é preenchido pelos caminhos da OS (409)',async()=>{
+ const eq=await equipment();
+ const {id,qs}=await fill(eq,15);
+ const message=/^Este é um checklist do equipamento: preencha em Manutenção › Checklists\.$/;
+ await rejects(ops('checklist/answer',{instanceId:id,questionId:qs['Pneus'],answer:'NC',note:'x'}),409,message);
+ await rejects(ops('checklist/complete',{instanceId:id}),409,message);
+ assert.equal((await instance(id)).status,'rascunho');
+ assert.equal((await db.first('SELECT answer FROM checklist_answers WHERE instance_id=? AND question_id=?',id,qs['Pneus']))!.answer,'C');
+});
+
+test('checklist da OS não é preenchido pelos caminhos do equipamento (409)',async()=>{
+ const eq=await equipment();
+ const wo=await launch(5,eq);
+ const {id,qs}=await osChecklist(wo,eq);
+ const message=/^Este checklist é de uma OS: preencha em Operação › Apontamentos\.$/;
+ await rejects(ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'C'}),409,message);
+ await rejects(ck('complete',{instanceId:id}),409,message);
+ await rejects(equipmentChecklist(operator,id),404);
+ assert.equal((await db.first('SELECT count(*)::int n FROM checklist_answers WHERE instance_id=?',id))!.n,0);
+ assert.equal((await instance(id)).status,'rascunho');
+});
+
+test('NC crítica do checklist do equipamento, preenchido pela Manutenção, interrompe a etapa em andamento da OS',async()=>{
+ const eq=await equipment();
+ const wo=await launch(7,eq);
+ const s=(await orderDetail(operator,wo)).steps[0];
+ await ops('start',{stepId:s.id});
+ const {id,results}=await fill(eq,25,BRAKE,tech);
+ assert.match(results['Freio de serviço'].message,/bloqueado em todo o sistema por NC crítica\. 1 etapa\(s\) em andamento foram interrompidas\./);
+ const step=await db.first('SELECT status FROM os_steps WHERE id=?',s.id);
+ assert.equal(step!.status,'bloqueada');
+ const [imp]=await openImpediments(eq);
+ const occ=await db.first('SELECT kind,blocking,description FROM occurrences WHERE os_step_id=? AND impediment_id=?',s.id,imp.id);
+ assert.deepEqual({...occ},{kind:'bloqueio',blocking:1,description:`Equipamento ${(await db.first('SELECT tag FROM equipment WHERE id=?',eq))!.tag} bloqueado por NC crítica: “Freio de serviço”.`});
+ assert.ok(await db.first("SELECT 1 FROM execution_events WHERE os_step_id=? AND kind='interrupcao_tecnica'",s.id));
+ assert.equal(await db.first("SELECT 1 FROM execution_events WHERE work_order_id=? AND kind='nc_critica'",wo),null,'sem o evento da OS de origem');
+ assert.deepEqual((await audits('Condição técnica: NC crítica',eq)).map(x=>x.author_id),[tech.id]);
+ await ck('complete',{instanceId:id},tech);
+ assert.equal((await correctives(eq)).length,1);
+});
