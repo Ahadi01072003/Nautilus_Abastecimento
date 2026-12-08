@@ -827,7 +827,8 @@ body{font-family:var(--f-body)}
 @media(max-width:900px){.fin-activities .fin-cards{grid-template-columns:1fr 1fr}}
 @media(max-width:560px){.fin-activities .fin-cards{grid-template-columns:1fr;padding:12px}}
 /* Operação › OS: linha do tempo de marcadores. Cor = prazo, ícone = estado, texto = quanto falta ou atrasou. */
-.stl{--c-gray:#8a979c;--c-yellow:#e0a800;--c-red:#c8341f;--c-green:#3f7d0e;--rg:30px;display:grid;gap:10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:18px 18px 12px}
+.stl,.stl-panel,.os-bar{--c-gray:#8a979c;--c-yellow:#e0a800;--c-red:#c8341f;--c-green:#3f7d0e}
+.stl{--rg:30px;display:grid;gap:10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:18px 18px 12px}
 /* Horizontal em fileiras de --cols pontos (sem espaço entre colunas, para a linha de quebra medir em %). */
 .stl-track{list-style:none;margin:0;padding:10px 6px 6px;display:grid;grid-template-columns:repeat(var(--cols,1),minmax(0,1fr));row-gap:var(--rg)}
 .stl-item{position:relative;display:grid}
@@ -844,11 +845,11 @@ body{font-family:var(--f-body)}
 .stl-btn:focus-visible{outline:3px solid var(--accent-ink);outline-offset:2px}
 .stl-mark{position:relative;display:grid;justify-items:center;padding-bottom:10px}
 .stl-dot{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;border:3px solid var(--c);background:var(--c);color:#fff;transition:transform .15s,box-shadow .15s}
-.stl-btn.tone-gray .stl-dot{--c:var(--c-gray);background:var(--surface);color:var(--c-gray)}
-.stl-btn.tone-yellow .stl-dot{--c:var(--c-yellow);color:#2b2100}
-.stl-btn.tone-red .stl-dot{--c:var(--c-red)}
-.stl-btn.tone-green .stl-dot{--c:var(--c-green)}
-.stl-btn.tone-void .stl-dot{--c:var(--c-gray);background:var(--surface);color:var(--c-gray);border-style:dashed}
+.stl-btn.tone-gray .stl-dot,.os-bar-dot.tone-gray{--c:var(--c-gray);background:var(--surface);color:var(--c-gray)}
+.stl-btn.tone-yellow .stl-dot,.os-bar-dot.tone-yellow{--c:var(--c-yellow);color:#2b2100}
+.stl-btn.tone-red .stl-dot,.os-bar-dot.tone-red{--c:var(--c-red)}
+.stl-btn.tone-green .stl-dot,.os-bar-dot.tone-green{--c:var(--c-green)}
+.stl-btn.tone-void .stl-dot,.os-bar-dot.tone-void{--c:var(--c-gray);background:var(--surface);color:var(--c-gray);border-style:dashed}
 .stl-btn:hover .stl-dot{transform:scale(1.06)}
 .stl-btn[aria-pressed=true] .stl-dot{box-shadow:0 0 0 4px var(--surface),0 0 0 7px var(--ink);transform:scale(1.08)}
 /* Pulsa só o que está em andamento (amarelo); vermelho é concluída com atraso, que não pede ação. */
@@ -857,10 +858,10 @@ body{font-family:var(--f-body)}
 @media (prefers-reduced-motion:reduce){.stl-dot{animation:none!important;transition:none}}
 /* Contador: pílula mono presa à base do marcador; a cor segue o prazo. */
 .stl-count{position:absolute;z-index:1;top:35px;left:50%;transform:translateX(-50%);white-space:nowrap;font:700 11px/1 var(--f-mono);letter-spacing:.02em;padding:4px 7px;border-radius:999px;border:1.5px solid var(--surface)}
-.stl-count.c-gray{background:#e9eef0;color:#4d5a5f;border-color:#c9d2d5}
-.stl-count.c-yellow{background:var(--c-yellow);color:#2b2100}
-.stl-count.c-red{background:var(--c-red);color:#fff}
-.stl-count.c-green{background:var(--c-green);color:#fff}
+.stl-count.c-gray,.os-bar-count.c-gray{background:#e9eef0;color:#4d5a5f;border-color:#c9d2d5}
+.stl-count.c-yellow,.os-bar-count.c-yellow{background:var(--c-yellow);color:#2b2100}
+.stl-count.c-red,.os-bar-count.c-red{background:var(--c-red);color:#fff}
+.stl-count.c-green,.os-bar-count.c-green{background:var(--c-green);color:#fff}
 .stl-copy{display:grid;gap:3px;max-width:190px;min-width:0}
 .stl-name{font:700 14px/1.2 var(--f-body);color:var(--ink);overflow-wrap:anywhere}
 .stl-btn[aria-pressed=true] .stl-name{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
@@ -870,7 +871,7 @@ body{font-family:var(--f-body)}
 .stl-legend span{display:inline-flex;gap:5px;align-items:center}.stl-legend i{width:10px;height:10px;border-radius:50%;background:var(--c-gray)}
 .stl-legend i.tone-yellow{background:var(--c-yellow)}.stl-legend i.tone-red{background:var(--c-red)}.stl-legend i.tone-green{background:var(--c-green)}
 .stl-legend b.t-late{color:var(--c-red);font-weight:650}
-.stl-panel{--c-gray:#8a979c;--c-yellow:#e0a800;--c-red:#c8341f;--c-green:#3f7d0e;display:grid;gap:12px;padding:16px 20px;border-left:6px solid var(--c-gray)}
+.stl-panel{display:grid;gap:12px;padding:16px 20px;border-left:6px solid var(--c-gray)}
 .stl-panel.tone-yellow{border-left-color:var(--c-yellow)}.stl-panel.tone-red{border-left-color:var(--c-red)}.stl-panel.tone-green{border-left-color:var(--c-green)}.stl-panel.tone-void{border-left-style:dashed}
 .stl-panel.tone-none{border-left-color:var(--line)}
 /* Faixa de ações (Apontando · Etapa N · Nome): o texto do marcador ao lado; botões, avisos e recursos abaixo. */
@@ -892,7 +893,7 @@ body{font-family:var(--f-body)}
 .os-paused li+li{border-top:1px solid #f0e0b6}
 .os-paused li>svg{flex-shrink:0;color:#8a6100}
 .os-paused li>span{flex:1 1 220px;min-width:0;font-weight:650;font-size:14px;overflow-wrap:anywhere}
-.os-paused .sn-btn{min-height:40px;background:var(--surface)}
+.os-paused .sn-btn{min-height:44px;background:var(--surface)}
 .stl-ruler{border:1px solid var(--line);border-radius:6px;background:var(--surface)}
 .stl-ruler>summary{cursor:pointer;padding:10px 14px;font-weight:650;font-size:14px;list-style:revert}
 .stl-ruler>summary small{color:var(--ink-2);font-weight:500;margin-left:6px}
@@ -915,3 +916,73 @@ body{font-family:var(--f-body)}
  .stl-mark{width:80px}
  .stl-copy{max-width:none;padding-top:4px}
 }
+/* Celular (abaixo de 760 px). Com uma OS aberta, a lista de OS sai do topo e "Trocar OS" a abre em tela cheia
+   (Sheet). A tela segue uma ordem só, sem duplicar componentes: o centro (.os-main) se desfaz em itens da grade da
+   página e cada peça ganha a sua ordem (substitui aqui o order:-1/-2 de max-width:900px). Os botões da faixa vão
+   para a barra fixa (.os-bar), que só existe com Operação; ela grava a própria altura em --os-bar-h. */
+.os-switch,.os-bar{display:none}
+.os-switch button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:8px 14px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer;text-align:left}
+.os-switch .id{font:600 13px/1.2 var(--f-mono);letter-spacing:.06em;color:var(--accent-ink);min-width:0;overflow-wrap:anywhere}
+.os-switch .act{display:inline-flex;align-items:center;gap:7px;flex-shrink:0;font-weight:650;font-size:14px}
+.ap-switch-sheet{height:100dvh;overflow-y:auto;gap:0!important;padding:0 16px calc(16px + env(safe-area-inset-bottom))}
+.ap-switch-sheet .ap-list{position:static;grid-template-columns:minmax(0,1fr)}
+.ap-switch-sheet .mlist{max-height:none;overflow:visible}
+.ap-switch-sheet .ap-search input{min-height:44px}
+.ap-switch-head{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:1;margin:0 -16px;padding:8px 8px 8px 16px;background:var(--background,#fff);border-bottom:1px solid var(--line)}
+.ap-switch-head h2{font-family:var(--f-display);font-weight:750;font-size:1.2rem;color:var(--ink)}
+.ap-switch-close{display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:6px;background:none;color:var(--ink);cursor:pointer}
+/* Barra fixa: mini marcador, Etapa N · Nome, contador e "⋯"; embaixo Apontar, Impacto e o botão de estado. */
+.os-bar-head{display:flex;align-items:center;gap:8px;min-height:44px}
+.os-bar-dot{display:grid;place-items:center;flex-shrink:0;width:28px;height:28px;border-radius:50%;border:2px solid var(--c);background:var(--c);color:#fff}
+.os-bar-name{flex:1;min-width:0;margin:0;font:700 14px/1.25 var(--f-body);color:var(--ink);overflow-wrap:anywhere}
+.os-bar-name .lab{font:700 11px/1 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+.os-bar-count{flex-shrink:0;white-space:nowrap;font:700 11px/1 var(--f-mono);letter-spacing:.02em;padding:5px 8px;border-radius:999px;border:1.5px solid transparent}
+.os-bar-more{display:grid;place-items:center;flex-shrink:0;width:44px;height:44px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer}
+.os-bar-acts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;padding-bottom:10px}
+.os-bar-acts .sn-btn{justify-content:center;min-height:48px;padding:6px 8px;font-size:14px;line-height:1.15;text-align:center}
+.os-bar-acts .sn-btn:disabled{opacity:.45;cursor:not-allowed}
+.os-bar-acts .os-bar-unpause{background:#fff8e8;border-color:#e0a800;color:#5c4300}
+.os-bar-menu{z-index:45;min-width:200px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--surface);box-shadow:0 10px 30px rgba(3,22,31,.18)}
+.os-bar-menu [role=menuitem]{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:6px;font:600 15px/1.2 var(--f-body);color:var(--ink);cursor:pointer;outline:none}
+.os-bar-menu [role=menuitem][data-highlighted]{background:color-mix(in srgb,var(--line) 55%,transparent)}
+.os-bar-menu [role=menuitem][data-disabled]{opacity:.45;pointer-events:none}
+/* Formulário rápido (bottom sheet): alça, campos numa coluna com toques de 44 px e Salvar na largura toda. */
+.os-quick{max-height:92dvh;overflow-y:auto;gap:0!important;border-radius:14px 14px 0 0;padding:0 16px calc(12px + env(safe-area-inset-bottom))}
+/* Filhos sem encolher (a coluna flex do Sheet encolheria a alça); a alça fica presa no topo ao rolar. */
+.os-quick>*{flex-shrink:0}
+.os-quick-grip{display:grid;place-items:center;height:44px;margin:0 -16px;position:sticky;top:0;z-index:1;background:var(--background,#fff);touch-action:none;cursor:grab}
+.os-quick-grip span{width:44px;height:5px;border-radius:3px;background:#c9d2d5}
+.os-quick-head{display:grid;gap:4px;padding-bottom:12px}
+.os-quick-head [data-slot=sheet-title]{font-size:1.15rem;color:var(--ink)}
+.os-quick-form{display:grid;gap:14px}
+.os-quick-form .form-grid{padding:0}
+.note-fields.compact{grid-template-columns:minmax(0,1fr);gap:14px}
+.note-fields.compact .choice{height:44px!important}
+.note-fields.compact input{height:44px}
+.note-more{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;padding:0 14px;border:1px dashed var(--line);border-radius:6px;background:none;color:var(--ink-2);font-weight:600;font-size:14px;cursor:pointer;text-align:left}
+.note-more::after{content:"+";font:700 18px/1 var(--f-mono)}
+.note-more[aria-expanded=true]::after{content:"\2212"}
+.os-quick-foot{position:sticky;bottom:0;padding:10px 0 4px;background:var(--background,#fff)}
+.os-quick-save{width:100%;min-height:48px}
+@media (max-width:759px){
+ .os-switch{display:block}
+ .ap.has-os>.ap-list{display:none}
+ .os-main{display:contents}
+ .os-main>*{order:3}
+ .os-main>.os-switch{order:1}
+ .os-main>:is(.oshead,.facts,.os-desc){order:2}
+ .os-main>.stl{order:4}
+ .os-main>.os-strip{order:5}
+ .os-main>.os-tabs{order:6}
+ .ap>.helm{order:7}
+ .os-main>.eu-panel{order:8}
+ .os-main>.stl-ruler{order:9}
+ .os-strip .stl-acts,.os-strip-dispense.in-bar{display:none}
+ .os-bar{display:grid;gap:6px;position:fixed;left:0;right:0;bottom:0;z-index:40;padding:8px 12px 0;padding-bottom:env(safe-area-inset-bottom);background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -8px 24px rgba(3,22,31,.14)}
+ main.n-main{padding-bottom:var(--os-bar-h,0px)}
+ .env-test{bottom:calc(var(--os-bar-h,0px) + 10px)}
+ html [data-sonner-toaster][data-y-position=bottom]{bottom:calc(var(--os-bar-h,0px) + var(--offset-bottom,24px))}
+ .n-dialog.os-dialog{width:100%;max-width:100%!important;border-left:0!important;border-right:0!important;border-radius:0}
+}
+@media (max-width:600px){html [data-sonner-toaster][data-y-position=bottom]{bottom:calc(var(--os-bar-h,0px) + var(--mobile-offset-bottom,16px))}}
+@media (max-width:359px){.os-bar-acts .sn-btn svg{display:none}}

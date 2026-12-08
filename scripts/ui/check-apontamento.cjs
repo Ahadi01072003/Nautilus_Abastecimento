@@ -6,7 +6,8 @@
 //  - a página não rola para o lado;
 //  - nome e texto dos marcadores (.stl-name, .stl-text) não ficam cortados;
 //  - a pílula do contador (.stl-count) não cobre o nome nem o texto do marcador (.stl-copy);
-//  - abaixo de 760 px, todo botão visível da linha do tempo e da barra fixa ([data-os-bar]) tem 44 × 44 px;
+//  - abaixo de 760 px, todo botão visível da linha do tempo, da barra fixa ([data-os-bar]), do aviso de OS pausada
+//    (.os-paused) e do "Trocar OS" (.os-switch) tem 44 × 44 px;
 //  - com a página rolada até o fim, o último elemento do conteúdo não fica embaixo da barra fixa.
 // Grava report.json em --out e sai com código 1 se alguma checagem falhar.
 const fs=require('node:fs');
@@ -36,7 +37,7 @@ function inspect(){
  out.push({name:'contador não cobre nome nem texto',ok:!over.length,detail:over.join(' · ')||`${document.querySelectorAll('.stl-count').length} contadores conferidos`});
  const bar=document.querySelector('[data-os-bar]');
  if(iw<760){
-  const small=[...document.querySelectorAll('.stl button,[data-os-bar] button')].filter(visible).map(b=>{const r=b.getBoundingClientRect();return {b,w:r.width,h:r.height};})
+  const small=[...document.querySelectorAll('.stl button,[data-os-bar] button,.os-paused button,.os-switch button')].filter(visible).map(b=>{const r=b.getBoundingClientRect();return {b,w:r.width,h:r.height};})
    .filter(x=>x.w<44||x.h<44).map(x=>`"${(x.b.getAttribute('aria-label')||x.b.textContent||'').trim().slice(0,40)}" ${Math.round(x.w)}×${Math.round(x.h)}`);
   out.push({name:'toques de 44 × 44 px',ok:!small.length,detail:small.join(' · ')||'ok'});
  }

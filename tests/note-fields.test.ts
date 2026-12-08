@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {NoteFields,noteStep,noteBody} from '../app/note-fields';
+import {NoteFields,noteStep,noteBody,dragCloses} from '../app/note-fields';
 import type {R} from '../app/kit';
 
 const st=(id:string,status:string,name=id):R=>({id,status,plan:{name}});
@@ -10,7 +10,8 @@ const STEPS=[st('a','concluida'),st('b','nao_iniciada'),st('c','pausada'),st('d'
 const cats=(kind:string)=>kind==='impacto'?[{value:'k1',label:'Falta de material'}]:[{value:'k2',label:'Geral'}];
 /** Texto visível do HTML (sem tags, com as entidades comuns desfeitas). */
 const text=(html:string)=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ');
-const render=(form:R,askPause=false)=>text(renderToStaticMarkup(createElement(NoteFields,{form,setForm:()=>{},steps:STEPS,categories:cats,askPause})));
+const html=(form:R,askPause=false,compact=false)=>renderToStaticMarkup(createElement(NoteFields,{form,setForm:()=>{},steps:STEPS,categories:cats,askPause,compact}));
+const render=(form:R,askPause=false,compact=false)=>text(html(form,askPause,compact));
 const base={kind:'ocorrencia',stepId:'b',categoryId:'',description:'',occurredAt:'2026-12-08T10:42',impactEnd:'',pausesOs:false};
 
 test('noteStep: etapa escolhida, depois a ativa, depois a primeira não iniciada',()=>{
@@ -90,4 +91,42 @@ test('noteBody: o Sim respondido nunca é descartado (o servidor recusa com a me
  const b=noteBody({...base,kind:'impacto',categoryId:'k1',pausesOs:true,impactEnd:'2026-12-08T11:00'},'k');
  assert.equal(b.pausesOs,true);
  assert.equal(b.impactEnd,null);
+});
+
+/** O campo Categoria (o Choice recebe o rótulo do Field como aria-label). */
+const categoryField=(h:string)=>/aria-label="Categoria \*?"|aria-label="Categoria"/.test(h);
+
+test('NoteFields compacto: na ocorrência, a categoria fica atrás de "Categoria (opcional)" recolhido',()=>{
+ const h=html(base,true,true);
+ assert.match(h,/<button[^>]*aria-expanded="false"[^>]*>Categoria \(opcional\)<\/button>/);
+ assert.ok(!categoryField(h),'o campo só aparece ao abrir');
+ for(const label of ['Tipo *','Etapa *','Quando ocorreu (Brasília)','Descrição *'])assert.ok(text(h).includes(label),label);
+ assert.match(h,/class="[^"]*note-fields compact/);
+});
+
+test('NoteFields compacto: categoria já escolhida não fica escondida',()=>{
+ assert.ok(categoryField(html({...base,categoryId:'k2'},true,true)));
+});
+
+test('NoteFields compacto: no impacto, categoria, a pergunta da pausa e o fim (quando não pausa) ficam visíveis',()=>{
+ const h=html({...base,kind:'impacto'},true,true);
+ assert.ok(categoryField(h));
+ assert.ok(!text(h).includes('Categoria (opcional)'));
+ assert.ok(text(h).includes('Este impacto pausa a OS? *'));
+ assert.ok(text(h).includes('Fim do impacto (Brasília)'));
+ const p=html({...base,kind:'impacto',pausesOs:true},true,true);
+ assert.ok(text(p).includes('Categoria *'));
+ assert.ok(!text(p).includes('Fim do impacto'));
+});
+
+test('NoteFields fora do compacto: a categoria da ocorrência continua aberta',()=>{
+ const h=html(base,true,false);
+ assert.ok(categoryField(h));
+ assert.ok(!text(h).includes('Categoria (opcional)'));
+});
+
+test('dragCloses: arrastar a alça mais de 80 px para baixo fecha o formulário rápido',()=>{
+ assert.equal(dragCloses(80),false);
+ assert.equal(dragCloses(81),true);
+ assert.equal(dragCloses(-200),false);
 });

@@ -10,7 +10,8 @@ import type {Marker,MarkerIcon} from '@/lib/step-marker';
 
 /** `key` é único na lista; `id` é a etapa (os três pontos da OS sem fluxo têm o mesmo id). */
 export type TimelineStep={key:string,id:string,name:string,done:boolean,marker:Marker};
-const ICONS:Record<MarkerIcon,typeof Check>={check:Check,clock:Clock,lock:Lock,dash:Minus,pause:Pause,play:Play};
+/** Ícone do marcador por estado (também no mini marcador da barra fixa do celular). */
+export const ICONS:Record<MarkerIcon,typeof Check>={check:Check,clock:Clock,lock:Lock,dash:Minus,pause:Pause,play:Play};
 const MIN_STEP=130;
 const PHONE='(max-width:759px)';
 const LEGEND:[string,string][]=[['gray','Não iniciada'],['yellow','Em andamento'],['green','Concluída'],['red','Concluída com atraso']];

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement,type ReactNode} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {ActionStrip,PauseBanner,pausingImpacts,pauseSince,impactEventLabel,finishedImpactText,type OsActs} from '../app/os-actions';
+import {ActionStrip,MobileBar,PauseBanner,barMenu,finishTarget,impactOptions,pausingImpacts,pauseSince,impactEventLabel,finishedImpactText,type OsActs} from '../app/os-actions';
 import type {R} from '../app/kit';
 import type {Marker} from '../lib/step-marker';
 
@@ -139,4 +139,103 @@ test('PauseBanner: sem impacto aberto não aparece; sem permissão, sem botão',
  const h=banner([imp('a','2026-12-08T13:42:00.000Z')],false);
  assert.ok(text(h).includes('OS pausada por impacto · Falta de material'));
  assert.deepEqual(labels(h),[]);
+});
+
+test('ActionStrip: com a barra do celular (Operação), o link de dispensa leva a marca para sair da faixa no celular',()=>{
+ // No celular, Dispensar fica no "⋯" da barra fixa; quem só tem Planejamento não tem a barra e segue com o link.
+ assert.match(strip({step:step('nao_iniciada'),acts:acts({canPlan:true})}),/class="[^"]*os-strip-dispense in-bar/);
+ assert.doesNotMatch(strip({step:step('nao_iniciada'),acts:acts({canPlan:true,canExecute:false})}),/in-bar/);
+});
+
+const bar=(p:{step?:R|null,index?:number,free?:boolean,acts?:OsActs,pauseImpacts?:R[],startBlocked?:string[]|null})=>renderToStaticMarkup(createElement(MobileBar,{
+ step:p.step===undefined?step('em_execucao'):p.step,index:p.index??2,marker:p.step===null?null:marker,free:p.free??false,acts:p.acts??acts(),pauseImpacts:p.pauseImpacts??[],startBlocked:p.startBlocked??null}));
+/** Botões de ação da barra (o "⋯" só tem ícone e é conferido pelo aria-label). */
+const barLabels=(html:string)=>labels(html).filter(Boolean);
+const more=(html:string)=>/<button[^>]*aria-label="Mais ações"/.test(html);
+
+test('MobileBar: raiz com data-os-bar; linha 1 com Etapa N · Nome e o contador',()=>{
+ const h=bar({});
+ assert.match(h,/^<[a-z]+[^>]*\sdata-os-bar=""/);
+ const t=text(h);
+ assert.ok(t.includes('Etapa 3 · Montagem'),t);
+ assert.ok(t.includes('−3h40'),t);
+});
+
+test('MobileBar: OS sem fluxo mostra só o nome; sem etapa, o convite para escolher na linha do tempo',()=>{
+ const t=text(bar({free:true,step:step('em_execucao',{name:'Execução livre'})}));
+ assert.ok(t.includes('Execução livre'),t);
+ assert.ok(!t.includes('Etapa '),t);
+ const h=bar({step:null});
+ assert.ok(text(h).includes('Sem etapa · escolha na linha do tempo'));
+ assert.deepEqual(barLabels(h),['Apontar','Impacto']);
+ assert.ok(!more(h),'sem etapa, nada no ⋯');
+});
+
+test('MobileBar: Apontar, Impacto e o botão de estado; Finalizar etapa e Dispensar ficam no ⋯',()=>{
+ assert.deepEqual(barLabels(bar({step:step('nao_iniciada')})),['Apontar','Impacto','Iniciar']);
+ assert.ok(!more(bar({step:step('nao_iniciada')})),'sem Planejamento, não iniciada não tem item no ⋯');
+ assert.ok(more(bar({step:step('nao_iniciada'),acts:acts({canPlan:true})})),'Dispensar');
+ for(const [status,label] of [['em_execucao','Pausar'],['pausada','Retomar'],['bloqueada','Retomar']] as const){
+  const h=bar({step:step(status)});
+  assert.deepEqual(barLabels(h),['Apontar','Impacto',label],status);
+  assert.ok(more(h),`${status}: Finalizar etapa no ⋯`);
+ }
+ for(const status of ['concluida','dispensada']){
+  const h=bar({step:step(status),acts:acts({canPlan:true})});
+  assert.deepEqual(barLabels(h),['Apontar','Impacto'],status);
+  assert.ok(!more(h),`${status}: sem item válido, o ⋯ some`);
+ }
+});
+
+test('MobileBar: com a OS pausada por impacto, o botão de estado vira Finalizar impacto',()=>{
+ const one=[imp('a','2026-12-08T13:42:00.000Z')];
+ for(const s of [step('pausada'),step('nao_iniciada'),step('concluida'),null]){
+  const h=bar({step:s,pauseImpacts:one,acts:acts({osPaused:true})});
+  assert.deepEqual(barLabels(h),['Apontar','Impacto','Finalizar impacto'],s?.status??'sem etapa');
+  assert.equal(find(h,'Finalizar impacto')?.disabled,false);
+ }
+ assert.ok(more(bar({step:step('pausada'),pauseImpacts:one,acts:acts({osPaused:true})})),'finalizar a etapa pausada continua permitido');
+});
+
+test('MobileBar: Iniciar travado pelos pré-requisitos; os botões de estado travam durante o envio',()=>{
+ assert.equal(find(bar({step:step('nao_iniciada'),startBlocked:['Checklist obrigatório pendente: APR.']}),'Iniciar')?.disabled,true);
+ assert.equal(find(bar({step:step('nao_iniciada'),startBlocked:[]}),'Iniciar')?.disabled,false);
+ for(const [status,label] of [['nao_iniciada','Iniciar'],['em_execucao','Pausar'],['pausada','Retomar']] as const)
+  assert.equal(find(bar({step:step(status),acts:acts({busy:true})}),label)?.disabled,true,label);
+ assert.equal(find(bar({acts:acts({busy:true})}),'Apontar')?.disabled,false);
+});
+
+test('MobileBar: OS concluída ou cancelada só tem Apontamento tardio; sem permissão de executar, não aparece',()=>{
+ for(const s of [step('concluida'),step('nao_iniciada'),null]){
+  const h=bar({step:s,acts:acts({orderClosed:true,canPlan:true})});
+  assert.deepEqual(barLabels(h),['Apontamento tardio'],s?.status??'sem etapa');
+  assert.ok(!more(h));
+ }
+ assert.equal(bar({acts:acts({canExecute:false})}),'');
+});
+
+test('barMenu: Finalizar etapa com a etapa ativa; Dispensar só com Planejamento e etapa não iniciada',()=>{
+ assert.deepEqual(barMenu(step('em_execucao'),acts()),['finish']);
+ assert.deepEqual(barMenu(step('pausada'),acts({canPlan:true})),['finish']);
+ assert.deepEqual(barMenu(step('bloqueada'),acts()),['finish']);
+ assert.deepEqual(barMenu(step('nao_iniciada'),acts({canPlan:true})),['dispense']);
+ assert.deepEqual(barMenu(step('nao_iniciada'),acts()),[]);
+ assert.deepEqual(barMenu(step('concluida'),acts({canPlan:true})),[]);
+ assert.deepEqual(barMenu(null,acts({canPlan:true})),[]);
+ assert.deepEqual(barMenu(step('em_execucao'),acts({orderClosed:true,canPlan:true})),[]);
+});
+
+test('finishTarget: com id, aquele impacto; sem id, o único direto ou a escolha começando pelo mais antigo',()=>{
+ const a=imp('a','2026-12-08T13:00:00.000Z'),b=imp('b','2026-12-08T14:00:00.000Z');
+ assert.deepEqual(finishTarget([a,b],'b'),{item:b,pick:false});
+ assert.deepEqual(finishTarget([a],undefined),{item:a,pick:false});
+ assert.deepEqual(finishTarget([a,b]),{item:a,pick:true});
+ assert.equal(finishTarget([],undefined),null);
+ assert.equal(finishTarget([a,b],'sumiu'),null);
+});
+
+test('impactOptions: um item por impacto, na ordem recebida, com a categoria e o desde',()=>{
+ const now=Date.parse('2026-12-08T20:00:00.000Z');
+ assert.deepEqual(impactOptions([imp('a','2026-12-08T13:42:00.000Z'),imp('b','2026-12-08T15:05:00.000Z',{category_name:null})],now),
+  [{value:'a',label:'Falta de material · desde 10:42'},{value:'b',label:'sem categoria · desde 12:05'}]);
 });
