@@ -851,7 +851,8 @@ body{font-family:var(--f-body)}
 .stl-btn.tone-void .stl-dot{--c:var(--c-gray);background:var(--surface);color:var(--c-gray);border-style:dashed}
 .stl-btn:hover .stl-dot{transform:scale(1.06)}
 .stl-btn[aria-pressed=true] .stl-dot{box-shadow:0 0 0 4px var(--surface),0 0 0 7px var(--ink);transform:scale(1.08)}
-.stl-btn.tone-yellow[aria-pressed=false] .stl-dot,.stl-btn.tone-red[aria-pressed=false] .stl-dot{animation:stl-pulse 2.4s ease-out infinite}
+/* Pulsa só o que está em andamento (amarelo); vermelho é concluída com atraso, que não pede ação. */
+.stl-btn.tone-yellow[aria-pressed=false] .stl-dot{animation:stl-pulse 2.4s ease-out infinite}
 @keyframes stl-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--c) 45%,transparent)}70%{box-shadow:0 0 0 10px transparent}100%{box-shadow:0 0 0 0 transparent}}
 @media (prefers-reduced-motion:reduce){.stl-dot{animation:none!important;transition:none}}
 /* Contador: pílula mono presa à base do marcador; a cor segue o prazo. */
@@ -884,18 +885,21 @@ body{font-family:var(--f-body)}
 .stl-ruler>summary{cursor:pointer;padding:10px 14px;font-weight:650;font-size:14px;list-style:revert}
 .stl-ruler>summary small{color:var(--ink-2);font-weight:500;margin-left:6px}
 .stl-ruler[open]>summary{border-bottom:1px solid var(--line)}
-/* Vertical no celular (abaixo de 760 px) e sempre que a coluna não comporta duas etapas (classe .v). */
+/* Vertical no celular (abaixo de 760 px) e sempre que a coluna não comporta duas etapas (classe .v).
+   A coluna do marcador tem a largura da maior pílula ("em 59 min", "+1d 23h"), para ela não cobrir o nome. */
 .stl.v .stl-track{grid-template-columns:minmax(0,1fr);row-gap:0}
 .stl.v .stl-item::before{display:none}
-.stl.v .stl-item::after{top:44px;bottom:-4px;left:21px;right:auto;width:4px;height:auto;border:0;border-radius:2px;background:var(--line)}
+.stl.v .stl-item::after{top:44px;bottom:-4px;left:38px;right:auto;width:4px;height:auto;border:0;border-radius:2px;background:var(--line)}
 .stl.v .stl-item.fill::after{background:var(--accent-ink)}
-.stl.v .stl-btn{grid-template-columns:auto minmax(0,1fr);justify-items:start;text-align:left;gap:12px;padding:0 0 16px}
+.stl.v .stl-btn{grid-template-columns:80px minmax(0,1fr);justify-items:start;text-align:left;gap:10px;padding:0 0 16px}
+.stl.v .stl-mark{width:80px}
 .stl.v .stl-copy{max-width:none;padding-top:4px}
 @media (max-width:759px){
  .stl-track{grid-template-columns:minmax(0,1fr);row-gap:0}
  .stl-item::before{display:none}
- .stl-item::after{top:44px;bottom:-4px;left:21px;right:auto;width:4px;height:auto;border:0;border-radius:2px;background:var(--line)}
+ .stl-item::after{top:44px;bottom:-4px;left:38px;right:auto;width:4px;height:auto;border:0;border-radius:2px;background:var(--line)}
  .stl-item.fill::after{background:var(--accent-ink)}
- .stl-btn{grid-template-columns:auto minmax(0,1fr);justify-items:start;text-align:left;gap:12px;padding:0 0 16px}
+ .stl-btn{grid-template-columns:80px minmax(0,1fr);justify-items:start;text-align:left;gap:10px;padding:0 0 16px}
+ .stl-mark{width:80px}
  .stl-copy{max-width:none;padding-top:4px}
 }
