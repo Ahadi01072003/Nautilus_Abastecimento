@@ -6,6 +6,7 @@ import {registryMutate} from '../lib/registry';
 import {flowsMutate} from '../lib/flows';
 import {planningMutate,planDetail,availability} from '../lib/planning';
 import {conditionMutate} from '../lib/condition';
+import {cancelOrder} from '../lib/cancel';
 import {orderDetail,operationMutate,startCheck} from '../lib/operation';
 import {opsBoard,opsDashboard} from '../lib/board';
 import {orderReport,orderWorkbook} from '../lib/reports';
@@ -162,8 +163,9 @@ test('bloqueios: dois bloqueios exigem duas resoluções; ocorrência e impacto 
  assert.equal((await db.first('SELECT late FROM occurrences WHERE id=?',late.id))!.late,1);
 });
 
-/** OS em andamento com Preparação e Inspeção em execução (nenhuma das duas depende de outra etapa). */
-async function running(day:number,eq='eq1'){
+/** OS em andamento com Preparação e Inspeção em execução (nenhuma das duas depende de outra etapa).
+ * Inspeção com EMP-02: a NC crítica do teste seguinte, em EMP-01, conta só a etapa dela. */
+async function running(day:number,eq='eq2'){
  const wo=await launch(day,eq);
  const ck=await fill(wo,'CK-ATV',{'Área isolada?':{answer:'C'},'Risco de queda?':{answer:'C'}});await ops('checklist/complete',{instanceId:ck.id});
  const prep=await step(wo,'prep-0001'),insp=await step(wo,'insp-0001'),move=await step(wo,'move-0001');
@@ -270,7 +272,7 @@ test('impacto que pausa exige etapa em execução ou OS já pausada',async()=>{
 test('retomada barrada ao finalizar: a etapa fica pausada e a mensagem diz por quê',async()=>{
  const {wo,prep,insp}=await running(12);
  const r=await pausing(prep.id);
- const imp=await conditionMutate('condition/open',{equipmentId:'eq1',reason:'Pneu furado'},manager) as {id:string};
+ const imp=await conditionMutate('condition/open',{equipmentId:'eq2',reason:'Pneu furado'},manager) as {id:string};
  try{
   const done=await ops('impact/finish',{id:r.id});
   assert.match(done.message,/1 etapa\(s\) retomada/);
@@ -309,6 +311,35 @@ test('toque duplo não duplica',async()=>{
  assert.equal((await operationMutate('ops/impact/finish',finish,operator) as Row).repeated,true);
  assert.equal((await ops('impact/finish',{id:r.id})).repeated,true);
  assert.deepEqual(await count('retomada'),[1,1]);
+});
+
+test('hora informada no futuro (tolerância do relógio): a pausa não começa depois do registro',async()=>{
+ const {wo,prep}=await running(19);
+ const r=await pausing(prep.id,{occurredAt:new Date(Date.now()+30000).toISOString()});
+ const o=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.ok(Date.parse(o.impact_start)<=Date.parse(o.registered_at),'o impacto que pausa começa no máximo no registro');
+ for(const i of await db.all("SELECT i.* FROM step_intervals i JOIN os_steps s ON s.id=i.os_step_id WHERE s.work_order_id=? AND i.kind='interrompido'",wo))
+  assert.ok(Date.parse(i.start_at)<=Date.parse(o.registered_at),'a pausa da etapa começa no máximo no registro');
+ await ops('impact/finish',{id:r.id});
+ const done=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ assert.ok(Date.parse(done.impact_end)>=Date.parse(done.impact_start));
+ const negative=await db.all('SELECT i.* FROM step_intervals i JOIN os_steps s ON s.id=i.os_step_id WHERE s.work_order_id=? AND i.end_at IS NOT NULL AND i.end_at::timestamptz < i.start_at::timestamptz',wo);
+ assert.deepEqual(negative,[],'nenhum trecho termina antes de começar');
+});
+
+test('impacto de outra pausa não retoma etapa que ele não pausou',async()=>{
+ // Dia 3 com EMP-02: o mesmo do teste antigo de impacto que bloqueia (o dia 20 vai até a 0 h do dia 21).
+ const {wo,prep}=await running(3);
+ const a=await pausing(prep.id);
+ const imp=await conditionMutate('condition/open',{equipmentId:'eq2',reason:'Freio com folga'},manager) as {id:string};
+ try{assert.match((await ops('impact/finish',{id:a.id})).message,/Inspeção.*continua pausada/);}
+ finally{await conditionMutate('condition/release',{id:imp.id,reason:'Freio ajustado',evidence:'OM 82'},manager);}
+ // Liberado, mas ninguém retomou a Inspeção. Um impacto novo pausa só a Preparação.
+ assert.deepEqual(await statuses(wo),['em_execucao','pausada']);
+ const b=await pausing(prep.id,{description:'Guindaste parado'});
+ assert.match(b.message,/1 etapa/);
+ assert.match((await ops('impact/finish',{id:b.id})).message,/1 etapa\(s\) retomada/);
+ assert.deepEqual(await statuses(wo),['em_execucao','pausada'],'a Inspeção continua esperando o Retomar');
 });
 
 test('pauses_os não pode ser alterado',async()=>{
@@ -443,4 +474,15 @@ test('painel de OS, planilha, relatório e exportação: escopo, tempo efetivo s
  await pgRejects(db.run("INSERT INTO audits(id,action,entity_id,author_id,author_name,created_at,detail) VALUES(?,?,?,?,?,?,?)",key(),'Exportação: forjada',wo,fuelOnly.id,'x',new Date().toISOString(),'{}'),/Auditoria sem autorização/);
  await rejects(opsBoard(viewer,url('ops/board?group=constructor')),400);
  assert.equal((await opsBoard(viewer,url('ops/board?group=todas&q=99999999999'))).orders.length,0);
+});
+
+// Depois do teste de exportação: a OS cancelada (iniciada) contaria no dia 21/02.
+test('cancelar a OS encerra o impacto que pausa',async()=>{
+ const {wo,prep}=await running(26);
+ const r=await pausing(prep.id);
+ const w=(await db.first('SELECT version FROM work_orders WHERE id=?',wo))!;
+ await cancelOrder({workOrderId:wo,version:w.version,reason:'Cliente desistiu'},planner);
+ const o=(await db.first('SELECT * FROM occurrences WHERE id=?',r.id))!;
+ const c=(await db.first('SELECT cancelled_at FROM work_orders WHERE id=?',wo))!;
+ assert.deepEqual([o.status,o.impact_end,o.resolved_at,o.resolution],['resolvido',c.cancelled_at,c.cancelled_at,'OS cancelada: Cliente desistiu']);
 });

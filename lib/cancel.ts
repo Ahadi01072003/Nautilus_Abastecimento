@@ -67,7 +67,8 @@ export async function cancelOrderInTx(tx:Executor,a:Member,w:Row,reason:string){
  if(running){
   const ev=await event(tx,a,w,null,'cancelamento','cancel:'+w.id,{reason,steps:steps.length});
   await tx.run('UPDATE step_intervals SET end_at=?,end_event_id=? WHERE end_at IS NULL AND os_step_id = ANY(?::text[])',t,ev,steps.map(s=>s.id));
-  await tx.run("UPDATE occurrences SET status='resolvido',resolved_at=?,resolved_by=?,resolved_by_name=?,resolution=? WHERE work_order_id=? AND blocking=1 AND status='aberto'",t,a.id,a.name,'OS cancelada: '+reason,w.id);
+  // Bloqueios e impactos que pausam a OS terminam no cancelamento (o impacto que pausa, com o fim nesta hora).
+  await tx.run("UPDATE occurrences SET status='resolvido',resolved_at=?,resolved_by=?,resolved_by_name=?,resolution=?,impact_end=CASE WHEN pauses_os=1 THEN ? ELSE impact_end END WHERE work_order_id=? AND (blocking=1 OR pauses_os=1) AND status='aberto'",t,a.id,a.name,'OS cancelada: '+reason,t,w.id);
  }
  for(const s of steps)await tx.run("UPDATE os_steps SET status='cancelada',actual_end=CASE WHEN actual_start IS NOT NULL THEN ? ELSE actual_end END WHERE id=?",t,s.id);
  // Todas as reservas da OS são liberadas (o uso real fica nos períodos de trabalho das etapas).

@@ -120,6 +120,18 @@ async function interrupt(tx:Executor,s:Row,eventId:string,at:string){
  if(ACTIVE.includes(s.status))await tx.run("UPDATE os_steps SET status='bloqueada' WHERE id=?",s.id);
 }
 
+/** Impactos do episódio de pausa que termina com `o` (o último aberto, já resolvido): os encadeados até ele, cada
+ * um registrado enquanto outro ainda estava aberto. Impacto de uma pausa anterior, já encerrada, fica de fora. */
+async function pauseEpisodeOf(tx:Executor,workOrderId:string,o:Row):Promise<string[]>{
+ const all=await tx.all('SELECT id,registered_at,resolved_at FROM occurrences WHERE work_order_id=? AND pauses_os=1 AND resolved_at IS NOT NULL',workOrderId);
+ const episode=new Set<string>([o.id]);let from=Date.parse(o.registered_at);
+ for(let grew=true;grew;){
+  grew=false;
+  for(const x of all)if(!episode.has(x.id)&&Date.parse(x.resolved_at)>from){episode.add(x.id);from=Math.min(from,Date.parse(x.registered_at));grew=true;}
+ }
+ return [...episode];
+}
+
 /** Finaliza agora um impacto que pausa a OS. Se era o último aberto, retoma as etapas que os impactos
  * pausaram e que continuam pausadas; a etapa que uma regra de hoje impede de retomar fica pausada, com o motivo. */
 async function finishPausingImpact(tx:Executor,a:Actor,wo:Row,o:Row,resolution:string|null,t:string):Promise<{ok:true,message:string}>{
@@ -127,9 +139,9 @@ async function finishPausingImpact(tx:Executor,a:Actor,wo:Row,o:Row,resolution:s
  const stillPaused=(await openPausingImpacts(tx,wo.id)).length>0;
  const resumed:string[]=[],held:string[]=[],reasons:string[]=[];
  if(!stillPaused){
-  // Pausada por impacto: o trecho aberto da etapa começou num evento de pausa por impacto.
+  // Pausada por impacto desta pausa: o trecho aberto da etapa começou na pausa por um impacto do episódio.
   const steps=await tx.all(`SELECT s.*,p.name FROM os_steps s JOIN plan_steps p ON p.id=s.plan_step_id JOIN step_intervals i ON i.os_step_id=s.id AND i.end_at IS NULL
-   JOIN execution_events e ON e.id=i.start_event_id WHERE s.work_order_id=? AND s.status='pausada' AND e.detail->>'impact' IS NOT NULL ORDER BY p.position FOR UPDATE OF s`,wo.id);
+   JOIN execution_events e ON e.id=i.start_event_id WHERE s.work_order_id=? AND s.status='pausada' AND e.detail->>'impact' = ANY(?::text[]) ORDER BY p.position FOR UPDATE OF s`,wo.id,await pauseEpisodeOf(tx,wo.id,o));
   for(const s of steps){
    const why=await resumeBlocker(tx,s);
    if(why){held.push(s.step_key);reasons.push(`Etapa “${s.name}” continua pausada: ${why}`);continue;}
@@ -291,8 +303,10 @@ export async function operationMutate(path:string,b:Row,member:Member){
    if(blocking&&!category)throw new AppError('Escolha a categoria do bloqueio.');
    if(pausesOs&&!category)throw new AppError('Escolha a categoria do impacto que pausa a OS.');
    if(pausesOs&&b.impactEnd)throw new AppError('Impacto que pausa a OS termina em "Finalizar impacto": deixe o fim em branco.');
-   const occurred=instant(b.occurredAt,'Momento ocorrido')||t;
-   if(Date.parse(occurred)>Date.now()+60000)throw new AppError('O momento ocorrido não pode estar no futuro.');
+   const informed=instant(b.occurredAt,'Momento ocorrido')||t;
+   if(Date.parse(informed)>Date.now()+60000)throw new AppError('O momento ocorrido não pode estar no futuro.');
+   // A tolerância de 1 min é do relógio do aparelho: o impacto que pausa a OS não começa depois do registro.
+   const occurred=pausesOs&&Date.parse(informed)>Date.parse(t)?t:informed;
    if(blocking&&!['nao_iniciada','em_execucao','pausada','bloqueada'].includes(s.status))throw new AppError(`${label} já foi encerrada: não aceita bloqueio.`,409);
    const late=['concluida','dispensada'].includes(s.status)?1:0;
    // Etapas em execução da OS (com o início do trecho atual): são as que o impacto pausa.
@@ -313,7 +327,8 @@ export async function operationMutate(path:string,b:Row,member:Member){
    }
    for(const r of running){
     // A pausa começa no "quando ocorreu" ou no início do trecho atual, o que for mais tarde: trecho fechado não muda.
-    const from=r.start_at&&Date.parse(r.start_at)>Date.parse(occurred)?r.start_at as string:occurred;
+    const latest=r.start_at&&Date.parse(r.start_at)>Date.parse(occurred)?r.start_at as string:occurred;
+    const from=Date.parse(latest)>Date.parse(t)?t:latest;
     const ev=await event(tx,a,wo,r.id,'pausa',`impact-pause:${oid}:${r.id}`,{reason:`Impacto: ${category!.name}`,impact:oid},from);
     await closeInterval(tx,r.id,ev,from);await openInterval(tx,r.id,'interrompido',ev,from);
     await tx.run("UPDATE os_steps SET status='pausada' WHERE id=?",r.id);
