@@ -48,6 +48,11 @@ function inspect(){
    .filter(x=>x.w<44||x.h<44).map(x=>`"${(x.b.getAttribute('aria-label')||x.b.textContent||'').trim().slice(0,40)}" ${Math.round(x.w)}×${Math.round(x.h)}`);
   out.push({name:'toques de 44 × 44 px',ok:!small.length,detail:small.join(' · ')||'ok'});
  }
+ if(iw<760){
+  // Com Operação, a dispensa fica só no "⋯" da barra fixa: o link .in-bar da faixa não pode aparecer.
+  const inBar=[...document.querySelectorAll('.os-strip-dispense.in-bar')],shown=inBar.filter(visible);
+  out.push({name:'Dispensar só no menu da barra',ok:!shown.length,detail:shown.length?`${shown.length} link(s) visível(is) na faixa`:`${inBar.length} link(s) na faixa, ocultos`});
+ }
  if(bar&&visible(bar)){
   window.scrollTo(0,document.documentElement.scrollHeight);
   const top=bar.getBoundingClientRect().top,fixed=el=>{for(let e=el;e&&e!==document.body;e=e.parentElement){const p=getComputedStyle(e).position;if(p==='fixed'||p==='sticky')return true;}return false;};

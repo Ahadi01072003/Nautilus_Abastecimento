@@ -1005,7 +1005,7 @@ body{font-family:var(--f-body)}
  .os-filter{padding:6px 16px}
  .os-filter .text-action{min-height:44px}
  /* Ações das linhas da lista de apontamentos e a dispensa da faixa: toque de 44 × 44 px (só nesta tela e só no celular). */
- .occ-list li .text-action,.os-strip .text-action{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+ .occ-list li .text-action,.os-strip .text-action:not(.in-bar){display:inline-flex;align-items:center;min-height:44px;min-width:44px}
 }
 @media (max-width:600px){html [data-sonner-toaster][data-y-position=bottom]{bottom:calc(var(--os-bar-h,0px) + var(--mobile-offset-bottom,16px))}}
 @media (max-width:359px){.os-bar-acts .sn-btn svg{display:none}}
