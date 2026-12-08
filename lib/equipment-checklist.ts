@@ -188,8 +188,9 @@ async function complete(a:Actor,b:Row){
   const title=(await tx.first('SELECT title FROM checklist_versions WHERE id=?',inst.version_id))!.title as string;
   const readingId=await insertReading(tx,a,e.id,'horimetro',hourmeter,t,'checklist',inst.id,`Checklist: ${title}`.slice(0,300));
   await tx.run("UPDATE checklist_instances SET status='concluido',completed_at=?,completed_by=?,completed_by_name=?,hourmeter=?,reading_id=? WHERE id=?",t,a.id,a.name,hourmeter,readingId,inst.id);
-  // Uma corretiva por NC crítica de equipamento, parada desde a resposta. Adota o impedimento aberto pela resposta;
-  // se a liberação técnica veio antes, a parada já nasce encerrada nela.
+  // Uma corretiva por NC crítica de equipamento, parada desde que a resposta impediu o equipamento (salvar a NC de
+  // novo não muda o início; sem impedimento, vale a hora da resposta). Adota o impedimento aberto pela resposta; se a
+  // liberação técnica veio antes, a parada já nasce encerrada nela.
   const nc=answers.filter(x=>x.answer==='NC');
   const critical=nc.map(x=>({x,q:questions.find(q=>q.id===x.question_id)!})).filter(({q})=>q.critical&&q.target==='equipamento');
   let opened=0;
@@ -197,10 +198,10 @@ async function complete(a:Actor,b:Row){
    const operationKey=`nccor:${inst.id}:${q.id}`;
    // openCorrective não repete pela chave: confere antes (a trava do checklist já barra a conclusão repetida).
    if(await tx.first('SELECT 1 FROM maintenance_records WHERE operation_key=?',operationKey))continue;
-   const imp=await tx.first('SELECT id,released_at FROM equipment_impediments WHERE source_ref=? ORDER BY released_at IS NULL DESC,opened_at::timestamptz DESC LIMIT 1',`checklist:${inst.id}:${q.id}`);
+   const imp=await tx.first('SELECT id,opened_at,released_at FROM equipment_impediments WHERE source_ref=? ORDER BY released_at IS NULL DESC,opened_at::timestamptz DESC LIMIT 1',`checklist:${inst.id}:${q.id}`);
    const open=!!imp&&!imp.released_at;
    await openCorrective(tx,a,{equipmentId:e.id,origin:'checklist',failure:(x.note?`${q.text}: ${x.note}`:q.text).slice(0,1000),reading:hourmeter,stopped:true,
-    downtimeStart:x.answered_at,downtimeEnd:open?null:imp?.released_at??null,impedimentId:open?imp.id:null,checklistInstanceId:inst.id,checklistQuestionId:q.id,operationKey});
+    downtimeStart:imp?.opened_at??x.answered_at,downtimeEnd:open?null:imp?.released_at??null,impedimentId:open?imp.id:null,checklistInstanceId:inst.id,checklistQuestionId:q.id,operationKey});
    opened++;
   }
   await audit(tx,a,'Manutenção: checklist do equipamento concluído',e.id,{tag:e.tag,instance:inst.id,nc:nc.length,critical:critical.length,hourmeter});

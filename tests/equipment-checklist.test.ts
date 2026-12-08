@@ -238,9 +238,10 @@ test('NC crítica impede na hora; a corretiva só abre ao concluir com horímetr
  assert.equal(done.message,'Checklist concluído com 1 NC. 1 corretiva(s) aberta(s).');
  const list=await correctives(eq);
  assert.equal(list.length,1);
- const [c]=list,answer=await db.first('SELECT answered_at FROM checklist_answers WHERE instance_id=? AND question_id=?',id,brake);
+ // A parada começa quando o equipamento foi impedido (a NC foi salva de novo depois, sem mudar isso).
+ const [c]=list;
  assert.deepEqual([c.origin,c.stopped,c.status,c.impediment_id,c.checklist_instance_id,c.checklist_question_id,c.failure,c.reading,c.reading_kind,c.downtime_start,c.downtime_end,c.started_at,c.operation_key,c.created_by],
-  ['checklist',1,'em_andamento',imps[0].id,id,brake,'Freio de serviço: Pedal sem resposta',520.5,'horimetro',answer!.answered_at,null,answer!.answered_at,`nccor:${id}:${brake}`,operator.id]);
+  ['checklist',1,'em_andamento',imps[0].id,id,brake,'Freio de serviço: Pedal sem resposta',520.5,'horimetro',imps[0].opened_at,null,imps[0].opened_at,`nccor:${id}:${brake}`,operator.id]);
  imps=await openImpediments(eq);
  assert.deepEqual(imps.map(i=>i.kind),['nc_critica'],'a corretiva adota o impedimento da NC (nenhum outro)');
  assert.equal((await instance(id)).hourmeter,520.5,'o horímetro final fica na instância');
@@ -249,6 +250,29 @@ test('NC crítica impede na hora; a corretiva só abre ao concluir com horímetr
  assert.deepEqual(JSON.parse((await audits('Manutenção: checklist do equipamento concluído',eq))[0].detail),{tag,instance:id,nc:1,critical:1,hourmeter:520.5});
  const detail=await equipmentChecklist(operator,id);
  assert.deepEqual(detail.correctives.map((x:Row)=>[x.id,x.status,x.checklist_question_id]),[[c.id,'em_andamento',brake]]);
+});
+
+test('a parada da corretiva começa quando o equipamento foi impedido, não na última vez que a NC foi salva',async()=>{
+ const eq=await equipment();
+ const {id,qs}=await fill(eq,110,BRAKE);
+ const brake=qs['Freio de serviço'],[imp]=await openImpediments(eq);
+ // Um momento depois, a mesma NC é salva de novo (observação corrigida): a resposta muda de hora, o impedimento não.
+ await new Promise(r=>setTimeout(r,25));
+ await ck('answer',{instanceId:id,questionId:brake,answer:'NC',note:'Pedal sem resposta, sem pressão'});
+ const answer=await db.first('SELECT answered_at FROM checklist_answers WHERE instance_id=? AND question_id=?',id,brake);
+ assert.ok(Date.parse(answer!.answered_at)>Date.parse(imp.opened_at),'a resposta foi salva de novo depois do impedimento');
+ assert.equal((await openImpediments(eq)).length,1);
+ await ck('complete',{instanceId:id});
+ const [c]=await correctives(eq);
+ assert.deepEqual([c.downtime_start,c.started_at,c.impediment_id,c.downtime_end,c.failure],[imp.opened_at,imp.opened_at,imp.id,null,'Freio de serviço: Pedal sem resposta, sem pressão']);
+ // Sem impedimento da resposta (NC crítica gravada sem passar pela resposta), a parada começa na hora da resposta.
+ const other=await equipment(),draft=await fill(other,120),otherBrake=draft.qs['Freio de serviço'];
+ await db.run("UPDATE checklist_answers SET answer='NC',note='Gravada direto' WHERE instance_id=? AND question_id=?",draft.id,otherBrake);
+ const saved=await db.first('SELECT answered_at FROM checklist_answers WHERE instance_id=? AND question_id=?',draft.id,otherBrake);
+ await ck('complete',{instanceId:draft.id});
+ const [d]=await correctives(other);
+ assert.deepEqual([d.downtime_start,d.impediment_id,d.downtime_end],[saved!.answered_at,null,null]);
+ assert.equal((await openImpediments(other)).length,0);
 });
 
 test('rascunho abandonado com NC crítica: impedimento fica, nenhuma corretiva',async()=>{
@@ -316,14 +340,16 @@ test('concluir duas vezes não duplica leitura nem corretiva',async()=>{
 
 test('liberação técnica antes de concluir: a corretiva nasce com a parada encerrada na liberação',async()=>{
  const eq=await equipment();
- const {id}=await fill(eq,60,BRAKE);
+ const {id,qs}=await fill(eq,60,BRAKE);
  const [imp]=await openImpediments(eq);
+ // A NC salva de novo antes da liberação não muda o início da parada.
+ await new Promise(r=>setTimeout(r,25));
+ await ck('answer',{instanceId:id,questionId:qs['Freio de serviço'],...BRAKE['Freio de serviço']});
  await conditionMutate('condition/release',{id:imp.id,reason:'Freio regulado',evidence:'Teste de frenagem'},tech);
  const released=(await db.first('SELECT released_at FROM equipment_impediments WHERE id=?',imp.id))!.released_at;
  await ck('complete',{instanceId:id});
  const [c]=await correctives(eq);
- assert.deepEqual([c.impediment_id,c.downtime_end,c.status,c.stopped,c.origin],[null,released,'em_andamento',1,'checklist']);
- assert.ok(Date.parse(c.downtime_start)<Date.parse(released));
+ assert.deepEqual([c.impediment_id,c.downtime_start,c.downtime_end,c.status,c.stopped,c.origin],[null,imp.opened_at,released,'em_andamento',1,'checklist']);
  assert.equal((await openImpediments(eq)).length,0,'a corretiva não impede de novo o equipamento já liberado');
 });
 
