@@ -55,11 +55,21 @@ ALTER TABLE maintenance_records ADD CONSTRAINT record_downtime
 ALTER TABLE maintenance_records DROP CONSTRAINT IF EXISTS record_origin;
 ALTER TABLE maintenance_records ADD CONSTRAINT record_origin CHECK ((origin = 'checklist') = (checklist_instance_id IS NOT NULL));
 
--- Corretivas paradas já registradas: a parada é o próprio período da corretiva. A trava não deixa mexer em registro
--- concluído, então fica desligada só durante este preenchimento.
+-- Corretivas paradas já registradas: a parada começa no início da corretiva e termina quando o equipamento voltou a
+-- operar, na conclusão ou na liberação técnica do impedimento dela, o que veio primeiro (least ignora o que é nulo).
+-- Aberta com o impedimento ainda aberto, a parada continua aberta. Uma liberação anterior ao início (o início pode ser
+-- informado até 5 minutos à frente) não conta: a parada não termina antes de começar. Compara como instante e grava
+-- o texto original. A trava não deixa mexer em registro concluído, então fica desligada só durante este preenchimento.
 ALTER TABLE maintenance_records DISABLE TRIGGER maintenance_guard;
-UPDATE maintenance_records SET downtime_start = started_at, downtime_end = ended_at
-  WHERE kind = 'corretiva' AND stopped = 1 AND downtime_start IS NULL;
+WITH stop AS (
+  SELECT r.id, r.ended_at,
+         CASE WHEN i.released_at::timestamptz > r.started_at::timestamptz THEN i.released_at END AS released_at
+    FROM maintenance_records r LEFT JOIN equipment_impediments i ON i.id = r.impediment_id
+   WHERE r.kind = 'corretiva' AND r.stopped = 1 AND r.downtime_start IS NULL)
+UPDATE maintenance_records r SET downtime_start = r.started_at,
+  downtime_end = CASE WHEN least(stop.ended_at::timestamptz, stop.released_at::timestamptz) = stop.released_at::timestamptz
+                      THEN stop.released_at ELSE stop.ended_at END
+  FROM stop WHERE stop.id = r.id;
 ALTER TABLE maintenance_records ENABLE TRIGGER maintenance_guard;
 
 -- Registro em andamento pode ser completado; concluído só pode ser anulado pelo gestor, com motivo, ou receber os

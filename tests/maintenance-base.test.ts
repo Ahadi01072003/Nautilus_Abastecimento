@@ -181,7 +181,7 @@ test('auditoria: operador grava "Manutenção: checklist do equipamento concluí
  await assert.rejects(log(operator,'Manutenção: tipo de equipamento atualizado'),/Auditoria sem autorização/);
 });
 
-test('migração 0039: corretiva parada já registrada ganha início e fim da parada; a trava volta a valer',async()=>{
+test('migração 0039: corretiva parada já registrada ganha início e fim da parada (conclusão ou liberação, o que veio primeiro); a trava volta a valer',async()=>{
  const name='nautilus_m39_'+Math.random().toString(36).slice(2,8),admin=postgres(ADMIN_URL,{max:1,onnotice:()=>{}});
  await admin.unsafe(`CREATE DATABASE ${name}`);
  const url=new URL(ADMIN_URL);url.pathname='/'+name;const sql=postgres(url.toString(),{max:1,onnotice:()=>{}});
@@ -189,19 +189,36 @@ test('migração 0039: corretiva parada já registrada ganha início e fim da pa
   const dir=join(import.meta.dirname,'..','db','migrations'),files=readdirSync(dir).filter(f=>f.endsWith('.sql')).sort();
   for(const f of files.filter(f=>f<'0039'))await sql.unsafe(readFileSync(join(dir,f),'utf8'));
   const t=new Date().toISOString(),h=(n:number)=>new Date(Date.now()-n*3600000).toISOString();
-  const start=h(10),end=h(4);
+  const start=h(10),end=h(4),releasedAfterEnd=h(2),releasedBeforeEnd=h(7),releasedOpen=h(3),soon=new Date(Date.now()+3*60000).toISOString();
   await sql`INSERT INTO members(id,username,email,name,profile,active,created_at,password_hash,must_change_password,password_changed_at,capabilities) VALUES('m1','gestor','gestor@example.com','Gestor','manager',1,${t},'x',0,${t},'{}')`;
   await sql`INSERT INTO equipment(id,tag,description,type,fuel_ids,active) VALUES('e1','EMP-01','Empilhadeira','Empilhadeira','{}',1)`;
   await sql`INSERT INTO maintenance_plans(id,equipment_id,name,method,interval_value,anchor_reading,tasks,created_at,created_by,updated_at) VALUES('p1','e1','Preventiva 250 h','horimetro',250,0,'["Óleo"]',${t},'m1',${t})`;
-  const rec=(id:string,kind:string,stopped:number,endedAt:string|null)=>sql`INSERT INTO maintenance_records(id,kind,equipment_id,plan_id,cycle,status,started_at,ended_at,responsible_name,stopped,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name)
-   VALUES(${id},${kind},'e1',${kind==='preventiva'?'p1':null},${kind==='preventiva'?1:null},${endedAt?'concluida':'em_andamento'},${start},${endedAt},'Equipe',${stopped},${'k-'+id},${t},'m1','Gestor',${endedAt?t:null},${endedAt?'m1':null},${endedAt?'Gestor':null})`;
-  await rec('c-parada-concluida','corretiva',1,end);
+  // Impedimento da parada: aberto (releasedAt nulo) ou já liberado.
+  const imp=(id:string,releasedAt:string|null)=>sql`INSERT INTO equipment_impediments(id,equipment_id,kind,reason,source_ref,opened_at,opened_by,opened_by_name,released_at,released_by,released_by_name,release_reason)
+   VALUES(${id},'e1','manutencao','Em manutenção corretiva',${id},${h(10)},'m1','Gestor',${releasedAt},${releasedAt?'m1':null},${releasedAt?'Gestor':null},${releasedAt?'Liberação técnica':null})`;
+  const rec=(id:string,kind:string,stopped:number,endedAt:string|null,impedimentId:string|null=null,startedAt=start)=>sql`INSERT INTO maintenance_records(id,kind,equipment_id,plan_id,cycle,status,started_at,ended_at,responsible_name,stopped,impediment_id,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name)
+   VALUES(${id},${kind},'e1',${kind==='preventiva'?'p1':null},${kind==='preventiva'?1:null},${endedAt?'concluida':'em_andamento'},${startedAt},${endedAt},'Equipe',${stopped},${impedimentId},${'k-'+id},${t},'m1','Gestor',${endedAt?t:null},${endedAt?'m1':null},${endedAt?'Gestor':null})`;
+  await imp('i-depois',releasedAfterEnd);await rec('c-parada-concluida','corretiva',1,end,'i-depois');// a conclusão libera depois do fim informado
+  await imp('i-antes',releasedBeforeEnd);await rec('c-liberada-antes-de-concluir','corretiva',1,end,'i-antes');// liberação técnica avulsa antes do fim
   await rec('c-parada-aberta','corretiva',1,null);
+  await imp('i-aberto',null);await rec('c-aberta-impedida','corretiva',1,null,'i-aberto');
+  await imp('i-liberado',releasedOpen);await rec('c-aberta-liberada','corretiva',1,null,'i-liberado');
+  // Início informado alguns minutos à frente e liberação antes dele: a parada não termina antes de começar.
+  await imp('i-antes-do-inicio',t);await rec('c-liberada-antes-do-inicio','corretiva',1,null,'i-antes-do-inicio',soon);
   await rec('c-sem-parada','corretiva',0,end);
-  await rec('p-parada','preventiva',1,end);
+  await imp('i-preventiva',h(9));await rec('p-parada','preventiva',1,end,'i-preventiva');
   await sql.unsafe(readFileSync(join(dir,files.find(f=>f.startsWith('0039'))!),'utf8'));
   const rows=Object.fromEntries((await sql`SELECT id,origin,downtime_start,downtime_end FROM maintenance_records`).map(r=>[r.id,[r.origin,r.downtime_start,r.downtime_end]]));
-  assert.deepEqual(rows,{'c-parada-concluida':['outro',start,end],'c-parada-aberta':['outro',start,null],'c-sem-parada':['outro',null,null],'p-parada':['outro',null,null]});
+  assert.deepEqual(rows,{
+   'c-parada-concluida':['outro',start,end],
+   'c-liberada-antes-de-concluir':['outro',start,releasedBeforeEnd],
+   'c-parada-aberta':['outro',start,null],
+   'c-aberta-impedida':['outro',start,null],
+   'c-aberta-liberada':['outro',start,releasedOpen],
+   'c-liberada-antes-do-inicio':['outro',soon,null],
+   'c-sem-parada':['outro',null,null],
+   'p-parada':['outro',null,null],
+  });
   await assert.rejects(sql`UPDATE maintenance_records SET notes='x' WHERE id='c-parada-concluida'`,/concluído não pode ser alterado/);
   assert.equal((await sql`SELECT tgenabled FROM pg_trigger WHERE tgname='maintenance_guard'`)[0].tgenabled,'O');
  }finally{await sql.end();await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);await admin.end();}
