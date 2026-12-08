@@ -7,6 +7,7 @@ import {flowsMutate} from '../lib/flows';
 import {cancelOrder} from '../lib/cancel';
 import {planningMutate,planningState,planDetail,validateDraft,ordersList,availability} from '../lib/planning';
 import {conditionMutate,conditionState} from '../lib/condition';
+import {revisionMutate} from '../lib/revision';
 import {modules,type Member} from '../lib/permissions';
 import type {Database,Row} from '../lib/db';
 
@@ -198,4 +199,26 @@ test('escopo: cliente vê só as OS da sua organização, sem abastecimento',asy
  const all=await set(client,['acompanhamento'],'fueler',[]);
  assert.ok((await ordersList(all,new URL('http://x/'))).orders.some(o=>o.id===a.workOrderId));
  await set(client,['acompanhamento'],'fueler',[orgB]);
+});
+
+test('executada por terceiros: salva no rascunho e volta no detalhe; omitido mantém',async()=>{
+ const id=await draft();
+ assert.equal((await plan(id)).third_party,false);
+ await save(id,{thirdParty:true});
+ assert.equal((await plan(id)).third_party,true);
+ await save(id,{description:'segue'});
+ assert.equal((await plan(id)).third_party,true);
+ await save(id,{thirdParty:false});
+ assert.equal((await plan(id)).third_party,false);
+});
+
+test('revisão de OS lançada mantém executada por terceiros e lista a mudança',async()=>{
+ const id=await draft();const c=complete(20);
+ await save(id,{...c.patch,thirdParty:true},c.steps);
+ const r=await planningMutate('planning/launch',{id,version:(await plan(id)).version,launchKey:key()},planner) as {workOrderId:string};
+ const rev=await revisionMutate('planning/revision/start',{workOrderId:r.workOrderId},planner) as {id:string};
+ assert.equal((await plan(rev.id)).third_party,true);
+ await save(rev.id,{thirdParty:false});
+ const d=await validateDraft(planner,rev.id) as {changes?:string[]};
+ assert.ok((d.changes||[]).includes('Executada por terceiros: sim → não.'),JSON.stringify(d.changes));
 });

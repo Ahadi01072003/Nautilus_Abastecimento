@@ -69,7 +69,7 @@ export async function loadPlan(planId:string,ex:Executor=db()):Promise<Plan|null
   ex.all('SELECT * FROM plan_step_people WHERE plan_id=?',planId),
   ex.all("SELECT * FROM reservations WHERE plan_id=? AND status<>'liberada'",planId),
  ]);
- return {...plan,estimated_hours:plan.estimated_hours==null?null:Number(plan.estimated_hours),steps:steps.map(s=>({...s,needs:needs.filter(n=>n.plan_step_id===s.id).map(n=>({equipment_type_id:n.equipment_type_id,function_id:n.function_id,material_id:n.material_id,quantity:n.quantity,amount:n.amount==null?null:Number(n.amount),unit:n.unit})),operator_ids:people.filter(p=>p.plan_step_id===s.id).map(p=>p.operator_id),equipment_ids:reservations.filter(r=>r.plan_step_id===s.id).map(r=>r.equipment_id),reservations:reservations.filter(r=>r.plan_step_id===s.id)}))};
+ return {...plan,third_party:Number(plan.third_party)===1,estimated_hours:plan.estimated_hours==null?null:Number(plan.estimated_hours),steps:steps.map(s=>({...s,needs:needs.filter(n=>n.plan_step_id===s.id).map(n=>({equipment_type_id:n.equipment_type_id,function_id:n.function_id,material_id:n.material_id,quantity:n.quantity,amount:n.amount==null?null:Number(n.amount),unit:n.unit})),operator_ids:people.filter(p=>p.plan_step_id===s.id).map(p=>p.operator_id),equipment_ids:reservations.filter(r=>r.plan_step_id===s.id).map(r=>r.equipment_id),reservations:reservations.filter(r=>r.plan_step_id===s.id)}))};
 }
 
 /** Quem vê o planejamento: rascunho só o autor e o gestor; lançado, quem consulta OS no escopo. */
@@ -347,6 +347,7 @@ export async function revisionChanges(base:Plan,draft:Plan,ex:Executor=db()){
  if(base.requester_person_id!==draft.requester_person_id)out.push(`Pessoa solicitante: ${nameOf(people,base.requester_person_id)} → ${nameOf(people,draft.requester_person_id)}.`);
  if((base.code||'')!==(draft.code||''))out.push(`Código: ${base.code||'—'} → ${draft.code||'—'}.`);
  if(Number(base.estimated_hours??0)!==Number(draft.estimated_hours??0))out.push(`Duração estimada: ${base.estimated_hours==null?'—':String(Number(base.estimated_hours)).replace('.',',')+' h'} → ${draft.estimated_hours==null?'—':String(Number(draft.estimated_hours)).replace('.',',')+' h'}.`);
+ if(!!base.third_party!==!!draft.third_party)out.push(`Executada por terceiros: ${base.third_party?'sim':'não'} → ${draft.third_party?'sim':'não'}.`);
  const teamText=(t:unknown)=>((t||[]) as Row[]).map(x=>`${x.quantity}×${x.functionId}`).sort().join(',');
  if(teamText(base.team)!==teamText(draft.team))out.push('Equipe da atividade alterada.');
  if((base.title||'')!==(draft.title||''))out.push(`Título: ${base.title||'—'} → ${draft.title||'—'}.`);
@@ -749,6 +750,7 @@ function estimatedOf(v:unknown):number|null{
 async function saveDraft(a:Actor,plan:Plan,b:Row){
  // Duração estimada de execução (h por dia da OS): de 0,25 a 24, de quarto em quarto; vazio mantém a atual.
  const estimated=b.estimatedHours===undefined?(plan.estimated_hours==null?null:Number(plan.estimated_hours)):estimatedOf(b.estimatedHours);
+ const thirdParty=b.thirdParty===undefined?!!plan.third_party:!!b.thirdParty;
  const team=b.team===undefined?(plan.team??null):await teamOf(b.team,plan.team);
  const description=text(b.description,2000);
  const org=await activeOr('requester_orgs',b.orgId,'Organização',plan.org_id);
@@ -859,7 +861,7 @@ async function saveDraft(a:Actor,plan:Plan,b:Row){
  const t=now();let reservationChanges=0;
  try{
   await db().tx(async tx=>{
-   const changed=await tx.run('UPDATE plans SET description=?,org_id=?,requester_person_id=?,location_id=?,planned_start=?,planned_end=?,title=coalesce(?,title),code=?,estimated_hours=?,team=?::text::jsonb,updated_at=?,version=version+1 WHERE id=? AND version=? AND status=\'draft\'',description,org?.id||null,person?.id||null,location?.id||null,start,end,title,code,estimated,team==null?null:JSON.stringify(team),t,plan.id,plan.version);
+   const changed=await tx.run('UPDATE plans SET description=?,org_id=?,requester_person_id=?,location_id=?,planned_start=?,planned_end=?,title=coalesce(?,title),code=?,estimated_hours=?,team=?::text::jsonb,third_party=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status=\'draft\'',description,org?.id||null,person?.id||null,location?.id||null,start,end,title,code,estimated,team==null?null:JSON.stringify(team),thirdParty?1:0,t,plan.id,plan.version);
    if(!changed)throw new AppError('Este rascunho foi alterado em outra tela. Atualize para continuar.',409);
    if(notes)await tx.run('UPDATE plans SET realized_notes=?::text::jsonb WHERE id=?',JSON.stringify(notes),plan.id);
    if(uses)await tx.run('UPDATE plans SET realized_uses=?::text::jsonb WHERE id=?',JSON.stringify(uses),plan.id);
