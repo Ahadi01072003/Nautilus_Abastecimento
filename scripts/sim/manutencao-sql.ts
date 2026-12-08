@@ -3,7 +3,7 @@
 //   configuração (tipo macro, valor/hora e modelos pré-uso, só o que falta), as pessoas, os equipamentos e os planos;
 //   os outros levam o histórico por grupo de equipamentos, em ordem cronológica por equipamento. As travas do banco
 //   ficam ligadas: o checklist entra em rascunho, recebe as respostas e a leitura e só então é concluído.
-// - remove.sql: lista as linhas reais que dependem do simulado, apaga só o simulado (desligando as travas das tabelas
+// - remove.sql: lista as linhas reais que dependem do simulado, apaga só o simulado (com os tratamentos de NC) (desligando as travas das tabelas
 //   tocadas durante a remoção) e mantém, desativado, o simulado que alguma linha real usa. A configuração fica.
 // - mirror-teste.sql: os tipos e os 13 equipamentos reais do teste, para banco local ou de teste automatizado.
 // Os arquivos não abrem nem fecham transação (quem roda dá a transação), não trocam de papel e não citam esquema:
@@ -37,7 +37,7 @@ function header(sim:Sim,what:string){
 }
 
 /** Linhas de um equipamento, uma tupla por linha de tabela, na ordem cronológica do modelo. */
-type Chunk={tag:string,instances:string[],answers:string[],readings:string[],completions:string[],impediments:string[],records:string[]};
+type Chunk={tag:string,instances:string[],answers:string[],readings:string[],completions:string[],impediments:string[],records:string[],closures:string[]};
 
 export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
  const simId=new Map(sim.equipment.map(e=>[e.tag,e.id]));
@@ -46,7 +46,7 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
  const chunks:Chunk[]=sim.fleet.map(e=>({
   tag:e.tag,
   instances:sim.instances.filter(i=>i.equipment_tag===e.tag).map(i=>`(${[lit(i.id),lit(i.version_id),eq(i.equipment_tag),lit(i.hourmeter),lit(i.created_at),lit(i.created_by),lit(i.created_by_name),lit(i.operation_key)].join(',')})`),
-  answers:[],readings:[],completions:[],impediments:[],records:[],
+  answers:[],readings:[],completions:[],impediments:[],records:[],closures:[],
  }));
  const chunkOf=new Map(chunks.map(c=>[c.tag,c]));
  const instanceTag=new Map(sim.instances.map(i=>[i.id,i.equipment_tag]));
@@ -58,6 +58,9 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
   textArray(r.team_ids),lit(r.reading),lit(r.reading_kind),json(r.items),json(r.nonconformities),
   ...[r.notes,r.failure,r.stopped,r.impediment_id,r.late,r.operation_key,r.created_at,r.created_by,r.created_by_name,r.closed_at,r.closed_by,r.closed_by_name,
    r.origin,r.checklist_instance_id,r.checklist_question_id,r.downtime_start,r.downtime_end,r.parts_cents,r.labor_cents,r.lost_hours,r.lost_cents].map(lit)].join(',')})`);
+
+ for(const c of sim.closures)chunkOf.get(c.equipment_tag)!.closures.push(`(${[lit(c.id),eq(c.equipment_tag),lit(c.template_id),`lower(btrim(${lit(c.item_text)}))`,
+  ...[c.action,c.reason,c.record_id,c.closed_at,c.closed_by,c.closed_by_name,c.operation_key].map(lit)].join(',')})`);
 
  const body=(list:Chunk[])=>{
   const all=(k:keyof Omit<Chunk,'tag'>)=>list.flatMap(c=>c[k]);
@@ -74,7 +77,9 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
    +'\n-- Corretivas (parada, custos e lucro cessante congelado) e preventivas (marco do ciclo e leitura no fim).\n'
    +insert('maintenance_records','id,kind,equipment_id,plan_id,cycle,due_label,status,started_at,ended_at,responsible_id,responsible_name,team_ids,reading,reading_kind,items,nonconformities,'
     +'notes,failure,stopped,impediment_id,late,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name,origin,checklist_instance_id,checklist_question_id,'
-    +'downtime_start,downtime_end,parts_cents,labor_cents,lost_hours,lost_cents',all('records'));
+    +'downtime_start,downtime_end,parts_cents,labor_cents,lost_hours,lost_cents',all('records'))
+   +'\n-- Tratamento das NC comuns antigas (corretiva ou sem ação), com a mesma chave de item da lista de NC em aberto.\n'
+   +insert('checklist_nc_closures','id,equipment_id,template_id,item_key,action,reason,record_id,closed_at,closed_by,closed_by_name,operation_key',all('closures'));
  };
 
  // apply-01: recusas, configuração, pessoas, equipamentos e planos; depois os grupos de equipamentos.
@@ -114,7 +119,7 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
    sim.plans.map(p=>`(${[lit(p.id),eq(p.equipment_tag),lit(p.name),"'horimetro'",lit(p.interval_value),lit(p.tolerance_value),lit(p.anchor_reading),"'fixo'",json(p.tasks),lit(p.estimated_minutes),1,0,lit(p.created_at),lit(p.created_by),lit(p.created_at)].join(',')})`));
 
  // Empacota os equipamentos em arquivos de menos de FILE_LIMIT bytes, sem partir um equipamento.
- const size=(c:Chunk)=>[c.instances,c.answers,c.readings,c.completions,c.impediments,c.records].reduce((n,list)=>n+list.reduce((m,s)=>m+Buffer.byteLength(s,'utf8')+2,0),0);
+ const size=(c:Chunk)=>[c.instances,c.answers,c.readings,c.completions,c.impediments,c.records,c.closures].reduce((n,list)=>n+list.reduce((m,s)=>m+Buffer.byteLength(s,'utf8')+2,0),0);
  const groups:Chunk[][]=[[]];let used=Buffer.byteLength(setup,'utf8')+4000;
  for(const c of chunks){
   const n=size(c);
@@ -145,7 +150,7 @@ const OTHER_DEPENDENTS:[string,string,string,string][]=[['maintenance_records','
  ['occurrences','ocorrência','impediment_id','impedimento'],['maintenance_notes','apontamento','record_id','registro de manutenção'],
  ['checklist_nc_closures','tratamento de NC','record_id','registro de manutenção'],['supplies','abastecimento','operator_id','colaborador']];
 /** Tabelas com trava que a remoção apaga. */
-const GUARDED=['maintenance_records','checklist_answers','checklist_instances','equipment_readings','equipment_impediments'];
+const GUARDED=['checklist_nc_closures','maintenance_records','checklist_answers','checklist_instances','equipment_readings','equipment_impediments'];
 
 function removeSql(sim:Sim){
  const dependents=[
@@ -166,6 +171,8 @@ function removeSql(sim:Sim){
   +GUARDED.map(t=>`ALTER TABLE ${t} DISABLE TRIGGER USER;\n`).join('')
   +'\n-- 3. Apaga em ordem de dependência o que nenhuma linha real usa; o resto fica (equipamento, plano e pessoa desativados).\n'
   +'DO $$\nDECLARE r record; n int := 0; counts int[] := ARRAY[]::int[];\nBEGIN\n'
+  +"  DELETE FROM checklist_nc_closures WHERE id LIKE 'sim-%';\n"
+  +'  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || n;\n'
   +"  DELETE FROM maintenance_records x WHERE x.id LIKE 'sim-%'\n    AND NOT EXISTS (SELECT 1 FROM maintenance_notes m WHERE m.record_id = x.id)\n    AND NOT EXISTS (SELECT 1 FROM checklist_nc_closures c WHERE c.record_id = x.id);\n"
   +'  GET DIAGNOSTICS n = ROW_COUNT; counts := counts || n;\n'
   +"  DELETE FROM checklist_answers a WHERE a.instance_id LIKE 'sim-%'\n    AND NOT EXISTS (SELECT 1 FROM maintenance_records m WHERE m.checklist_instance_id = a.instance_id);\n"
@@ -183,8 +190,8 @@ function removeSql(sim:Sim){
   +keepOrDelete('operators','Colaborador','name','há linha real ligada a ele.')
   +keepOrDelete('members','Usuário','name','há linha real ligada a ele.')
   +keepOrDelete('equipment','Equipamento','tag','há linha real ligada a ele.')
-  +"  RAISE NOTICE 'Simulação removida: % corretivas e preventivas, % respostas, % checklists, % leituras, % impedimentos, % planos, % colaboradores, % usuários e % equipamentos.',\n"
-  +'    counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], counts[8], counts[9];\nEND $$;\n'
+  +"  RAISE NOTICE 'Simulação removida: % tratamentos de NC, % corretivas e preventivas, % respostas, % checklists, % leituras, % impedimentos, % planos, % colaboradores, % usuários e % equipamentos.',\n"
+  +'    counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], counts[8], counts[9], counts[10];\nEND $$;\n'
   +'\n-- 4. Travas religadas.\n'
   +GUARDED.map(t=>`ALTER TABLE ${t} ENABLE TRIGGER USER;\n`).join('');
 }

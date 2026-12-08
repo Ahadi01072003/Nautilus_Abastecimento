@@ -17,8 +17,8 @@ const TODAY='2026-12-08',SEED=20261208,HOUR=3600000;
 const sim=buildSimulation({today:TODAY,seed:SEED,real:REAL_TESTE});
 const files=toSql(sim);
 const START=Date.parse('2026-06-08T03:00:00Z'),TODAY_SP=Date.parse(TODAY+'T03:00:00Z');// meia-noite em São Paulo
-const GUARDS=['reading_guard','instance_guard','answer_guard','impediment_guard','maintenance_guard'];
-const SIM_TABLES=['maintenance_records','checklist_instances','equipment_readings','equipment_impediments','maintenance_plans','operators','members','equipment'];
+const GUARDS=['reading_guard','instance_guard','answer_guard','impediment_guard','maintenance_guard','nc_closure_immutable'];
+const SIM_TABLES=['checklist_nc_closures','maintenance_records','checklist_instances','equipment_readings','equipment_impediments','maintenance_plans','operators','members','equipment'];
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database,manager:Member;
 let owner:postgres.Sql,admin:postgres.Sql,role:string;
@@ -27,6 +27,23 @@ let notices:string[]=[];
 const run=(sql:string,setup='')=>owner.begin(async tx=>{await tx.unsafe(`SET LOCAL ROLE ${role}${setup}`);await tx.unsafe(sql);});
 const rejectsWith=(p:Promise<unknown>,message:string)=>assert.rejects(p,(e:Error)=>{assert.equal(e.message,message);return true;});
 const count=async(q:string)=>(await db.first<{n:number}>(q))!.n;
+/** Grupos de NC comum em aberto pela regra de openNcGroups: NC de checklist concluído depois do último tratamento do
+ * mesmo equipamento, modelo e item. */
+function openGroups(){
+ const question=new Map(sim.templates.flatMap(t=>t.questions.map(q=>[q.id,{...q,templateId:t.id}] as const)));
+ const instance=new Map(sim.instances.map(i=>[i.id,i]));
+ const key=(tag:string,templateId:string,text:string)=>`${tag}|${templateId}|${text.trim().toLowerCase()}`;
+ const lastClosure=new Map<string,number>();
+ for(const c of sim.closures){const k=key(c.equipment_tag,c.template_id,c.item_text);lastClosure.set(k,Math.max(lastClosure.get(k)??-Infinity,Date.parse(c.closed_at)));}
+ const open=new Set<string>();
+ for(const a of sim.answers){
+  const q=question.get(a.question_id)!,i=instance.get(a.instance_id)!;
+  if(a.answer!=='NC'||q.critical)continue;
+  const k=key(i.equipment_tag,q.templateId,q.text);
+  if(Date.parse(i.completed_at)>(lastClosure.get(k)??-Infinity))open.add(k);
+ }
+ return open;
+}
 
 before(async()=>{
  ctx=await freshDatabase();db=ctx.database;
@@ -65,8 +82,10 @@ test('modelo: horímetro nunca volta nem avança mais que o tempo decorrido',()=
   const r=reading.get(i.reading_id)!;
   assert.equal(r.value,i.hourmeter);assert.equal(r.read_at,i.completed_at);assert.equal(r.record_id,i.id);assert.equal(r.equipment_tag,i.equipment_tag);
  }
- // Horímetro da falha e da preventiva fica entre as leituras vizinhas do equipamento.
+ // Corretiva de checklist leva o horímetro do checklist; falha na operação e preventiva ficam entre as leituras vizinhas.
+ const instance=new Map(sim.instances.map(i=>[i.id,i]));
  for(const m of sim.records){
+  if(m.checklist_instance_id){assert.equal(m.reading,instance.get(m.checklist_instance_id)!.hourmeter,m.id);continue;}
   const list=byTag.get(m.equipment_tag)!,at=Date.parse(m.started_at);
   const prev=list.filter(r=>Date.parse(r.read_at)<=at).at(-1),next=list.find(r=>Date.parse(r.read_at)>at);
   if(prev)assert.ok(m.reading!>=prev.value,`${m.id}: horímetro abaixo da leitura anterior`);
@@ -75,10 +94,10 @@ test('modelo: horímetro nunca volta nem avança mais que o tempo decorrido',()=
 });
 
 test('modelo: todo id simulado começa com sim-, toda chave com sim: e toda tag nova com SIM-',()=>{
- for(const table of ['equipment','members','operators','plans','readings','instances','impediments','records'] as const)
+ for(const table of ['equipment','members','operators','plans','readings','instances','impediments','records','closures'] as const)
   for(const row of sim[table] as {id:string}[])assert.match(row.id,/^sim-/,`${table}: ${row.id}`);
  for(const a of sim.answers)assert.match(a.instance_id,/^sim-/);
- for(const row of [...sim.instances,...sim.records])assert.match(row.operation_key,/^sim:/,row.id);
+ for(const row of [...sim.instances,...sim.records,...sim.closures])assert.match(row.operation_key,/^sim:/,row.id);
  for(const e of sim.equipment){assert.match(e.tag,/^SIM-/);assert.match(e.description,/\(simulado\)$/);}
  for(const p of [...sim.members,...sim.operators])assert.match(p.name,/^SIM /);
  assert.ok(sim.members.length>=6&&sim.members.length<=8);
@@ -101,6 +120,7 @@ test('modelo: 4 a 6 equipamentos por tipo macro; datas entre 2026-06-08 e today'
   ...sim.impediments.flatMap(i=>[[i.id,i.opened_at],[i.id,i.released_at]] as [string,string|null][]),
   ...sim.records.flatMap(r=>[[r.id,r.started_at],[r.id,r.ended_at],[r.id,r.created_at],[r.id,r.closed_at],[r.id,r.downtime_start],[r.id,r.downtime_end]] as [string,string|null][]),
   ...sim.plans.map(p=>[p.id,p.created_at] as [string,string]),
+  ...sim.closures.map(c=>[c.id,c.closed_at] as [string,string]),
   ...sim.members.map(m=>[m.id,m.created_at] as [string,string]),
  ];
  for(const [id,at] of stamps){
@@ -154,12 +174,13 @@ test('modelo: corretivas nas faixas do anexo B, 2 ou 3 abertas e lucro cessante 
   const s=MACROS[macro.get(r.equipment_tag)!],hours=(Date.parse(r.ended_at!)-Date.parse(r.started_at))/HOUR,cost=(r.parts_cents!+r.labor_cents!)/100;
   assert.ok(hours>=s.repair[0]&&hours<=s.repair[1],`${r.id}: ${hours} h`);
   assert.ok(cost>=s.cost[0]&&cost<=s.cost[1],`${r.id}: R$ ${cost}`);
-  assert.equal(r.lost_cents,Math.round(r.lost_hours!*s.hourly));
+  if(r.stopped)assert.equal(r.lost_cents,Math.round(r.lost_hours!*s.hourly));
+  else assert.equal(r.lost_hours,null);
  }
  // Congelando na ordem de conclusão, a soma das horas de cada equipamento é a união das paradas.
  let overlapped=0;
  for(const tag of new Set(correctives.map(r=>r.equipment_tag))){
-  const done=correctives.filter(r=>r.equipment_tag===tag&&r.status==='concluida');
+  const done=correctives.filter(r=>r.equipment_tag===tag&&r.status==='concluida'&&r.stopped);
   const spans=done.map(r=>[Date.parse(r.downtime_start!),Date.parse(r.downtime_end!)]).sort((a,b)=>a[0]-b[0]);
   let union=0,from=0,to=0;
   for(const [s,e] of spans){if(to>from&&s<to){overlapped++;to=Math.max(to,e);continue;}union+=to-from;from=s;to=e;}
@@ -168,6 +189,38 @@ test('modelo: corretivas nas faixas do anexo B, 2 ou 3 abertas e lucro cessante 
   assert.ok(Math.abs(sum-union/HOUR)<=0.01*done.length,`${tag}: soma ${sum} h, união ${union/HOUR} h`);
  }
  assert.ok(overlapped>=1,'nenhuma parada sobreposta para exercitar a regra');
+});
+
+test('modelo: grupos antigos de NC são tratados (corretiva ou sem ação) e sobram de 10 a 25 em aberto',()=>{
+ const open=openGroups();
+ assert.ok(open.size>=10&&open.size<=25,`${open.size} grupos em aberto`);
+ const kinds=new Set(sim.closures.map(c=>c.action));
+ assert.deepEqual(kinds,new Set(['corretiva','sem_acao']));
+ const share=sim.closures.filter(c=>c.action==='corretiva').length/sim.closures.length;
+ assert.ok(share>=0.25&&share<=0.55,`${Math.round(share*100)}% viraram corretiva`);
+ const question=new Map(sim.templates.flatMap(t=>t.questions.map(q=>[q.id,{...q,templateId:t.id}] as const)));
+ const instance=new Map(sim.instances.map(i=>[i.id,i])),record=new Map(sim.records.map(r=>[r.id,r]));
+ const maintainers=new Set(sim.members.filter(m=>m.profile==='maintainer').map(m=>m.id));
+ const stopped=new Set<number>();
+ for(const c of sim.closures){
+  assert.ok(maintainers.has(c.closed_by),c.id);
+  // NC comuns do mesmo equipamento, modelo e item que este tratamento encerra: a última vem de 12 h a 8 dias antes.
+  const before=sim.closures.filter(x=>x!==c&&x.equipment_tag===c.equipment_tag&&x.template_id===c.template_id&&x.item_text===c.item_text&&x.closed_at<c.closed_at).map(x=>Date.parse(x.closed_at));
+  const since=Math.max(-Infinity,...before);
+  const covered=sim.answers.filter(a=>{const q=question.get(a.question_id)!,i=instance.get(a.instance_id)!;
+   return a.answer==='NC'&&!q.critical&&i.equipment_tag===c.equipment_tag&&q.templateId===c.template_id&&q.text===c.item_text&&Date.parse(i.completed_at)>since&&Date.parse(i.completed_at)<=Date.parse(c.closed_at);})
+   .sort((a,b)=>Date.parse(instance.get(a.instance_id)!.completed_at)-Date.parse(instance.get(b.instance_id)!.completed_at));
+  assert.ok(covered.length>=1,`${c.id} não encerra nenhuma NC`);
+  const last=covered.at(-1)!,gap=(Date.parse(c.closed_at)-Date.parse(instance.get(last.instance_id)!.completed_at))/HOUR;
+  assert.ok(gap>=12&&gap<=8*24,`${c.id}: ${gap} h depois da última NC`);
+  if(c.action==='sem_acao'){assert.ok(c.reason.trim().length>0);assert.equal(c.record_id,null);continue;}
+  const r=record.get(c.record_id!)!;
+  assert.equal(r.origin,'checklist');assert.equal(r.status,'concluida');
+  assert.equal(r.checklist_instance_id,last.instance_id);assert.equal(r.checklist_question_id,last.question_id);
+  assert.equal(r.failure,`${c.item_text}: ${last.note}`);assert.equal(r.reading,instance.get(last.instance_id)!.hourmeter);
+  assert.equal(r.created_at,c.closed_at);stopped.add(r.stopped);
+ }
+ assert.deepEqual(stopped,new Set([0,1]),'tratamentos com corretiva parada e sem parada');
 });
 
 /* ───────────── SQL ───────────── */
@@ -201,7 +254,10 @@ test('SQL: aplica num banco novo com o espelho do teste, passa pelas travas e as
  for(const e of sim.fleet){const eq=checklists.equipment.find(x=>x.tag===e.tag)!;assert.ok(eq.versions.length===1,`${e.tag} sem checklist pré-uso`);assert.ok(eq.horimetro);}
  assert.equal(checklists.equipment.filter(e=>e.impediments.length).length,open.length);
  const groups=await openNcGroups(manager,new URL('http://x/'));
- assert.ok(groups.groups.length>0);
+ assert.ok(groups.groups.length>=10&&groups.groups.length<=25,`${groups.groups.length} grupos de NC em aberto`);
+ assert.equal(groups.groups.length,openGroups().size);
+ assert.deepEqual(await db.all("SELECT action,count(*)::int n FROM checklist_nc_closures WHERE id LIKE 'sim-%' GROUP BY action ORDER BY action"),
+  ['corretiva','sem_acao'].map(action=>({action,n:sim.closures.filter(c=>c.action===action).length})));
 });
 
 test('SQL: segunda aplicação é recusada com a mensagem',async()=>{

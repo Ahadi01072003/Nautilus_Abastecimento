@@ -6,6 +6,8 @@
 // - NC com itens crônicos por equipamento e equipamentos bons e problemáticos;
 // - corretivas por NC crítica (impedimento nc_critica) e por falha na operação, com parada, custos e lucro cessante
 //   congelado na ordem de conclusão (lib/maintenance-cost.ts), 2 ou 3 ainda abertas hoje;
+// - o tratamento das NC comuns antigas (corretiva ou sem ação, como em "Não conformidades em aberto"), deixando de
+//   10 a 25 grupos em aberto hoje;
 // - um plano preventivo por horímetro por equipamento, executado perto do vencimento, com uma mistura de em dia,
 //   pendente e atrasada hoje (ciclos de lib/maintenance-cycle.ts).
 // Faixas do Anexo B do spec; itens do checklist do Anexo A. Nada aqui toca o banco: o SQL sai de manutencao-sql.ts.
@@ -121,6 +123,9 @@ const NC_NOTES:[RegExp,string[]][]=[
  [/cabine|comunicação/i,['Rádio sem comunicação']],
 ];
 const REPAIRS=['componente substituído','ajuste e regulagem','reparo e reaperto','limpeza, lubrificação e ajuste'];
+/** Motivo do "Sem ação" no tratamento das NC comuns. */
+const DISMISS_REASONS=['Item ajustado na própria inspeção.','Desgaste dentro do limite do fabricante; acompanhar.','Reaperto feito pelo operador.',
+ 'Peça substituída na preventiva seguinte.','Limpeza e ajuste feitos no turno.','Verificado pela manutenção; sem risco para a operação.'];
 
 /* ───────────── linhas ───────────── */
 
@@ -149,12 +154,15 @@ export type RecordRow={id:string,kind:'preventiva'|'corretiva',equipment_tag:str
  created_at:string,created_by:string,created_by_name:string,closed_at:string|null,closed_by:string|null,closed_by_name:string|null,
  origin:'checklist'|'operacao'|'outro',checklist_instance_id:string|null,checklist_question_id:string|null,downtime_start:string|null,downtime_end:string|null,
  parts_cents:number|null,labor_cents:number|null,lost_hours:number|null,lost_cents:number|null};
+export type ClosureRow={id:string,equipment_tag:string,template_id:string,
+ /** Texto do item; o SQL grava item_key como lower(btrim(texto)), a mesma chave de openNcGroups. */
+ item_text:string,action:'corretiva'|'sem_acao',reason:string,record_id:string|null,closed_at:string,closed_by:string,closed_by_name:string,operation_key:string};
 export type Sim={today:string,seed:number,
  /** Início do histórico e último instante simulado (antes da meia-noite de "hoje" em São Paulo). */
  startIso:string,endIso:string,
  fleet:FleetItem[],types:TypeConfig[],templates:TemplateConfig[],
  equipment:EquipmentRow[],members:MemberRow[],operators:OperatorRow[],plans:PlanRow[],
- readings:ReadingRow[],instances:InstanceRow[],answers:AnswerRow[],impediments:ImpedimentRow[],records:RecordRow[]};
+ readings:ReadingRow[],instances:InstanceRow[],answers:AnswerRow[],impediments:ImpedimentRow[],records:RecordRow[],closures:ClosureRow[]};
 
 /* ───────────── tempo e sorteio ───────────── */
 
@@ -184,6 +192,9 @@ const P_CHRONIC:Record<Profile,number>={bom:0.03,normal:0.07,problematico:0.13};
 const P_FAILURE:Record<Profile,number>={bom:0.004,normal:0.008,problematico:0.018};
 /** Item crítico falha menos que o comum (a NC crítica para o equipamento). */
 const CRITICAL_FACTOR=0.3;
+/** Tratamento das NC comuns: grupo cuja última NC passou desta janela antes de hoje é tratado de 1 a 7 dias depois dela
+ * (a janela encurta, se preciso, para sobrarem até MAX_OPEN grupos); cerca de 40% viram corretiva. */
+const CLOSE_WINDOWS=[21,17,14,10,7,5,3],MIN_OPEN=10,MAX_OPEN=25,OLD_OPEN=3,P_CLOSE_CORRECTIVE=0.4,P_CLOSE_STOPPED=0.5;
 
 /* ───────────── modelo ───────────── */
 
@@ -261,17 +272,17 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
    parts_cents:null,labor_cents:null,lost_hours:null,lost_cents:null,...base};
  };
  const impediments:ImpedimentRow[]=[];
- /** Conclui a corretiva: fim do trabalho e da parada, liberação técnica, pontos e custos. */
- const conclude=(rec:RecordRow,imp:ImpedimentRow,r:Rng,s:MacroSpec,start:number,tech:Person,points:string[])=>{
-  const available=endMs-40*MIN-start;
-  const hours=Math.min(s.repair[0]+(s.repair[1]-s.repair[0])*Math.pow(r(),1.6),available/HOUR);
+ /** Duração do reparo (Anexo B, mais curtas que longas), sem passar do fim do histórico. */
+ const repairHours=(r:Rng,s:MacroSpec,start:number)=>Math.min(s.repair[0]+(s.repair[1]-s.repair[0])*Math.pow(r(),1.6),(endMs-40*MIN-start)/HOUR);
+ /** Conclui a corretiva: fim do trabalho (e da parada, quando parada), liberação técnica, pontos e custos. */
+ const conclude=(rec:RecordRow,imp:ImpedimentRow|null,r:Rng,s:MacroSpec,start:number,hours:number,tech:Person,points:string[])=>{
   const ended=start+Math.round(hours*60)*MIN,closed=ended+int(r,3,30)*MIN;
   const share=(hours-s.repair[0])/(s.repair[1]-s.repair[0]);
   const total=Math.round(s.cost[0]+(s.cost[1]-s.cost[0])*Math.min(1,0.55*share+0.45*r()*r()));
   const parts=Math.round(total*(0.45+0.3*r()));
-  Object.assign(rec,{status:'concluida',ended_at:iso(ended),closed_at:iso(closed),closed_by:tech.memberId,closed_by_name:tech.name,downtime_end:iso(ended),
+  Object.assign(rec,{status:'concluida',ended_at:iso(ended),closed_at:iso(closed),closed_by:tech.memberId,closed_by_name:tech.name,downtime_end:rec.stopped?iso(ended):null,
    items:points.map(text=>({text})),parts_cents:parts*100,labor_cents:(total-parts)*100});
-  Object.assign(imp,{released_at:iso(closed),released_by:tech.memberId,released_by_name:tech.name,release_reason:'Fim da manutenção corretiva',release_evidence:`Registro de manutenção ${rec.id}`});
+  if(imp)Object.assign(imp,{released_at:iso(closed),released_by:tech.memberId,released_by_name:tech.name,release_reason:'Fim da manutenção corretiva',release_evidence:`Registro de manutenção ${rec.id}`});
   return ended;
  };
 
@@ -331,7 +342,7 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
      const imp:ImpedimentRow={id:`sim-im${pad(++nImp,4)}`,equipment_tag:e.tag,kind:'nc_critica',reason:`NC crítica: “${q.text}” (checklist do equipamento)`,source_ref:`checklist:${inst.id}:${q.id}`,
       opened_at:a.answered_at,opened_by:who.memberId,opened_by_name:who.name,released_at:null,released_by:null,released_by_name:null,release_reason:null,release_evidence:null};
      rec.impediment_id=imp.id;impediments.push(imp);
-     const end=forced?null:conclude(rec,imp,rf,s,start,tech,[`${q.text}: ${pick(rf,REPAIRS)}`,'Teste funcional após o reparo']);
+     const end=forced?null:conclude(rec,imp,rf,s,start,repairHours(rf,s,start),tech,[`${q.text}: ${pick(rf,REPAIRS)}`,'Teste funcional após o reparo']);
      entry.stops.push({rec,start,end,afterUsage:false});
      busyUntil=Math.max(busyUntil,end??Infinity);
     }
@@ -345,7 +356,7 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
      const imp:ImpedimentRow={id:`sim-im${pad(++nImp,4)}`,equipment_tag:e.tag,kind:'manutencao',reason:`Em manutenção corretiva: ${failure}`.slice(0,300),source_ref:rec.id,
       opened_at:iso(created),opened_by:tech.memberId,opened_by_name:tech.name,released_at:null,released_by:null,released_by_name:null,release_reason:null,release_evidence:null};
      rec.impediment_id=imp.id;impediments.push(imp);
-     const end=conclude(rec,imp,rf,s,tf,tech,['Diagnóstico da falha',`${failure}: ${pick(rf,REPAIRS)}`]);
+     const end=conclude(rec,imp,rf,s,tf,repairHours(rf,s,tf),tech,['Diagnóstico da falha',`${failure}: ${pick(rf,REPAIRS)}`]);
      entry.stops.push({rec,start:tf,end,afterUsage:true});
      busyUntil=end;
     }
@@ -412,6 +423,57 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
   }
  }
 
+ // Tratamento das NC comuns (corretiva ou sem ação), por equipamento + item, como na lista "Não conformidades em aberto":
+ // uma NC de checklist concluído depois do tratamento abre grupo novo. Sorteios feitos antes de escolher a janela.
+ type Nc={entry:Entry,answer:AnswerRow,at:number,closeAt:number,draw:{action:number,stopped:number}};
+ const series:{e:FleetItem,q:TemplateConfig['questions'][number],ncs:Nc[]}[]=[];
+ for(const e of fleet){
+  const t=templateOf(e.macro),entries=entriesOf.get(e.tag)!;
+  for(const q of t.questions.filter(x=>!x.critical)){
+   const r=R(`tratamento:${e.tag}:${q.position}`);
+   const ncs=entries.flatMap(entry=>entry.answers.filter(a=>a.question_id===q.id&&a.answer==='NC').map(answer=>({entry,answer,at:Date.parse(entry.inst.completed_at),
+    closeAt:spAt(entry.day+int(r,1,7),8*60+int(r,0,540))+int(r,0,59)*1000,draw:{action:r(),stopped:r()}})));
+   if(ncs.length)series.push({e,q,ncs});
+  }
+ }
+ /** Última NC de cada grupo tratado: o grupo fecha se a última NC é anterior à janela, o tratamento cai até a véspera do
+  * fim do histórico e a próxima NC vem depois dele. */
+ const closingAt=(days:number)=>series.map(x=>x.ncs.filter((nc,i)=>nc.at<endMs-days*DAY&&nc.closeAt<=endMs-DAY&&!(x.ncs[i+1]&&x.ncs[i+1].at<=nc.closeAt)));
+ /** Grupos em aberto: séries com NC depois do último tratamento. */
+ const openCount=(closing:Nc[][])=>series.filter((x,i)=>x.ncs.at(-1)!==closing[i].at(-1)).length;
+ let closing:Nc[][]=[];
+ for(const days of CLOSE_WINDOWS){closing=closingAt(days);if(openCount(closing)+OLD_OPEN<=MAX_OPEN)break;}
+ // Alguns grupos antigos ficam em aberto de propósito: o último tratamento de séries sem NC depois dele.
+ const recentOpen=openCount(closing);
+ const oldCandidates=shuffle(R('abertos-antigos'),series.map((_,i)=>i).filter(i=>closing[i].length&&series[i].ncs.at(-1)===closing[i].at(-1)));
+ const keepOld=Math.max(0,Math.min(MAX_OPEN-recentOpen,Math.max(OLD_OPEN,MIN_OPEN-recentOpen)));
+ for(const i of oldCandidates.slice(0,keepOld))closing[i]=closing[i].slice(0,-1);
+ const closures:ClosureRow[]=[],extraStops=new Map<string,Stop[]>(fleet.map(e=>[e.tag,[]]));
+ let nClo=0;
+ const plannedClosures=series.flatMap((x,i)=>closing[i].map(nc=>({...x,nc}))).sort((a,b)=>fleet.indexOf(a.e)-fleet.indexOf(b.e)||a.nc.closeAt-b.nc.closeAt);
+ for(const {e,q,nc} of plannedClosures){
+  const s=MACROS[e.macro],t=templateOf(e.macro),r=R(`tratamento:${nc.answer.instance_id}:${q.position}`),tech=pick(r,techPeople),at=nc.closeAt;
+  const id=`sim-tn${pad(++nClo,4)}`,base={id,equipment_tag:e.tag,template_id:t.id,item_text:q.text,closed_at:iso(at),closed_by:tech.memberId,closed_by_name:tech.name,operation_key:'sim:'+id.slice(4)};
+  if(nc.draw.action>=P_CLOSE_CORRECTIVE){closures.push({...base,action:'sem_acao',reason:pick(r,DISMISS_REASONS),record_id:null});continue;}
+  // Corretiva do grupo: dados da última NC e o horímetro dela; parada só quando cabe sem encostar em uso ou outra parada.
+  const hours=repairHours(r,s,at),end=at+Math.round(hours*60)*MIN;
+  const busy=[...entriesOf.get(e.tag)!.map(x=>({start:Date.parse(x.inst.created_at)-30*MIN,end:Date.parse(x.inst.completed_at)+(90+Math.round((x.usage??0)/10*1.2*60))*MIN})),
+   ...entriesOf.get(e.tag)!.flatMap(x=>x.stops),...extraStops.get(e.tag)!.filter(st=>st.rec.stopped)];
+  const stopped=nc.draw.stopped<P_CLOSE_STOPPED&&!busy.some(b=>at<(b.end??Infinity)&&end>b.start);
+  const failure=`${q.text}: ${nc.answer.note}`.slice(0,1000);
+  const rec=newRecord({kind:'corretiva',equipment_tag:e.tag,status:'em_andamento',started_at:iso(at),created_at:iso(at),stopped:stopped?1:0,origin:'checklist',
+   checklist_instance_id:nc.answer.instance_id,checklist_question_id:q.id,downtime_start:stopped?iso(at):null,failure,reading:nc.entry.inst.hourmeter},tech,tech);
+  let imp:ImpedimentRow|null=null;
+  if(stopped){
+   imp={id:`sim-im${pad(++nImp,4)}`,equipment_tag:e.tag,kind:'manutencao',reason:`Em manutenção corretiva: ${failure.slice(0,200)}`,source_ref:rec.id,
+    opened_at:iso(at),opened_by:tech.memberId,opened_by_name:tech.name,released_at:null,released_by:null,released_by_name:null,release_reason:null,release_evidence:null};
+   rec.impediment_id=imp.id;impediments.push(imp);
+  }
+  conclude(rec,imp,r,s,at,hours,tech,[`${q.text}: ${pick(r,REPAIRS)}`,'Teste funcional após o reparo']);
+  extraStops.get(e.tag)!.push({rec,start:at,end:stopped?end:at,afterUsage:false});
+  closures.push({...base,action:'corretiva',reason:'',record_id:rec.id});
+ }
+
  // 2ª passada: um plano por horímetro por equipamento e as preventivas, em dia sem uso e sem parada, perto do
  // vencimento (algumas com atraso). Pendente e atrasada param antes do último marco vencido.
  const plans:PlanRow[]=[],preventiveReadings=new Map<string,ReadingRow[]>(),preventives=new Map<string,RecordRow[]>();
@@ -421,7 +483,7 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
    tasks:s.tasks,estimated_minutes:60*int(r,3,6),created_at:iso(Date.parse(entries[0].reading.read_at)+HOUR+int(r,0,50)*MIN),created_by:techPeople[0].memberId};
   plans.push(plan);
   const cycle:CyclePlan={method:'horimetro',interval:s.interval,tolerance:s.tolerance,anchorReading:A0/10,cycleMode:'fixo'};
-  const stops=entries.flatMap(x=>x.stops);
+  const stops=[...entries.flatMap(x=>x.stops),...extraStops.get(e.tag)!.filter(st=>st.rec.stopped)];
   const used=new Set(entries.map(x=>x.day)),lastUse=entries.at(-1)!.day;
   const done:CycleRecord[]=[],recs:RecordRow[]=[],reads:ReadingRow[]=[];
   const skip=e.status==='em_dia'?Infinity:Math.floor(targetOf.get(e.tag)!/I);
@@ -460,7 +522,7 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
  // Lucro cessante congelado na ordem de conclusão: cada corretiva desconta as paradas já congeladas do equipamento.
  for(const e of fleet){
   const hourly=MACROS[e.macro].hourly,frozen:{id:string,start:string,end:string}[]=[];
-  const done=entriesOf.get(e.tag)!.flatMap(x=>x.stops).map(st=>st.rec).filter(x=>x.status==='concluida').sort((a,b)=>Date.parse(a.closed_at!)-Date.parse(b.closed_at!));
+  const done=[...entriesOf.get(e.tag)!.flatMap(x=>x.stops),...extraStops.get(e.tag)!].map(st=>st.rec).filter(x=>x.status==='concluida'&&x.stopped).sort((a,b)=>Date.parse(a.closed_at!)-Date.parse(b.closed_at!));
   for(const rec of done){
    const own={id:rec.id,start:rec.downtime_start!,end:rec.downtime_end!};
    rec.lost_hours=exclusiveHours(own,frozen,rec.closed_at!);rec.lost_cents=lostCents(rec.lost_hours,hourly);
@@ -471,14 +533,15 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
  // Linhas por tabela, em ordem cronológica por equipamento.
  const byTime=(a:string,b:string)=>Date.parse(a)-Date.parse(b);
  const out:Sim={today:o.today,seed:o.seed,startIso:iso(startMs),endIso:iso(endMs),fleet,types,templates,equipment,members,operators,plans,
-  readings:[],instances:[],answers:[],impediments:[],records:[]};
+  readings:[],instances:[],answers:[],impediments:[],records:[],closures:[]};
  for(const e of fleet){
   const entries=entriesOf.get(e.tag)!;
   out.instances.push(...entries.map(x=>x.inst));
   out.answers.push(...entries.flatMap(x=>x.answers));
   out.readings.push(...[...entries.map(x=>x.reading),...preventiveReadings.get(e.tag)!].sort((a,b)=>byTime(a.read_at,b.read_at)));
   out.impediments.push(...impediments.filter(x=>x.equipment_tag===e.tag).sort((a,b)=>byTime(a.opened_at,b.opened_at)));
-  out.records.push(...[...entries.flatMap(x=>x.stops.map(st=>st.rec)),...preventives.get(e.tag)!].sort((a,b)=>byTime(a.started_at,b.started_at)||a.id.localeCompare(b.id)));
+  out.records.push(...[...entries.flatMap(x=>x.stops.map(st=>st.rec)),...extraStops.get(e.tag)!.map(st=>st.rec),...preventives.get(e.tag)!].sort((a,b)=>byTime(a.started_at,b.started_at)||a.id.localeCompare(b.id)));
+  out.closures.push(...closures.filter(c=>c.equipment_tag===e.tag));
  }
  return out;
 }
