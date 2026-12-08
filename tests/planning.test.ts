@@ -222,3 +222,8 @@ test('revisão de OS lançada mantém executada por terceiros e lista a mudança
  const d=await validateDraft(planner,rev.id) as {changes?:string[]};
  assert.ok((d.changes||[]).includes('Executada por terceiros: sim → não.'),JSON.stringify(d.changes));
 });
+
+test('duração acima de 24 h explica que o campo é por dia',async()=>{
+ const id=await draft();
+ await rejects(save(id,{estimatedHours:72}),400,/por dia/);
+});

@@ -344,10 +344,23 @@ async function consolidate(member:Member,b:Row){
  return {ok:true,version,message:`Barra ${barName(bar)} de ${dayText(day)} consolidada${version>1?` (versão ${version})`:''}.`};
 }
 
+/** Dias contados da duração de uma OS: os do período com expediente na barra; sem nenhum, todos os do período. */
+export async function d1Days(member:Member,url:URL){
+ await viewer(member);
+ const bar=barOf(url.searchParams.get('bar')||'equinor'),start=dayParam(url.searchParams.get('start'),'Início'),end=dayParam(url.searchParams.get('end'),'Fim');
+ if(end<start)throw new AppError('Período invertido: o fim vem antes do início.');
+ const all:string[]=[];
+ for(let d=start;d<=end;d=plusDays(d,1)){if(all.length>=366)throw new AppError('Período longo demais: no máximo 366 dias.');all.push(d);}
+ const open=await openDays(bar,all),days=all.filter(d=>open.has(d));
+ const out=days.length?days:all;
+ return {days:out,count:out.length};
+}
+
 export async function d1Get(path:string,url:URL,member:Member):Promise<unknown|null>{
  if(path==='planning/d1')return d1Board(member,url);
  if(path==='planning/d1/preview')return d1Preview(member,url);
  if(path==='planning/d1/consolidated')return d1Consolidated(member,url);
+ if(path==='planning/d1/days')return d1Days(member,url);
  return null;
 }
 export async function d1Mutate(path:string,b:Row,member:Member):Promise<unknown|null>{

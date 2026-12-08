@@ -230,3 +230,16 @@ test('consolidação: marcar terceiros muda o fingerprint',async()=>{
  const snap=(await d1Get('planning/d1/consolidated',new URL(`http://x/?bar=equinor&day=${day}`),planner) as Row).snapshot;
  assert.deepEqual((snap.cards as Row[]).map(x=>[x.thirdParty,x.hh]),[[true,0]]);
 });
+
+test('dias contados da duração: OCP seg–sex; período só de fim de semana conta o fim de semana; ajuste conta',async()=>{
+ // 2031-03-07 sexta, 08 sábado, 09 domingo, 10 segunda (fim de semana sem ajuste de HH anterior).
+ const days=async(bar:string,start:string,end:string)=>await d1Get('planning/d1/days',new URL(`http://x/?bar=${bar}&start=${start}&end=${end}`),ocpPlanner) as {days:string[],count:number};
+ const a=await days('ocp','2031-03-07','2031-03-10');
+ assert.deepEqual([a.count,a.days],[2,['2031-03-07','2031-03-10']]);
+ assert.equal((await days('ocp','2031-03-08','2031-03-09')).count,2,'só fim de semana: conta o fim de semana, não zero');
+ await d1Mutate('planning/d1/staff',{bar:'ocp',day:'2031-03-08',hh:8},ocpPlanner);
+ assert.equal((await days('ocp','2031-03-07','2031-03-10')).count,3);
+ assert.equal((await days('equinor','2031-03-08','2031-03-10')).count,3);
+ await rejects(days('ocp','2031-03-10','2031-03-07'),400);
+ await rejects(days('ocp','2031-03-07','2032-03-09'),400);
+});

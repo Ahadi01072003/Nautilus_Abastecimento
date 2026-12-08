@@ -743,7 +743,8 @@ async function teamOf(v:unknown,keep:unknown):Promise<{functionId:string,quantit
 function estimatedOf(v:unknown):number|null{
  if(v==null||String(v).trim()==='')return null;
  const h=Number(String(v).replace(',','.'));
- if(!Number.isFinite(h)||h<0.25||h>24||Math.round(h*4)!==h*4)throw new AppError('Duração estimada: informe as horas de execução, de 0,25 a 24 (de quarto em quarto de hora).');
+ if(Number.isFinite(h)&&h>24)throw new AppError('Duração estimada: este campo é por dia (de 0,25 a 24 h). Para o total da OS, divida pelos dias.');
+ if(!Number.isFinite(h)||h<0.25||Math.round(h*4)!==h*4)throw new AppError('Duração estimada: informe as horas de execução, de 0,25 a 24 (de quarto em quarto de hora).');
  return h;
 }
 
