@@ -96,6 +96,13 @@ export function ActionStrip({step,index,marker,free,acts,startBlocked,children}:
  </section>;
 }
 
+/** Linha no topo das listas (apontamentos e histórico) com uma etapa escolhida: de qual etapa elas são e
+ * "Mostrar todas", que tira a seleção (o mesmo que tocar de novo no marcador). A aba não leva o nome da etapa, para
+ * Apontamentos, Checklists e Histórico caberem na mesma linha em qualquer largura. */
+export function StepFilter({label,onClear}:{label:string,onClear:()=>void}){
+ return <p className="os-filter"><span>Mostrando só a <b>{label}</b></span><button type="button" className="text-action" onClick={onClear}>Mostrar todas</button></p>;
+}
+
 /** Aviso no topo da OS: uma linha por impacto que pausa a OS ainda aberto, com "Finalizar impacto".
  * `now` (relógio do servidor) decide se o "desde" mostra só a hora; sem ele, sempre data e hora. */
 export function PauseBanner({impacts,canExecute,onFinish,now}:{impacts:R[],canExecute:boolean,onFinish:(id:string)=>void,now?:number}){

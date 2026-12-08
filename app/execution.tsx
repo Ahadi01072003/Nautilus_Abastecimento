@@ -19,8 +19,8 @@ import OsRuler,{effective} from './os-ruler';
 import StepTimeline,{type TimelineStep} from './step-timeline';
 import {markerOf,freeMarkers,type Marker} from '@/lib/step-marker';
 import {Digits,hms} from './ops-board';
-import {ActionStrip,MobileBar,PauseBanner,pausingImpacts,impactEventLabel,finishedImpactText,finishTarget,impactOptions,usePhone,type OsActs} from './os-actions';
-import {NoteFields,NoteSheet,noteStep,noteBody,noteDraft,resumeNote} from './note-fields';
+import {ActionStrip,MobileBar,PauseBanner,StepFilter,pausingImpacts,impactEventLabel,finishedImpactText,finishTarget,impactOptions,usePhone,type OsActs} from './os-actions';
+import {NoteFields,NoteSheet,noteStep,noteBody,noteDraft,resumeNote,freshNote,noteProblem} from './note-fields';
 
 const MIN=60000;
 /** Duração em HH:MM com horas acumuladas (02:15, 27:35, 125:08). */
@@ -92,15 +92,16 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
  const occ=(data.occurrences as R[]).filter(o=>!sel||o.os_step_id===sel.id).sort((x,y)=>Date.parse(y.registered_at)-Date.parse(x.registered_at)||String(y.id).localeCompare(String(x.id)));
  const name=(id:string)=>steps.find(s=>s.id===id)?.plan.name||'—';
  // Impacto que pausa a OS: enquanto houver um aberto, a OS está pausada (Iniciar e Retomar travados). A pergunta
- // "pausa a OS?" aparece quando há o que pausar: etapa em execução ou a OS já pausada (o novo se junta à pausa).
+ // "pausa a OS?" aparece quando há o que pausar: etapa em execução ou a OS já pausada (o novo se junta à pausa),
+ // e só com a OS em andamento, como o servidor exige.
  const pauseImpacts=pausingImpacts(data.occurrences as R[]),osPaused=pauseImpacts.length>0;
- const askPause=osPaused||steps.some(s=>s.status==='em_execucao');
+ const askPause=order.status==='em_andamento'&&(osPaused||steps.some(s=>s.status==='em_execucao'));
  const open=(kind:Action['kind'],step?:R,item?:R,init?:R,pick=false)=>{setFormError('');setAction({kind,step,item,pick,key:crypto.randomUUID()});setForm({kind:'ocorrencia',categoryId:'',description:'',reason:'',resolution:'',occurredAt:localNow(),impactEnd:kind==='resolve'?localNow():'',pausesOs:false,...init})};
  const iso=fromLocalInput;
  async function run(path:string,body:R,done?:()=>void){setBusy(true);setFormError('');try{const r=await post(path,body);toast.success(r.message||'Registrado.');done?.();await refresh();onChanged?.()}catch(e){setFormError((e as Error).message);toast.error((e as Error).message)}finally{setBusy(false)}}
  const simple=(path:string,s:R)=>run(path,{operationKey:crypto.randomUUID(),stepId:s.id});
  async function submit(e:FormEvent){e.preventDefault();if(!action)return;const f=form,k=action.key,s=action.step;
-  if(action.kind==='note'){if(!f.stepId){setFormError('Escolha a etapa do apontamento.');return}await run('ops/note',noteBody(f,k),()=>{draft.current=null;setAction(null)})}
+  if(action.kind==='note'){const problem=noteProblem(f);if(problem){setFormError(problem);return}await run('ops/note',noteBody(f,k),()=>{draft.current=null;setAction(null)})}
   if(action.kind==='impact')await run('ops/impact/finish',{operationKey:k,id:f.impactId||action.item!.id,resolution:f.resolution||null},()=>setAction(null));
   if(action.kind==='pause')await run('ops/pause',{operationKey:k,stepId:s!.id,reason:f.reason},()=>setAction(null));
   if(action.kind==='finish')await run('ops/finish',{operationKey:k,stepId:s!.id,resolution:f.resolution},()=>setAction(null));
@@ -131,9 +132,11 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
  const quick=phone&&action?.kind==='note';
  // Fechar sem salvar (Esc, alça, toque fora, Fechar, Voltar): o apontamento com texto vira rascunho, nunca some calado.
  const close=()=>{if(action?.kind==='note')draft.current=noteDraft(form);setAction(null)};
+ // Listas da etapa escolhida (OS com mais de uma etapa): a linha de cima diz qual é e oferece "Mostrar todas".
+ const filter=sel&&steps.length>1?<StepFilter label={`Etapa ${steps.indexOf(sel)+1} · ${sel.plan.name}`} onClear={()=>setSelected(null)}/>:null;
  // Apontar e Impacto funcionam sem etapa escolhida: o campo Etapa vem com a escolhida, a ativa ou a primeira não iniciada.
  const acts:OsActs={canExecute:!!can.execute,canPlan:!!can.plan,busy,osPaused,orderClosed:['concluida','cancelada'].includes(order.status),
-  onNote:kind=>open('note',undefined,undefined,resumeNote({kind,stepId:noteStep(steps,sel?.id??null)},draft.current)),
+  onNote:kind=>open('note',undefined,undefined,resumeNote(freshNote(kind,noteStep(steps,sel?.id??null),localNow()),draft.current)),
   onStart:()=>{if(sel)void simple('ops/start',sel)},onPause:()=>{if(sel)open('pause',sel)},onResume:()=>{if(sel)void simple('ops/resume',sel)},
   onFinish:()=>{if(sel)open('finish',sel)},onDispense:()=>{if(sel)open('dispense',sel)},onFinishImpact:finishImpact};
  return <>
@@ -163,14 +166,14 @@ export default function OrderExecution({orderId,onChanged,onSwitch}:{orderId:str
   {(data.realizedUses as R[]|undefined)?.length?<section className="n-panel eu-panel"><div className="panel-heading"><div><h2>Horas de uso realizadas</h2><p>Informadas no registro da atividade realizada. As recobráveis foram para o Financeiro ligadas a esta OS.</p></div></div>
    <ul className="eu-list">{(data.realizedUses as R[]).map((u,i)=><li key={i}><div className="eu-line"><b>{u.tag}</b><span>{fmt(u.start)} → {fmt(u.end)}</span><span className="eu-dur">{Number(u.hours).toLocaleString('pt-BR')} h</span>{u.recoverable?<Badge tone="info">Recobrável</Badge>:<Badge>Não recobrável</Badge>}</div></li>)}</ul></section>:null}
   <EquipmentUses orderId={orderId} refreshKey={Date.parse(data.serverNow)} onChanged={()=>void refresh()}/>
-  <Tabs defaultValue="notes" className="os-tabs"><TabsList className="n-tabs"><TabsTrigger value="notes">Apontamentos{sel?` · ${sel.plan.name}`:''}</TabsTrigger><TabsTrigger value="checklists">Checklists</TabsTrigger><TabsTrigger value="history">Histórico</TabsTrigger></TabsList>
-   <TabsContent value="notes"><section className="n-panel">{occ.length?<ul className="occ-list">{occ.map(o=>{const pauses=Number(o.pauses_os)===1;return <li key={o.id} className={(o.blocking||pauses)&&o.status==='aberto'?'open':''}><div><Badge tone={o.blocking?'danger':o.kind==='impacto'?'warning':'info'}>{kindNames[o.kind]}{o.kind==='impacto'&&o.blocking?' com bloqueio':''}</Badge>{pauses&&(o.status==='aberto'?<Badge tone="warning">Pausa a OS</Badge>:<Badge>Pausou a OS</Badge>)}{openImpact(o)&&<Badge tone="warning">Em aberto</Badge>}{o.category_name&&<Badge>{o.category_name}</Badge>}{o.late?<Badge tone="warning">Registro tardio</Badge>:null}{o.impediment_id&&<Badge tone="danger">NC crítica</Badge>}<b>{o.description}</b></div>
+  <Tabs defaultValue="notes" className="os-tabs"><TabsList className="n-tabs"><TabsTrigger value="notes">Apontamentos</TabsTrigger><TabsTrigger value="checklists">Checklists</TabsTrigger><TabsTrigger value="history">Histórico</TabsTrigger></TabsList>
+   <TabsContent value="notes"><section className="n-panel">{filter}{occ.length?<ul className="occ-list">{occ.map(o=>{const pauses=Number(o.pauses_os)===1;return <li key={o.id} className={(o.blocking||pauses)&&o.status==='aberto'?'open':''}><div><Badge tone={o.blocking?'danger':o.kind==='impacto'?'warning':'info'}>{kindNames[o.kind]}{o.kind==='impacto'&&o.blocking?' com bloqueio':''}</Badge>{pauses&&(o.status==='aberto'?<Badge tone="warning">Pausa a OS</Badge>:<Badge>Pausou a OS</Badge>)}{openImpact(o)&&<Badge tone="warning">Em aberto</Badge>}{o.category_name&&<Badge>{o.category_name}</Badge>}{o.late?<Badge tone="warning">Registro tardio</Badge>:null}{o.impediment_id&&<Badge tone="danger">NC crítica</Badge>}<b>{o.description}</b></div>
      <small>{!sel&&<>Etapa “{name(o.os_step_id)}” · </>}Ocorrido {fmt(o.occurred_at)} · registrado {fmt(o.registered_at)} por {o.author_name}{o.severity?` · severidade ${({baixa:'baixa',media:'média',alta:'alta'} as Record<string,string>)[o.severity]||o.severity}`:''}{o.impact_start?` · impacto ${fmt(o.impact_start)} → ${o.impact_end?fmt(o.impact_end):'em aberto'}`:''}</small>
      {o.status==='resolvido'?<small className="positive">{pauses?finishedImpactText(o):o.resolution?<>Resolvido por {o.resolved_by_name} em {fmt(o.resolved_at)}: {o.resolution}</>:<>Encerrado no registro por {o.resolved_by_name}</>}</small>:pauses&&can.execute?<button className="text-action" onClick={()=>finishImpact(o.id)}>Finalizar impacto</button>
       :(o.blocking||o.kind==='impacto')&&can.execute?<button className="text-action" onClick={()=>open('resolve',undefined,o)}>{o.kind==='impacto'?'Registrar solução':'Registrar resolução'}</button>:null}</li>})}</ul>
      :<Empty icon={MessageSquarePlus} title={sel?'Nenhuma ocorrência registrada nesta etapa':'Nenhum apontamento registrado'} description="Ocorrências não alteram o estado. Um impacto pode pausar a OS inteira: o tempo efetivo para e o prazo continua correndo."/>}</section></TabsContent>
    <TabsContent value="checklists"><Checklists data={data} steps={steps} can={can.execute} onOpen={setChecklist} onRefresh={refresh} complementary={complementary} setComplementary={setComplementary} tags={tags}/></TabsContent>
-   <TabsContent value="history"><section className="n-panel">{data.events.length?<ul className="event-list">{(data.events as R[]).filter(e=>!sel||!e.os_step_id||e.os_step_id===sel.id).map(e=><li key={e.id}><History size={14}/><b>{impactEventLabel(e)??eventNames[e.kind]}</b><span>{e.os_step_id?name(e.os_step_id):'OS'}</span><small>{fmt(e.occurred_at)} · {e.author_name}{e.detail?.reason?` · ${e.detail.reason}`:''}{e.detail?.equipment?` · ${e.detail.equipment}`:''}</small></li>)}</ul>:<Empty icon={History} title="Sem eventos ainda" description="Início, pausas, bloqueios, término e encerramento aparecem aqui."/>}</section></TabsContent>
+   <TabsContent value="history"><section className="n-panel">{filter}{data.events.length?<ul className="event-list">{(data.events as R[]).filter(e=>!sel||!e.os_step_id||e.os_step_id===sel.id).map(e=><li key={e.id}><History size={14}/><b>{impactEventLabel(e)??eventNames[e.kind]}</b><span>{e.os_step_id?name(e.os_step_id):'OS'}</span><small>{fmt(e.occurred_at)} · {e.author_name}{e.detail?.reason?` · ${e.detail.reason}`:''}{e.detail?.equipment?` · ${e.detail.equipment}`:''}</small></li>)}</ul>:<Empty icon={History} title="Sem eventos ainda" description="Início, pausas, bloqueios, término e encerramento aparecem aqui."/>}</section></TabsContent>
   </Tabs>
   </div>
   <aside className="helm" data-st={order.status} aria-live="polite">

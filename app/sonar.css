@@ -969,6 +969,17 @@ body{font-family:var(--f-body)}
 .note-more[aria-expanded=true]::after{content:"\2212"}
 .os-quick-foot{position:sticky;bottom:0;padding:10px 0 4px;background:var(--background,#fff)}
 .os-quick-save{width:100%;min-height:48px}
+/* Rascunho de volta no formulário: pede para conferir a etapa e a hora. */
+.note-restored{display:flex;align-items:flex-start;gap:7px;margin:0;padding:8px 12px;border:1px solid #f0e0b6;border-left:4px solid #e0a800;border-radius:6px;background:#fff8e8;color:#5c4300;font:600 13px/1.35 var(--f-body)}
+.note-restored svg{flex-shrink:0;margin-top:1px}
+/* Lista da etapa escolhida (apontamentos e histórico): de qual etapa ela é e "Mostrar todas". */
+.os-filter{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 14px;margin:0;padding:8px 22px;border-bottom:1px solid #dde3e1;background:color-mix(in srgb,var(--line) 30%,transparent);font-size:13px;color:var(--ink-2)}
+.os-filter>span{min-width:0;overflow-wrap:anywhere}
+.os-filter b{color:var(--ink);font-weight:650}
+.os-filter .text-action{min-height:32px;font-size:13px}
+/* Tablet estreito (760 a 900 px): a OS logo abaixo da lista; o painel escuro (cronômetros) vai para depois dos
+   apontamentos, como no celular. Ele ficava antes da OS quando tinha os botões de ação, que hoje estão na faixa. */
+@media (min-width:760px) and (max-width:900px){.ap>.helm{order:0}}
 @media (max-width:759px){
  .os-switch{display:block}
  .ap.has-os>.ap-list{display:none}
@@ -987,7 +998,14 @@ body{font-family:var(--f-body)}
  main.n-main{padding-bottom:var(--os-bar-h,0px)}
  .env-test{bottom:calc(var(--os-bar-h,0px) + 10px)}
  html [data-sonner-toaster][data-y-position=bottom]{bottom:calc(var(--os-bar-h,0px) + var(--offset-bottom,24px))}
+ /* Com um diálogo ou painel aberto (formulário rápido, Finalizar, Trocar OS…), o aviso flutuante vai para o topo da
+    tela, sobre a parte escurecida: acima da barra ele cobriria campos e botões do que está aberto. */
+ html:has([data-slot=dialog-overlay][data-state=open],[data-slot=sheet-overlay][data-state=open]) [data-sonner-toaster][data-y-position=bottom]{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 8px + var(--front-toast-height,0px))}
  .n-dialog.os-dialog{width:100%;max-width:100%!important;border-left:0!important;border-right:0!important;border-radius:0}
+ .os-filter{padding:6px 16px}
+ .os-filter .text-action{min-height:44px}
 }
 @media (max-width:600px){html [data-sonner-toaster][data-y-position=bottom]{bottom:calc(var(--os-bar-h,0px) + var(--mobile-offset-bottom,16px))}}
 @media (max-width:359px){.os-bar-acts .sn-btn svg{display:none}}
+/* A 320 px, as três abas da OS (Apontamentos, Checklists, Histórico) só cabem na linha com o espaço menor entre elas. */
+@media (max-width:359px){.os-tabs .n-tabs{gap:12px}}

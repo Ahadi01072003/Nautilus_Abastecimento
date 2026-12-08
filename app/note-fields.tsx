@@ -3,7 +3,7 @@
 // formulário rápido do celular. Todo apontamento fica ligado a uma etapa (occurrences.os_step_id é obrigatório).
 // O impacto pergunta se pausa a OS quando há o que pausar: etapa em execução ou OS já pausada por outro impacto.
 import {useRef,useState,type ReactNode} from 'react';
-import {X} from 'lucide-react';
+import {History,X} from 'lucide-react';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Sheet,SheetClose,SheetContent,SheetDescription,SheetTitle} from '@/components/ui/sheet';
@@ -27,10 +27,19 @@ export function noteBody(f:R,operationKey:string):R{
   impactEnd:impact&&!pausesOs?fromLocalInput(f.impactEnd):null,pausesOs};
 }
 
+/** O que impede o envio antes de ir ao servidor (as mesmas mensagens dele), ou null: etapa em branco, ou impacto
+ * que pausa a OS sem categoria. */
+export function noteProblem(f:R):string|null{
+ if(!f.stepId)return 'Escolha a etapa do apontamento.';
+ if(f.kind==='impacto'&&f.pausesOs===true&&!f.categoryId)return 'Escolha a categoria do impacto que pausa a OS.';
+ return null;
+}
+
 /** `compact`: formulário rápido do celular (uma coluna, toques de 44 px). Nele, a Descrição (onde o foco cai) vem
  * logo depois de Etapa, para ficar à vista acima do Salvar fixo mesmo numa tela de 320 × 568; a categoria da
  * ocorrência, que é opcional, fica atrás de "Categoria (opcional)" recolhido (aberta se já escolhida); no impacto,
- * categoria, a pergunta da pausa e o fim (quando não pausa) ficam à vista. */
+ * categoria, a pergunta da pausa e o fim (quando não pausa) ficam à vista. Com um rascunho de volta
+ * (`form.restored`), o topo pede para conferir a etapa e a hora. */
 export function NoteFields({form,setForm,steps,categories,askPause,compact=false}:{form:R,setForm:(f:(x:R)=>R)=>void,steps:R[],categories:(kind:string)=>{value:string,label:string}[],askPause:boolean,compact?:boolean}){
  const [catOpen,setCatOpen]=useState(false);
  // Com o Sim já respondido, a pergunta continua na tela mesmo que askPause tenha virado false numa atualização.
@@ -38,6 +47,7 @@ export function NoteFields({form,setForm,steps,categories,askPause,compact=false
  const cats=categories(form.kind),catToggle=compact&&!impact&&!form.categoryId;
  const desc=<Field label="Descrição *" wide><Textarea required maxLength={2000} value={form.description} onChange={e=>setForm(f=>({...f,description:e.target.value}))}/></Field>;
  return <div className={`form-grid note-fields${compact?' compact':''}`}>
+  {form.restored&&<p className="note-restored wide" role="status"><History size={15} aria-hidden/>Rascunho restaurado: confira a etapa e a hora antes de salvar.</p>}
   <Field label="Tipo *"><Choice value={form.kind} onChange={v=>setForm(f=>({...f,kind:v,categoryId:'',pausesOs:false}))} options={[{value:'ocorrencia',label:'Ocorrência'},{value:'impacto',label:'Impacto'}]}/></Field>
   <Field label="Etapa *"><Choice value={form.stepId} onChange={v=>setForm(f=>({...f,stepId:v}))} options={steps.map(s=>({value:s.id,label:s.plan.name}))} placeholder="Escolha a etapa"/></Field>
   {compact&&desc}
@@ -55,12 +65,23 @@ export function NoteFields({form,setForm,steps,categories,askPause,compact=false
  * foi escrito. Só há rascunho com texto na Descrição; apagar o texto e fechar descarta. */
 export function noteDraft(form:R):R|null{return String(form.description??'').trim()?form:null}
 
-/** Formulário que Apontar ou Impacto abre: o novo (`fresh`, com tipo e etapa), ou o rascunho guardado, como ficou,
- * com o tipo do botão tocado. Trocar o tipo limpa categoria e pausa, como no campo Tipo; rascunho sem etapa recebe
- * a do formulário novo. */
+/** Formulário novo de Apontar ou Impacto: tipo, etapa sugerida e a hora atual. `base` guarda a etapa e a hora com
+ * que ele abriu, para o rascunho saber depois o que a pessoa mudou. */
+export function freshNote(kind:string,stepId:string,occurredAt:string):R{
+ return {kind,stepId,occurredAt,base:{stepId,occurredAt}};
+}
+
+/** Formulário que Apontar ou Impacto abre: o novo (`fresh`, de freshNote), ou o rascunho guardado, com o texto e a
+ * categoria como ficaram, o tipo do botão tocado e o aviso `restored`. Trocar o tipo limpa categoria e pausa, como
+ * no campo Tipo. Etapa: a escolhida na linha do tempo depois do rascunho vence; sem escolha nova, fica a do
+ * rascunho (inclusive a trocada no formulário). "Quando ocorreu" que ninguém mexeu volta com a hora atual; a hora
+ * informada fica. Assim um texto antigo não volta preso a outra etapa nem a uma hora velha sem a pessoa ver. */
 export function resumeNote(fresh:R,draft:R|null):R{
  if(!draft)return fresh;
- return {...draft,kind:fresh.kind,stepId:draft.stepId||fresh.stepId,...(draft.kind===fresh.kind?{}:{categoryId:'',pausesOs:false})};
+ const was=draft.base??{};
+ const stepId=fresh.stepId!==was.stepId?fresh.stepId:draft.stepId||fresh.stepId;
+ const occurredAt=draft.occurredAt&&draft.occurredAt!==was.occurredAt?draft.occurredAt:fresh.occurredAt;
+ return {...draft,kind:fresh.kind,stepId,occurredAt,base:fresh.base,restored:true,...(draft.kind===fresh.kind?{}:{categoryId:'',pausesOs:false})};
 }
 
 /** Arrastar a alça do formulário rápido mais do que isto (px) para baixo fecha o formulário. */

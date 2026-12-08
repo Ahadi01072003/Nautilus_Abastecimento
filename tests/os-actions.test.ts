@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement,type ReactNode} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {ActionStrip,MobileBar,PauseBanner,barMenu,finishTarget,impactOptions,pausingImpacts,pauseSince,impactEventLabel,finishedImpactText,type OsActs} from '../app/os-actions';
+import {ActionStrip,MobileBar,PauseBanner,StepFilter,barMenu,finishTarget,impactOptions,pausingImpacts,pauseSince,impactEventLabel,finishedImpactText,type OsActs} from '../app/os-actions';
 import type {R} from '../app/kit';
 import type {Marker} from '../lib/step-marker';
 
@@ -238,4 +238,10 @@ test('impactOptions: um item por impacto, na ordem recebida, com a categoria e o
  const now=Date.parse('2026-12-08T20:00:00.000Z');
  assert.deepEqual(impactOptions([imp('a','2026-12-08T13:42:00.000Z'),imp('b','2026-12-08T15:05:00.000Z',{category_name:null})],now),
   [{value:'a',label:'Falta de material · desde 10:42'},{value:'b',label:'sem categoria · desde 12:05'}]);
+});
+
+test('StepFilter: diz de qual etapa é a lista e oferece "Mostrar todas"',()=>{
+ const h=renderToStaticMarkup(createElement(StepFilter,{label:'Etapa 3 · Montagem',onClear:noop}));
+ assert.ok(text(h).startsWith('Mostrando só a Etapa 3 · Montagem'),text(h));
+ assert.deepEqual(labels(h),['Mostrar todas']);
 });

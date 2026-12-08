@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {NoteFields,noteStep,noteBody,dragCloses,noteDraft,resumeNote} from '../app/note-fields';
+import {NoteFields,noteStep,noteBody,dragCloses,noteDraft,resumeNote,freshNote,noteProblem} from '../app/note-fields';
 import type {R} from '../app/kit';
 
 const st=(id:string,status:string,name=id):R=>({id,status,plan:{name}});
@@ -154,17 +154,52 @@ test('noteDraft: fechar sem salvar guarda o formulário quando a Descrição tem
  assert.equal(noteDraft({...base,description:undefined}),null);
 });
 
-test('resumeNote: sem rascunho, o formulário novo; com rascunho, ele volta com o tipo do botão tocado',()=>{
- const fresh={kind:'ocorrencia',stepId:'c'};
+test('freshNote: o formulário novo guarda a etapa e a hora com que abriu (a base do rascunho)',()=>{
+ assert.deepEqual(freshNote('impacto','c','2026-12-08T10:42'),{kind:'impacto',stepId:'c',occurredAt:'2026-12-08T10:42',base:{stepId:'c',occurredAt:'2026-12-08T10:42'}});
+});
+
+test('resumeNote: sem rascunho, o formulário novo; com rascunho, o texto volta com o tipo do botão tocado e o aviso',()=>{
+ const fresh=freshNote('ocorrencia','e','2026-12-08T09:20');
  assert.deepEqual(resumeNote(fresh,null),fresh);
- const draft={...base,stepId:'e',categoryId:'k2',description:'Texto digitado',occurredAt:'2026-12-08T09:15'};
- assert.deepEqual(resumeNote(fresh,draft),draft,'mesmo tipo: tudo como ficou (etapa, categoria, hora e texto)');
- const asImpact=resumeNote({kind:'impacto',stepId:'c'},{...draft,pausesOs:false});
+ const draft={...base,...freshNote('ocorrencia','e','2026-12-08T09:15'),categoryId:'k2',description:'Texto digitado'};
+ const back=resumeNote(fresh,draft);
+ assert.equal(back.description,'Texto digitado','o texto nunca se perde');
+ assert.equal(back.categoryId,'k2');
+ assert.equal(back.stepId,'e');
+ assert.equal(back.restored,true,'a tela avisa que o texto é de um rascunho');
+ const asImpact=resumeNote({...fresh,kind:'impacto'},{...draft,pausesOs:false});
  assert.equal(asImpact.kind,'impacto');
- assert.equal(asImpact.description,'Texto digitado','o texto nunca se perde');
- assert.equal(asImpact.stepId,'e');
+ assert.equal(asImpact.description,'Texto digitado');
  assert.equal(asImpact.categoryId,'','trocar o tipo limpa a categoria, como no campo Tipo');
  assert.equal(asImpact.pausesOs,false);
- assert.equal(resumeNote({kind:'ocorrencia',stepId:'c'},{...draft,kind:'impacto',pausesOs:true}).pausesOs,false);
- assert.equal(resumeNote(fresh,{...draft,stepId:''}).stepId,'c','rascunho sem etapa recebe a do formulário novo');
+ assert.equal(resumeNote(fresh,{...draft,kind:'impacto',pausesOs:true}).pausesOs,false);
+});
+
+test('resumeNote: a etapa escolhida na linha do tempo depois do rascunho vence; sem escolha nova, fica a do rascunho',()=>{
+ const draft={...base,...freshNote('ocorrencia','b','2026-12-08T09:15'),description:'Texto'};
+ assert.equal(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:20'),draft).stepId,'d','escolheu outra etapa depois de fechar');
+ assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:20'),{...draft,stepId:'e'}).stepId,'e','trocou a etapa no formulário e não escolheu outra na linha do tempo');
+ assert.equal(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:20'),{...draft,stepId:'e'}).stepId,'d','a escolha nova na linha do tempo vence também a troca feita no formulário');
+ assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:20'),{...draft,stepId:''}).stepId,'b','rascunho sem etapa recebe a do formulário novo');
+});
+
+test('resumeNote: "Quando ocorreu" que ninguém mexeu volta com a hora atual; a hora informada fica',()=>{
+ const draft={...base,...freshNote('ocorrencia','b','2026-12-08T09:15'),description:'Texto'};
+ assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:40'),draft).occurredAt,'2026-12-08T09:40');
+ assert.equal(resumeNote(freshNote('ocorrencia','b','2026-12-08T09:40'),{...draft,occurredAt:'2026-12-08T08:30'}).occurredAt,'2026-12-08T08:30');
+ assert.deepEqual(resumeNote(freshNote('ocorrencia','d','2026-12-08T09:40'),draft).base,{stepId:'d',occurredAt:'2026-12-08T09:40'},'fechar de novo compara com o que abriu agora');
+});
+
+test('NoteFields: rascunho restaurado pede para conferir a etapa e a hora',()=>{
+ assert.match(render({...base,description:'x',restored:true}),/Rascunho restaurado: confira a etapa e a hora antes de salvar\./);
+ assert.match(render({...base,description:'x',restored:true},false,true),/Rascunho restaurado/);
+ assert.doesNotMatch(render(base),/Rascunho/);
+});
+
+test('noteProblem: sem etapa, ou impacto que pausa sem categoria, não envia (as mensagens do servidor)',()=>{
+ assert.equal(noteProblem({...base,stepId:''}),'Escolha a etapa do apontamento.');
+ assert.equal(noteProblem({...base,kind:'impacto',pausesOs:true,categoryId:''}),'Escolha a categoria do impacto que pausa a OS.');
+ assert.equal(noteProblem({...base,kind:'impacto',pausesOs:true,categoryId:'k1'}),null);
+ assert.equal(noteProblem({...base,kind:'impacto',pausesOs:false}),null);
+ assert.equal(noteProblem(base),null);
 });

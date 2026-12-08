@@ -6,6 +6,7 @@
 //  - a página não rola para o lado;
 //  - nome e texto dos marcadores (.stl-name, .stl-text) não ficam cortados;
 //  - a pílula do contador (.stl-count) não cobre o nome nem o texto do marcador (.stl-copy);
+//  - as abas (Apontamentos, Checklists, Histórico) cabem na linha, sem aba escondida pela rolagem;
 //  - abaixo de 760 px, todo botão visível da linha do tempo, da barra fixa ([data-os-bar]), do aviso de OS pausada
 //    (.os-paused) e do "Trocar OS" (.os-switch) tem 44 × 44 px;
 //  - com a página rolada até o fim, o último elemento do conteúdo não fica embaixo da barra fixa;
@@ -38,6 +39,9 @@ function inspect(){
  const over=[...document.querySelectorAll('.stl-item')].filter(li=>{const c=li.querySelector('.stl-count'),t=li.querySelector('.stl-copy');return c&&t&&hit(c.getBoundingClientRect(),t.getBoundingClientRect());})
   .map(li=>`"${li.querySelector('.stl-count').textContent}" sobre "${li.querySelector('.stl-name')?.textContent}"`);
  out.push({name:'contador não cobre nome nem texto',ok:!over.length,detail:over.join(' · ')||`${document.querySelectorAll('.stl-count').length} contadores conferidos`});
+ const tabs=document.querySelector('.os-tabs [role=tablist]');
+ if(tabs){const r=tabs.getBoundingClientRect(),hidden=[...tabs.querySelectorAll('[role=tab]')].filter(t=>{const b=t.getBoundingClientRect();return b.right>r.right+1||b.left<r.left-1;}).map(t=>`"${t.textContent}"`);
+  out.push({name:'abas cabem na linha',ok:!hidden.length,detail:hidden.length?`fora da vista: ${hidden.join(', ')} (${tabs.scrollWidth}>${tabs.clientWidth})`:`${tabs.querySelectorAll('[role=tab]').length} abas em ${tabs.clientWidth} px`});}
  const bar=document.querySelector('[data-os-bar]');
  if(iw<760){
   const small=[...document.querySelectorAll('.stl button,[data-os-bar] button,.os-paused button,.os-switch button')].filter(visible).map(b=>{const r=b.getBoundingClientRect();return {b,w:r.width,h:r.height};})

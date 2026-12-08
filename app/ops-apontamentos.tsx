@@ -10,6 +10,7 @@ import {Empty,load,type R} from './kit';
 import {osLabel} from './planning';
 import {Status} from './ops-board';
 import OrderExecution from './execution';
+import {usePhone} from './os-actions';
 
 const TILES=[['andamento','Em andamento','iniciadas','var(--live)'],['programadas','Programadas','ainda não iniciadas','var(--brand)'],['concluidas','Concluídas','encerradas','var(--ok)'],['todas','Todas','inclui canceladas','var(--ink)']] as const;
 type Group=typeof TILES[number][0];
@@ -17,6 +18,9 @@ const readOs=()=>new URLSearchParams(location.search).get('os');
 
 export default function Apontamentos({refreshKey}:{refreshKey:number}){
  const [group,setGroup]=useState<Group>('andamento'),[q,setQ]=useState(''),[data,setData]=useState<R|null>(null),[error,setError]=useState(''),[osId,setOsId]=useState<string|null>(null),[switching,setSwitching]=useState(false);
+ // "Trocar OS" é só do celular: girar a tela para 760 px ou mais fecha o painel (e ele não volta sozinho).
+ const phone=usePhone();
+ if(switching&&!phone)setSwitching(false);
  const refresh=useCallback(async()=>{try{setData(await load<R>(`ops/board?group=${group}${q.trim()?'&q='+encodeURIComponent(q.trim()):''}`));setError('')}catch(e){setError((e as Error).message)}},[group,q]);
  // Lista vinda do servidor, com busca adiada para não consultar a cada tecla.
  useEffect(()=>{const t=setTimeout(()=>void refresh(),q?250:0);return()=>clearTimeout(t)},[refresh,refreshKey,q]);
