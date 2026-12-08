@@ -4,7 +4,8 @@
 import {db,type Executor,type Row} from './db';
 import {AppError,required,text,isoDay} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
-import {audit} from './registry';
+import {audit,hourlyCents} from './registry';
+import {macroOf} from './maintenance-macro';
 import {computeCycle,usageRate,localDay,dateOf,markLabel,unitOf,previewMarks,type CyclePlan,type CycleRecord,type CycleStatus,type Method} from './maintenance-cycle';
 
 const id=()=>crypto.randomUUID();
@@ -384,6 +385,23 @@ async function voidReading(a:Actor,b:Row){
  });
 }
 
+/** Tipo macro e valor/hora do tipo de equipamento: o gestor e a Manutenção mudam sem o acesso a Cadastros gerais,
+ * só esses dois campos. Campo ausente mantém o que havia; vazio limpa. */
+async function saveEquipmentType(a:Actor,b:Row){
+ const old=await first('SELECT * FROM equipment_types WHERE id=?',idOf(b.id,'Tipo de equipamento'));
+ if(!old)throw new AppError('Tipo de equipamento não encontrado.',404);
+ const stale=()=>new AppError('Este cadastro foi alterado por outra pessoa. Atualize a tela e confira antes de salvar.',409);
+ if(b.updatedAt!==undefined&&b.updatedAt!==old.updated_at)throw stale();
+ const macroType=b.macroType===undefined?old.macro_type:macroOf(b.macroType);
+ const hourly=b.hourlyValue===undefined?old.hourly_cents:hourlyCents(b.hourlyValue);
+ await db().tx(async tx=>{
+  const changed=await tx.run('UPDATE equipment_types SET macro_type=?,hourly_cents=?,updated_at=? WHERE id=? AND updated_at=?',macroType,hourly,now(),old.id,old.updated_at);
+  if(!changed)throw stale();
+  await audit(tx,a,'Manutenção: tipo de equipamento atualizado',old.id,{name:old.name,before:{macroType:old.macro_type,hourlyCents:old.hourly_cents},after:{macroType,hourlyCents:hourly}});
+ });
+ return {id:old.id,message:'Tipo de equipamento atualizado.'};
+}
+
 export async function maintenanceMutate(path:string,b:Row,member:Member){
  if(path==='maint/reading')return registerReading(await requireAny(member,['manutencao','operacao']) as Actor,b);
  const a=await requireAny(member,['manutencao']) as Actor;
@@ -395,6 +413,7 @@ export async function maintenanceMutate(path:string,b:Row,member:Member){
  if(path==='maint/finish')return finish(a,b);
  if(path==='maint/void')return voidRecord(a,b);
  if(path==='maint/reading/void')return voidReading(a,b);
+ if(path==='maint/equipment-type')return saveEquipmentType(a,b);
  throw new AppError('Ação não encontrada.',404);
 }
 
@@ -432,7 +451,8 @@ export async function maintenanceRecords(member:Member,url:URL){
  const byEquipment=new Map<string,{tag:string,n:number}>();for(const r of list.filter(x=>x.status!=='anulada')){const v=byEquipment.get(r.equipment_id)||{tag:r.tag,n:0};v.n++;byEquipment.set(r.equipment_id,v);}
  const top=[...byEquipment.values()].sort((x,y)=>y.n-x.n)[0]||null;
  const hours=Math.round(done.reduce((s,r)=>s+(r.hours||0),0)*100)/100;
- const [equipment,types,operators]=await Promise.all([all('SELECT id,tag,description,type_id,active FROM equipment ORDER BY tag'),all('SELECT id,name FROM equipment_types ORDER BY name'),all('SELECT id,name,active FROM operators ORDER BY name')]);
+ // Tipos com tipo macro e valor/hora (editáveis pela Manutenção em maint/equipment-type).
+ const [equipment,types,operators]=await Promise.all([all('SELECT id,tag,description,type_id,active FROM equipment ORDER BY tag'),all('SELECT id,name,macro_type,hourly_cents,updated_at FROM equipment_types ORDER BY name'),all('SELECT id,name,active FROM operators ORDER BY name')]);
  return {records:list,equipment,types,operators,period:days,
   cards:{total:list.filter(r=>r.status!=='anulada').length,open:list.filter(r=>r.status==='em_andamento').length,hours,mttr:done.length?Math.round(hours/done.length*100)/100:null,top,stopped:list.filter(r=>r.status==='em_andamento'&&r.stopped).length},
   canEdit:canMaintain(a),canVoid:isManager(a),generatedAt:now()};
