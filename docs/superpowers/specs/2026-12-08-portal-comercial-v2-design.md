@@ -207,8 +207,7 @@ O pedido pede nome e telefone do responsável a bordo (vai para o BM). O Comerci
 ### B9. Dados simulados no teste (demonstração)
 Criados por script SQL revisado, aplicado só no `nautilus_teste`, com autoria registrada e marcados como simulação
 (prefixo "[SIM]" nas descrições/notas) para poderem ser removidos depois:
-- **Equipamentos:** usar os 13 existentes; garantir pelo menos 2 unidades de Guindaste e 2 de Empilhadeira (criar
-  "[SIM]" se faltar), todas com tipo.
+- **Equipamentos:** usar os 13 existentes, sem criar unidades fictícias (ver 9.1, item 6).
 - **Preventivas:** planos por `dias` em algumas unidades, com um vencimento caindo na data do pedido de demonstração em choque.
   Um plano por horímetro com leituras que projetam vencimento próximo (para o amarelo).
 - **Corretiva:** uma corretiva em andamento (com impedimento aberto) em outra unidade do mesmo tipo.
@@ -255,7 +254,7 @@ O roteiro de demonstração (passo a passo de onde clicar) acompanha a entrega.
   choque; cálculo de choques por cada motivo; preço por classe/especial/congelado; contraproposta com novo período;
   reserva criada e liberada; BM com etapas e equipamentos.
 
-## 9.1 Decisões tomadas pelo redator (revisão do construtor) · conferir na aprovação
+## 9.1 Decisões da revisão do construtor · validadas pelo usuário em 08/12/2026
 1. **Unidade indisponível escolhida na confirmação (B7).** A regra de reserva de equipamento usada por Planejamento e
    Operação (gatilho de `reservations`: recusa equipamento com impedimento aberto e mais de 12 h/dia) **não muda**.
    O Comercial pode escolher a unidade mesmo assim; a escolha fica gravada na linha do pedido. Se o gatilho aceitar,
@@ -274,8 +273,9 @@ O roteiro de demonstração (passo a passo de onde clicar) acompanha a entrega.
    - Preventiva **em andamento**: indisponível até ser concluída, como a corretiva.
 5. **Financeiro.** O código do Financeiro não muda. Para não cobrar duas vezes, o cálculo de recobráveis **ignora as OS que
    nasceram de pedido do portal**.
-6. **Demonstração.** Pode criar unidades "[SIM]". No período do pedido A, **todas** as unidades de Guindaste ativas ficam
-   indisponíveis, por motivos variados (preventiva, corretiva, reserva de OS). Assim o vermelho é garantido.
+6. **Demonstração.** Usa os guindastes **reais** do banco de teste, sem criar equipamento fictício. Preventiva, corretiva e
+   reserva de OS são marcadas "[SIM]" para remover depois. No período do pedido A, **todos** os guindastes ativos ficam
+   indisponíveis, por motivos variados. Assim o vermelho é garantido.
 
 ## 10. Riscos e limitações conhecidas
 - Preventiva por horímetro só gera alerta (sem data). Corretiva sem previsão de fim bloqueia a unidade até ser liberada.
