@@ -1,0 +1,75 @@
+// Notificações: catálogo dos 10 tipos (rótulo, módulo, gravidade), padrão por perfil e regra de quem recebe e para
+// onde o aviso leva. Sem dependências de servidor (usa só as regras puras de `access.ts`): usado nas telas e no servidor.
+import {AppError} from './domain';
+import {canPlan,canRecord,canSeeOrders,has,isManager,modules,type Member,type Profile} from './access';
+
+export type AlertType='nc_critica'|'corretiva_aberta'|'equipamento_liberado'|'preventiva_atrasada'|'os_lancada'|'os_cancelada'|'os_impacto'|'abast_solicitacao'|'abast_agendado'|'estoque_minimo';
+export type AlertSeverity='critico'|'atencao'|'info'|'ok';
+export type AlertModule='manutencao'|'os'|'abastecimento';
+/** Ids de que o link precisa; gravados no aviso quando ele nasce. */
+export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string};
+export type AlertLink={view:string;os?:string;registro?:string};
+
+export const ALERT_TYPES:Record<AlertType,{label:string;module:AlertModule;severity:AlertSeverity}>={
+ nc_critica:{label:'NC crítica',module:'manutencao',severity:'critico'},
+ corretiva_aberta:{label:'Corretiva aberta',module:'manutencao',severity:'atencao'},
+ equipamento_liberado:{label:'Equipamento liberado',module:'manutencao',severity:'ok'},
+ preventiva_atrasada:{label:'Preventiva atrasada',module:'manutencao',severity:'atencao'},
+ os_lancada:{label:'OS lançada',module:'os',severity:'info'},
+ os_cancelada:{label:'OS cancelada',module:'os',severity:'atencao'},
+ os_impacto:{label:'Impacto que pausa a OS',module:'os',severity:'critico'},
+ abast_solicitacao:{label:'Nova solicitação de abastecimento',module:'abastecimento',severity:'info'},
+ abast_agendado:{label:'Abastecimento agendado',module:'abastecimento',severity:'info'},
+ estoque_minimo:{label:'Estoque mínimo',module:'abastecimento',severity:'atencao'}
+};
+/** Ordem da tabela de tipos (desenho 7.1): é a ordem da tela e das listas gravadas. */
+export const ALERT_ORDER:AlertType[]=['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','os_lancada','os_cancelada','os_impacto','abast_solicitacao','abast_agendado','estoque_minimo'];
+export const MODULE_LABEL:Record<AlertModule,string>={manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento'};
+
+/** Padrão por perfil (desenho 7.2). As sementes de `0041_notificacoes.sql` são iguais; o teste da migração confere. */
+export const DEFAULT_PROFILE_TYPES:Record<Profile,AlertType[]>={
+ manager:['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','os_cancelada','os_impacto','abast_solicitacao','estoque_minimo'],
+ planner:['nc_critica','equipamento_liberado','os_cancelada','os_impacto','abast_solicitacao'],
+ operator:['nc_critica','equipamento_liberado','os_lancada','os_cancelada'],
+ maintainer:['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada'],
+ fueler:['abast_agendado'],
+ almoxarife:[]
+};
+
+const isType=(v:unknown):v is AlertType=>typeof v==='string'&&(ALERT_ORDER as string[]).includes(v);
+const inOrder=(list:unknown[])=>ALERT_ORDER.filter(t=>list.includes(t));
+
+/** Tela de destino: a primeira da lista que a pessoa pode abrir; `null` quando ela não pode receber o tipo. */
+export function targetFor(type:AlertType,a:Member,refs:AlertRefs):AlertLink|null{
+ const open=new Set(modules(a));
+ const first=(...views:string[])=>views.find(v=>open.has(v));
+ let view:string|undefined;
+ switch(type){
+  case 'nc_critica':case 'equipamento_liberado':
+   if(!(has(a,'manutencao')||has(a,'planejamento')||has(a,'operacao')))return null;
+   view=first('man-corretivas','op-painel','painel');break;
+  case 'corretiva_aberta':if(!has(a,'manutencao'))return null;view=first('man-corretivas');break;
+  case 'preventiva_atrasada':if(!has(a,'manutencao'))return null;view=first('man-painel');break;
+  case 'os_lancada':case 'os_cancelada':case 'os_impacto':if(!canSeeOrders(a))return null;view=first('op-os','plan-os');break;
+  case 'abast_solicitacao':if(!canPlan(a))return null;view=first('solicitacoes');break;
+  case 'abast_agendado':if(!canRecord(a))return null;view=first('solicitacoes');break;
+  case 'estoque_minimo':if(!isManager(a))return null;view=first('alertas');break;
+ }
+ if(!view)return null;
+ const link:AlertLink={view};
+ if(view==='man-corretivas'&&refs.registro)link.registro=refs.registro;
+ if(view==='op-os'&&refs.os)link.os=refs.os;
+ return link;
+}
+
+/** Tipos de uma pessoa: a lista personalizada (mesmo vazia) vence; nula segue o padrão do perfil. */
+export function effectiveTypes(custom:string[]|null|undefined,profileDefaults:string[]):AlertType[]{
+ return inOrder(custom??profileDefaults);
+}
+
+/** Valida a lista enviada pela tela: `null`/`undefined` = seguir o perfil; senão, sem repetição e na ordem do catálogo. */
+export function cleanTypes(value:unknown):AlertType[]|null{
+ if(value==null)return null;
+ if(!Array.isArray(value)||!value.every(isType))throw new AppError('Tipo de notificação inválido.');
+ return inOrder(value);
+}
