@@ -22,6 +22,7 @@ Resumos curtos para retomar trabalho sem reler conversas antigas.
 ## Projetos
 | Assunto | Status | Arquivo |
 |---|---|---|
+| **Contexto geral do Nautilus** (todas as frentes, regras, ambientes e fila) | Atualizado em 09/12/2026 | `projetos/nautilus-contexto-geral.md` |
 | Planejamento · Programação do dia (D+1, barras de HH Equinor/OCP) | Pausado em 04/12/2026, está no teste | `projetos/planejamento-programacao-do-dia.md` |
 
 ## Sessões (mais recente primeiro)
