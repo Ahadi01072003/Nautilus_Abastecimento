@@ -63,9 +63,11 @@ export async function GET(req:Request){try{
   await rateLimit('cron','cron');
   await db().run('DELETE FROM sessions WHERE expires_at<?',new Date().toISOString());
   await db().run('DELETE FROM rate_limits WHERE window_start<?',Math.floor(Date.now()/60000)-10);
-  await flushNotifications(env().APP_URL||url.origin);
-  await runDailySweep();
-  return json({ok:true});
+  // Independentes: a falha de uma não impede a outra; no fim responde 500 para o cron aparecer como falho.
+  const failed:string[]=[];
+  await flushNotifications(env().APP_URL||url.origin).catch(e=>{failed.push('fila');console.error('[cron] fila de avisos falhou:',e instanceof Error?e.message:e);});
+  await runDailySweep().catch(e=>{failed.push('rotina');console.error('[cron] rotina diária falhou:',e instanceof Error?e.message:e);});
+  return failed.length?json({error:'Falha no cron: '+failed.join(', ')+'.'},500):json({ok:true});
  }
  const {member}=await session();
  if(path==='state'){await rateLimit(member.id,'read');const result=await state(member,Number(url.searchParams.get('page')||0));flushLater(req);return json(result);}
@@ -75,7 +77,7 @@ export async function GET(req:Request){try{
  if(path==='registry/checklist-versions'){await rateLimit(member.id,'read');return json(await checklistVersions(member,url.searchParams.get('id')||''));}
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
- if(path==='alerts/poll'){await rateLimit(member.id,'alerts');await sweepIfDue();return json(await pollAlerts(member,url.searchParams.get('after')));}
+ if(path==='alerts/poll'){await rateLimit(member.id,'alerts');after(()=>sweepIfDue());return json(await pollAlerts(member,url.searchParams.get('after')));}
  if(path==='alerts'){await rateLimit(member.id,'read');return json(await listAlerts(member));}
  if(path==='alerts/profile-defaults'){await rateLimit(member.id,'read');return json(await profileDefaults(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}

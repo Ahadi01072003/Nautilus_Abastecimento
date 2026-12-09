@@ -3,7 +3,7 @@ import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase,addMember,seedOperation} from './helpers';
 import {maintenanceMutate} from '../lib/maintenance';
-import {runDailySweep,sweepIfDue} from '../lib/alert-jobs';
+import {runDailySweep,sweepIfDue,resetSweepBrake} from '../lib/alert-jobs';
 import {dateOf,localDay} from '../lib/maintenance-cycle';
 import type {Member} from '../lib/permissions';
 import type {Database,Row} from '../lib/db';
@@ -104,4 +104,34 @@ test('limpeza: aviso de 91 dias some com os recibos',async()=>{
  await runDailySweep(D1);
  assert.deepEqual((await db.all<Row>('SELECT id FROM alerts ORDER BY id')).map(r=>r.id),['recent']);
  assert.equal((await db.all('SELECT 1 FROM alert_receipts')).length,1);
+});
+
+test('sweepIfDue: falha não propaga e a segunda chamada não tenta de novo (freio de 10 min)',async()=>{
+ resetSweepBrake();
+ const logs:unknown[][]=[],orig=console.error;console.error=(...a:unknown[])=>{logs.push(a);};
+ await db.run('ALTER TABLE alert_sweeps RENAME TO alert_sweeps_off');
+ try{
+  await sweepIfDue(D1);
+  assert.equal(logs.length,1,'a falha foi só para o log');
+  await db.run('ALTER TABLE alert_sweeps_off RENAME TO alert_sweeps');
+  await sweepIfDue(new Date(D1.getTime()+60000));
+  assert.deepEqual(await sweeps(),[],'dentro dos 10 min: não tentou de novo');
+  await sweepIfDue(new Date(D1.getTime()+11*60000));
+  assert.equal((await sweeps()).length,1,'passados os 10 min: tenta e roda');
+ }finally{
+  console.error=orig;resetSweepBrake();
+  if(await db.first("SELECT 1 FROM pg_tables WHERE tablename='alert_sweeps_off'"))await db.run('ALTER TABLE alert_sweeps_off RENAME TO alert_sweeps');
+ }
+});
+
+test('rotina: com a trava consultiva tomada por outra transação, devolve ran:false na hora',async()=>{
+ let release=()=>{};const held=new Promise<void>(r=>{release=r;});
+ let locked=()=>{};const ready=new Promise<void>(r=>{locked=r;});
+ const holder=db.tx(async tx=>{await tx.first('SELECT pg_advisory_xact_lock(7420901)');locked();await held;});
+ await ready;
+ try{
+  const r=await Promise.race([runDailySweep(D1),new Promise<string>(res=>setTimeout(()=>res('esperou'),3000))]);
+  assert.deepEqual(r,{ran:false,overdue:0});
+  assert.deepEqual(await sweeps(),[],'não reservou o dia');
+ }finally{release();await holder;}
 });

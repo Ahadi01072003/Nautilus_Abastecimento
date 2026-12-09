@@ -4,7 +4,10 @@ import {dayOf} from './days';
 import {emitAlert} from './alerts';
 import {preventiveRows} from './maintenance';
 
-const KEEP_DAYS=90,SWEEP_HOUR=8,LABELS=3;
+const KEEP_DAYS=90,SWEEP_HOUR=8,LABELS=3,SWEEP_LOCK=7420901,RETRY_MS=600000;
+let lastFailure=0;
+/** Só para teste: zera o freio de falha de sweepIfDue. */
+export function resetSweepBrake(){lastFailure=0;}
 const hourBR=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'});
 
 /** "A, B e C"; acima de 3 etiquetas, "A, B, C e mais k". */
@@ -15,10 +18,11 @@ function labels(tags:string[]){
 }
 
 /** Rotina do dia (Brasília): um aviso com as preventivas que ficaram atrasadas desde a última vez e limpeza dos avisos com mais de 90 dias.
- * Tudo numa transação: o dia só fica reservado se a rotina inteira confirmar, e duas chamadas simultâneas rodam uma vez. */
+ * Tudo numa transação: o dia só fica reservado se a rotina inteira confirmar. Quem não pega a trava consultiva sai na hora (ran:false), sem esperar nem segurar conexão. */
 export async function runDailySweep(now=new Date()):Promise<{ran:boolean;overdue:number}>{
  const day=dayOf(now),at=now.toISOString();
  return db().tx(async tx=>{
+  if(!(await tx.first<{ok:boolean}>('SELECT pg_try_advisory_xact_lock(?) ok',SWEEP_LOCK))?.ok)return {ran:false,overdue:0};
   if(!await tx.first('INSERT INTO alert_sweeps(day,ran_at) VALUES(?,?) ON CONFLICT (day) DO NOTHING RETURNING day',day,at))return {ran:false,overdue:0};
   const late=(await preventiveRows(tx)).filter(r=>r.status==='atrasada');
   const seen=new Set((await tx.all<{plan_id:string;cycle:number}>('SELECT plan_id,cycle FROM alert_preventive_seen')).map(s=>s.plan_id+'|'+s.cycle));
@@ -34,11 +38,12 @@ export async function runDailySweep(now=new Date()):Promise<{ran:boolean;overdue
  });
 }
 
-/** Roda a rotina na primeira consulta depois das 08h de Brasília, se o dia ainda não rodou. Falha vai para o log, nunca derruba a consulta. */
+/** Roda a rotina na primeira consulta depois das 08h de Brasília, se o dia ainda não rodou. Falha vai para o log, nunca derruba a consulta;
+ * depois de uma falha esta instância espera 10 minutos antes de tentar de novo (o cron não usa o freio). */
 export async function sweepIfDue(now=new Date()):Promise<void>{
  try{
-  if(Number(hourBR.format(now))<SWEEP_HOUR)return;
+  if(Number(hourBR.format(now))<SWEEP_HOUR||now.getTime()-lastFailure<RETRY_MS)return;
   if(await db().first('SELECT 1 FROM alert_sweeps WHERE day=?',dayOf(now)))return;
   await runDailySweep(now);
- }catch(e){console.error('[alertas] rotina diária falhou:',e instanceof Error?e.message:e);}
+ }catch(e){lastFailure=now.getTime();console.error('[alertas] rotina diária falhou:',e instanceof Error?e.message:e);}
 }
