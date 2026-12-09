@@ -1,6 +1,6 @@
 # Manutenção · Entrega 3: notificações por perfil, com pop-up e sino
 
-Status: rascunho para aprovação do usuário (09/12/2026). Passou pela revisão do construtor (Bruno) em 09/12; os achados estão incorporados e marcados como "decisão da revisão".
+Status: aprovado pelo usuário em 09/12/2026. Passou pela revisão do construtor (Bruno) em 09/12; os achados estão incorporados e marcados como "decisão da revisão".
 
 ## 1. Para quem e por quê
 
