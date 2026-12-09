@@ -372,6 +372,24 @@ test('concluir a corretiva libera o impedimento da NC crítica',async()=>{
  assert.deepEqual((await equipmentChecklist(tech,id)).correctives.map((x:Row)=>[x.id,x.status]),[[c.id,'concluida']]);
 });
 
+test('"Meus últimos checklists" (mine=1): só os de quem consulta, os 10 mais recentes',async()=>{
+ const me=await addMember(db,'operator'),eq=await equipment(),ids:string[]=[];
+ for(let i=0;i<11;i++)ids.push((await ck('start',{operationKey:key(),equipmentId:eq,hourmeter:10},me)).id as string);
+ const other=(await ck('start',{operationKey:key(),equipmentId:eq,hourmeter:10},operator)).id as string;
+ const mine=await list('?mine=1',me);
+ // Os 10 mais recentes: o 1º iniciado (o 11º mais recente) fica de fora.
+ assert.deepEqual(mine.checklists.map((c:Row)=>c.id).sort(),ids.slice(1).sort());
+ assert.equal(mine.checklists.some((c:Row)=>c.id===ids[0]),false);
+ assert.ok(mine.checklists.every((c:Row)=>c.mine===true));
+ assert.ok(mine.equipment.some((e:Row)=>e.id===eq),'os equipamentos para preencher continuam vindo');
+ // Combina com os outros filtros; o checklist de outra pessoa não aparece.
+ assert.equal((await list(`?mine=1&equipment=${eq}&periodo=7`,me)).checklists.length,10);
+ assert.equal((await list('?mine=1',me)).checklists.some((c:Row)=>c.id===other),false);
+ assert.deepEqual((await list(`?mine=1&equipment=${eq}`,operator)).checklists.map((c:Row)=>c.id),[other]);
+ // Sem mine=1, a lista é de todos (até 300).
+ assert.equal((await list(`?equipment=${eq}`,me)).checklists.length,12);
+});
+
 test('operador conclui checklist com NC crítica; acompanhamento não consulta nem preenche (403)',async()=>{
  const eq=await equipment();
  const {id,qs}=await fill(eq,90,BRAKE,operator);

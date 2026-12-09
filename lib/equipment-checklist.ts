@@ -67,7 +67,7 @@ function preUseVersions(ex:Executor,equipmentId:string|null){
 const knownMacro=(v:unknown)=>(MACRO_TYPES as readonly string[]).includes(v as string)?v as MacroType:null;
 
 /** Equipamentos ativos para preencher (horímetro, impedimentos e checklists aplicáveis) e os últimos checklists, com a
- * contagem C/NC/NA e `mine` (iniciado por quem consulta, para "Meus últimos checklists"). */
+ * contagem C/NC/NA e `mine` (iniciado por quem consulta). Com `mine=1`, só os 10 mais recentes de quem consulta. */
 export async function equipmentChecklists(member:Member,url:URL){
  const a=await requireAny(member,[...FILL]) as Actor;
  const p=url.searchParams,where=['i.work_order_id IS NULL'],values:unknown[]=[];
@@ -76,6 +76,8 @@ export async function equipmentChecklists(member:Member,url:URL){
  const days=[7,30,90].includes(Number(p.get('periodo')))?Number(p.get('periodo')):null;
  if(days){where.push('i.created_at::timestamptz > now() - make_interval(days => ?)');values.push(days);}
  if(p.get('nc')==='1')where.push("EXISTS (SELECT 1 FROM checklist_answers x WHERE x.instance_id=i.id AND x.answer='NC')");
+ // mine=1: "Meus últimos checklists", só os 10 mais recentes iniciados por quem consulta (lista leve para o celular).
+ const mine=p.get('mine')==='1';if(mine){where.push('i.created_by=?');values.push(a.id);}
  const [equipment,meters,impediments,versions,checklists]=await Promise.all([
   db().all('SELECT e.id,e.tag,e.description,t.name type_name,t.macro_type FROM equipment e LEFT JOIN equipment_types t ON t.id=e.type_id WHERE e.active=1 ORDER BY e.tag'),
   db().all("SELECT DISTINCT ON (equipment_id) equipment_id,value::float8 value,read_at FROM equipment_meter WHERE kind='horimetro' ORDER BY equipment_id,read_at::timestamptz DESC,value DESC"),
@@ -90,7 +92,7 @@ export async function equipmentChecklists(member:Member,url:URL){
     (SELECT count(*)::int FROM maintenance_records r WHERE r.checklist_instance_id=i.id) correctives
    FROM checklist_instances i JOIN equipment e ON e.id=i.equipment_id LEFT JOIN equipment_types ty ON ty.id=e.type_id
    JOIN checklist_versions v ON v.id=i.version_id JOIN checklist_templates tp ON tp.id=v.template_id
-   WHERE ${where.join(' AND ')} ORDER BY i.created_at::timestamptz DESC,i.id LIMIT 300`,a.id,...values),
+   WHERE ${where.join(' AND ')} ORDER BY i.created_at::timestamptz DESC,i.id LIMIT ${mine?10:300}`,a.id,...values),
  ]);
  return {
   equipment:equipment.map(e=>{

@@ -1088,6 +1088,12 @@ body{font-family:var(--f-body)}
 .eqc-foot-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
 .eqc-submit{width:100%;min-height:48px;font-size:15px!important}
 .eqc-dialog .eqc-submit{width:auto;justify-self:end;min-width:220px}
+/* Começar com o motivo de estar desabilitado ao lado; erro ao recarregar a lista sem fechar o preenchimento. */
+.eqc-start-act{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 14px}
+.eqc-why{margin:0;font-size:13px;line-height:1.4;color:var(--ink-2)}
+.eqc-reload{margin:0;align-items:center;flex-wrap:wrap}
+.eqc-reload>span{flex:1 1 220px}
+.eqc-reload .text-action{background:none;border:0;padding:0}
 @media (max-width:759px){
  .eqc-table{display:none}
  .eqc-cards{display:grid}
@@ -1102,7 +1108,16 @@ body{font-family:var(--f-body)}
  .eqc-eqlist{max-height:none;overflow:visible}
  .eqc-foot-acts>button{flex:1;min-height:44px}
  .eqc-more>button{min-height:44px;width:100%}
- /* Barra do topo no celular: o menu (onde o operador chega ao checklist) e o sino com toque de 44 × 44 px. */
- .topbar .mobile-menu{width:44px;height:44px}
+ .eqc-start-act{flex-direction:column;align-items:stretch;text-align:center}
+ .eqc-reload .text-action{display:inline-flex;align-items:center;min-height:44px}
+ /* Barra do topo no celular: o menu (onde o operador chega ao checklist) e o sino com toque de 44 × 44 px, e a barra
+    cabe de 320 px para cima em qualquer tela: espaços menores, "BASE AÇU" numa linha e o nome do módulo cortado com
+    reticências (o título da página repete o módulo). */
+ .topbar{padding:0 10px 0 4px;gap:6px}
+ .topbar .topbar-location{flex:1 1 auto;min-width:0;gap:6px}
+ .topbar .topbar-right{flex-shrink:0;gap:4px}
+ .topbar .mobile-menu{width:44px;height:44px;flex-shrink:0}
  .topbar .top-icon{min-width:44px;min-height:44px;justify-content:center}
+ .topbar .site-location{white-space:nowrap;flex-shrink:0}
+ .topbar .topbar-title{flex:0 1 auto;min-width:0;max-width:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }

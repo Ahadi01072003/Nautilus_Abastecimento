@@ -82,28 +82,39 @@ function Rows({rows,onOpen}:{rows:R[],onOpen:(r:R)=>void}){
  </>;
 }
 
+/** Falha de rede em português (o fetch do navegador só diz "Failed to fetch"). */
+const failure=(e:unknown)=>e instanceof TypeError?'Sem conexão com o servidor. Confira a rede e tente de novo.':(e as Error).message;
+const isPhone=()=>typeof window!=='undefined'&&window.matchMedia(PHONE).matches;
+/** O mesmo texto do servidor (start), mostrado já ao escolher o equipamento sem modelo pré-uso. */
+const NO_PRE_USE='Este equipamento não tem checklist pré-uso vinculado. Vincule um modelo em Cadastros gerais › Checklists.';
+type Fill={id:string|null,key:string,n:number};
+
 export function EquipmentChecklists({refreshKey,mode}:{refreshKey:number,mode:Mode}){
  const [filters,setFilters]=useState(NO_FILTERS),[data,setData]=useState<R|null>(null),[error,setError]=useState('');
- const [fill,setFill]=useState<{id:string|null,n:number}|null>(null),[detail,setDetail]=useState<string|null>(null),[shownRows,setShownRows]=useState(PAGE);
- // Operação: a lista mostra os do usuário, sem filtro; Manutenção: os filtros vão para o servidor.
- const query=useMemo(()=>mode==='operacao'?'':new URLSearchParams(Object.entries({equipment:filters.equipment,macro:filters.macro,periodo:filters.periodo,nc:filters.nc?'1':''}).filter(([,v])=>v)).toString(),[mode,filters]);
- const refresh=useCallback(async()=>{try{setData(await load<R>('maint/checklists'+(query?'?'+query:'')));setError('')}catch(e){setError((e as Error).message)}},[query]);
+ // O preenchimento aberto fica aqui, fora do estado da lista: o checklist iniciado (`id`) e o identificador do Começar
+ // (`key`). Uma falha ao recarregar a lista não fecha o painel, e o mesmo checklist continua.
+ const [fill,setFill]=useState<Fill|null>(null),[detail,setDetail]=useState<string|null>(null),[shownRows,setShownRows]=useState(PAGE);
+ // Operação: só "Meus últimos checklists" (mine=1, os 10 do usuário: leve no celular); Manutenção: os filtros vão para o servidor.
+ const query=useMemo(()=>mode==='operacao'?'mine=1':new URLSearchParams(Object.entries({equipment:filters.equipment,macro:filters.macro,periodo:filters.periodo,nc:filters.nc?'1':''}).filter(([,v])=>v)).toString(),[mode,filters]);
+ const refresh=useCallback(async()=>{try{setData(await load<R>('maint/checklists?'+query));setError('')}catch(e){setError(failure(e))}},[query]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Lista vinda do servidor.
  useEffect(()=>{void refresh()},[refresh,refreshKey]);
- // Operação: abre direto no preenchimento (1 toque pelo menu), uma vez, quando o servidor confirma que pode preencher.
- const [auto,setAuto]=useState(mode==='operacao');
- if(auto&&data){setAuto(false);if(data.canFill)setFill({id:null,n:0});}
- if(error)return <div className="error-panel"><AlertTriangle/><h2>Checklists indisponíveis</h2><p>{error}</p><Button onClick={()=>void refresh()}>Tentar novamente</Button></div>;
- if(!data)return <Skeleton className="h-96 rounded-xl"/>;
+ // Abre direto no preenchimento, uma vez, quando o servidor confirma que pode preencher: na Operação sempre e, no
+ // celular, também na Manutenção (spec 7.2: no máximo 2 toques pelo menu, seja pela Operação, seja pela Manutenção).
+ const [auto,setAuto]=useState(()=>mode==='operacao'||isPhone());
+ if(auto&&data){setAuto(false);if(data.canFill)setFill({id:null,key:crypto.randomUUID(),n:0});}
+ if(!data)return error?<div className="error-panel"><AlertTriangle/><h2>Checklists indisponíveis</h2><p>{error}</p><Button onClick={()=>void refresh()}>Tentar novamente</Button></div>:<Skeleton className="h-96 rounded-xl"/>;
  const canFill=!!data.canFill,listFirst=mode==='manutencao'||!canFill;
- const start=()=>setFill(f=>({id:null,n:(f?.n??0)+1}));
+ const open=(id:string|null)=>setFill(f=>({id,key:crypto.randomUUID(),n:(f?.n??0)+1}));
+ const start=()=>open(null);
  // O próprio rascunho continua no preenchimento; o resto abre o detalhe.
- const openRow=(r:R)=>{if(canFill&&r.status!=='concluido'&&r.mine)setFill(f=>({id:r.id,n:(f?.n??0)+1}));else setDetail(r.id)};
- const rows=data.checklists as R[],mine=rows.filter(r=>r.mine).slice(0,MINE);
+ const openRow=(r:R)=>{if(canFill&&r.status!=='concluido'&&r.mine)open(r.id);else setDetail(r.id)};
+ const rows=data.checklists as R[];
  // A lista mostra 50 por vez (o servidor manda até 300); trocar um filtro volta para os 50 primeiros.
  const f=(k:keyof typeof NO_FILTERS,v:string|boolean)=>{setFilters(x=>({...x,[k]:v}));setShownRows(PAGE)};
  const filtered=filters.equipment||filters.macro||filters.nc||filters.periodo!==NO_FILTERS.periodo;
  return <div className="mt eqc">
+  {error&&<div className="form-error eqc-reload" role="alert"><AlertTriangle size={17}/><span>Não foi possível atualizar a lista. {error}</span><button type="button" className="text-action" onClick={()=>void refresh()}>Tentar novamente</button></div>}
   {listFirst?<>
    <div className="panel-heading mt-head"><div><h2>Checklists pré-uso</h2><p>Toque numa linha para ver as respostas e as corretivas abertas pelo checklist.</p></div>{canFill&&<Button className="primary-action eqc-go" onClick={start}><Plus size={16}/> Preencher checklist</Button>}</div>
    <section className="n-panel">
@@ -121,70 +132,78 @@ export function EquipmentChecklists({refreshKey,mode}:{refreshKey:number,mode:Mo
    <section className="n-panel eqc-hero"><div><h2>Checklist pré-uso</h2><p>Escolha o equipamento, informe o horímetro e responda C, NC ou N/A. Cada resposta é salva na hora.</p></div><Button className="primary-action eqc-go" onClick={start}><ListChecks size={16}/> Preencher checklist</Button></section>
    <section className="n-panel">
     <div className="panel-heading"><div><h2>Meus últimos checklists</h2><p>Os {MINE} mais recentes que você iniciou. Toque num rascunho para continuar.</p></div></div>
-    {mine.length?<Rows rows={mine} onOpen={openRow}/>:<p className="sn-empty eqc-none">Você ainda não preencheu nenhum checklist do equipamento.</p>}
+    {rows.length?<Rows rows={rows} onOpen={openRow}/>:<p className="sn-empty eqc-none">Você ainda não preencheu nenhum checklist do equipamento.</p>}
    </section>
   </>}
-  {fill&&<ChecklistFill key={fill.n} instanceId={fill.id} equipment={data.equipment as R[]} onChanged={()=>void refresh()} onAnother={start} onClose={()=>setFill(null)}/>}
-  {detail&&<ChecklistDetail id={detail} onClose={()=>setDetail(null)} onContinue={canFill?id=>{setDetail(null);setFill(f=>({id,n:(f?.n??0)+1}))}:undefined}/>}
+  {fill&&<ChecklistFill key={fill.n} instanceId={fill.id} operationKey={fill.key} equipment={data.equipment as R[]} onStarted={id=>setFill(x=>x&&{...x,id})}
+   onChanged={()=>void refresh()} onAnother={start} onClose={()=>setFill(null)}/>}
+  {detail&&<ChecklistDetail id={detail} onClose={()=>setDetail(null)} onContinue={canFill?id=>{setDetail(null);open(id)}:undefined}/>}
  </div>;
 }
 
 /* ───────────── Preenchimento ───────────── */
 
 /** Preenchimento: equipamento (busca por TAG), horímetro e Começar; depois as perguntas, salvas a cada toque, e
- * Concluir checklist no rodapé fixo. `instanceId` continua um rascunho já iniciado. */
-function ChecklistFill({instanceId:initial,equipment,onChanged,onAnother,onClose}:{instanceId:string|null,equipment:R[],onChanged:()=>void,onAnother:()=>void,onClose:()=>void}){
- const [instanceId,setInstanceId]=useState<string|null>(initial);
- const [detail,setDetail]=useState<R|null>(null),[loadError,setLoadError]=useState('');
- const fetchDetail=useCallback(async(id:string)=>{try{setDetail(await load<R>('maint/checklist?id='+encodeURIComponent(id)));setLoadError('')}catch(e){setLoadError((e as Error).message)}},[]);
+ * Concluir checklist no rodapé fixo. O checklist iniciado (`instanceId`) e o identificador do Começar vêm de fora:
+ * se algo falhar no caminho, o mesmo checklist continua (e um Começar repetido devolve o mesmo, sem duplicar). */
+function ChecklistFill({instanceId,operationKey,equipment,onStarted,onChanged,onAnother,onClose}:{instanceId:string|null,operationKey:string,equipment:R[],onStarted:(id:string)=>void,onChanged:()=>void,onAnother:()=>void,onClose:()=>void}){
+ const [detail,setDetail]=useState<R|null>(null),[loadError,setLoadError]=useState(''),[loading,setLoading]=useState(false);
+ const fetchDetail=useCallback(async(id:string)=>{setLoading(true);try{setDetail(await load<R>('maint/checklist?id='+encodeURIComponent(id)));setLoadError('')}catch(e){setLoadError(failure(e))}finally{setLoading(false)}},[]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Checklist vindo do servidor ao começar ou continuar.
  useEffect(()=>{if(instanceId)void fetchDetail(instanceId)},[instanceId,fetchDetail]);
  const inst=detail?.instance;
  const eyebrow=<><ListChecks size={16}/> {inst?`${inst.tag} · ${inst.code} v${inst.version}`:'Checklist pré-uso'}</>;
  return <Shell eyebrow={eyebrow} title={inst?.title||'Preencher checklist'} onClose={onClose}
   description={instanceId?'Cada resposta é salva na hora. NC em pergunta crítica bloqueia o equipamento imediatamente; a corretiva abre quando o checklist for concluído.':'Escolha o equipamento e informe o horímetro atual para começar.'}>
-  {!instanceId?<StartStep equipment={equipment} onStarted={id=>{setInstanceId(id);onChanged()}}/>
-   :loadError?<div className="form-error" role="alert"><AlertTriangle size={17}/>{loadError}</div>
-   :!detail?<Skeleton className="h-64 rounded"/>
-   :<Questions key={instanceId} detail={detail} onCompleted={()=>{onChanged();void fetchDetail(instanceId)}} onAnother={onAnother} onClose={onClose}/>}
+  {!instanceId?<StartStep equipment={equipment} operationKey={operationKey} onStarted={id=>{onStarted(id);onChanged()}}/>
+   // Já carregado, uma falha ao recarregar (depois do Concluir) não tira as perguntas nem a mensagem do rodapé.
+   :detail?<Questions key={instanceId} detail={detail} onCompleted={()=>{onChanged();void fetchDetail(instanceId)}} onAnother={onAnother} onClose={onClose}/>
+   :loadError?<div className="eqc-fill"><div className="form-error eqc-reload" role="alert"><AlertTriangle size={17}/><span>Não foi possível abrir o checklist iniciado. {loadError}</span></div>
+     <div className="eqc-foot"><Button type="button" className="primary-action eqc-submit" disabled={loading} onClick={()=>void fetchDetail(instanceId)}>{loading?<LoaderCircle className="animate-spin" size={16}/>:null} Tentar novamente</Button></div></div>
+   :<Skeleton className="h-64 rounded"/>}
  </Shell>;
 }
 
-function StartStep({equipment,onStarted}:{equipment:R[],onStarted:(id:string)=>void}){
+function StartStep({equipment,operationKey,onStarted}:{equipment:R[],operationKey:string,onStarted:(id:string)=>void}){
  const [q,setQ]=useState(''),[equipmentId,setEquipmentId]=useState(''),[versionId,setVersionId]=useState(''),[hourmeter,setHourmeter]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
- // Um identificador por preenchimento: toque duplo ou reenvio no Começar não cria dois checklists.
- const [operationKey]=useState(()=>crypto.randomUUID());
  const chosen=equipment.find(e=>e.id===equipmentId);
  const term=q.trim().toLocaleLowerCase('pt-BR');
  const matches=term?equipment.filter(e=>`${e.tag} ${e.description}`.toLocaleLowerCase('pt-BR').includes(term)):equipment;
  const choose=(id:string)=>{setEquipmentId(id);setVersionId('');setError('')};
+ const versions=(chosen?.versions||[]) as R[],noTemplate=!!chosen&&!versions.length;
+ // Por que o Começar está desabilitado (sem modelo pré-uso, o aviso acima já explica).
+ const why=!chosen?'Escolha o equipamento para começar.':noTemplate?'':versions.length>1&&!versionId?'Escolha o checklist para começar.':!hourmeter.trim()?'Informe o horímetro para começar.':'';
  async function begin(){
-  if(!chosen||busy)return;
+  if(!chosen||why||noTemplate||busy)return;
   setBusy(true);setError('');
+  // Toque duplo, reenvio ou um Começar depois de uma falha usam o mesmo identificador: o servidor devolve o mesmo checklist.
   try{const r=await post('maint/checklist/start',{operationKey,equipmentId:chosen.id,versionId:versionId||null,hourmeter:hourmeter.trim()});onStarted(r.id)}
-  catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  catch(e){setError(failure(e))}finally{setBusy(false)}
  }
- const versions=(chosen?.versions||[]) as R[];
  return <form className="eqc-fill" onSubmit={e=>{e.preventDefault();void begin()}}>
   <fieldset className="n-field wide eqc-pick"><legend>Equipamento *</legend>
    {chosen?<div className="eqc-chosen"><div><b className="tag-label">{chosen.tag}</b><small>{chosen.macroLabel}{chosen.description?` · ${chosen.description}`:''}</small></div><button type="button" className="eqc-change" onClick={()=>{choose('');setQ('')}}>Trocar</button></div>
     :<><div className="mt-search eqc-search"><Search size={16} aria-hidden/><input type="search" placeholder="Buscar por TAG" aria-label="Buscar equipamento por TAG" value={q} maxLength={60} onChange={e=>setQ(e.target.value)}/></div>
      {matches.length?<ul className="eqc-eqlist">{matches.map(e=><li key={e.id}><button type="button" onClick={()=>choose(e.id)}>
-      <b className="tag-label">{e.tag}</b><span className="eqc-eq-text"><span>{e.description}</span><small>{e.macroLabel}</small></span>{(e.impediments as R[]).length>0&&<Badge tone="danger"><Lock size={11}/> Impedido</Badge>}
+      <b className="tag-label">{e.tag}</b><span className="eqc-eq-text"><span>{e.description}</span><small>{e.macroLabel}</small></span>
+      {(e.impediments as R[]).length>0?<Badge tone="danger"><Lock size={11}/> Impedido</Badge>:!(e.versions as R[]).length?<Badge>Sem checklist</Badge>:null}
      </button></li>)}</ul>:<p className="sn-empty">Nenhum equipamento ativo com essa TAG.</p>}</>}
   </fieldset>
   {chosen&&<>
    <p className="eqc-last"><Gauge size={16} aria-hidden/>{chosen.horimetro?`Última leitura: ${fmtHours(chosen.horimetro.value)} h em ${shortWhen(chosen.horimetro.read_at)}`:'Sem leitura de horímetro registrada.'}</p>
    {(chosen.impediments as R[]).length>0&&<p className="eqc-warn" role="status"><Lock size={16} aria-hidden/>{`Equipamento impedido: ${(chosen.impediments as R[]).map(i=>i.reason).join('; ')}. Preencha mesmo assim para registrar a condição.`}</p>}
-   {versions.length>1&&<Field label="Checklist *"><Choice value={versionId} onChange={setVersionId} options={versions.map(v=>({value:v.versionId,label:v.title}))} placeholder="Escolha o checklist"/></Field>}
-   <div className="eqc-hour">
-    <Field label="Horímetro (h) *" hint={error?undefined:'Use vírgula para a casa decimal, por exemplo 1.234,5.'}><Input required inputMode="decimal" autoComplete="off" enterKeyHint="go" maxLength={14} value={hourmeter} aria-invalid={!!error}
-     placeholder={chosen.horimetro?fmtHours(chosen.horimetro.value):'Ex.: 1.234,5'} onChange={e=>{setHourmeter(e.target.value.replace(/[^\d.,]/g,''));setError('')}}/></Field>
-    {error&&<p className="eqc-error" role="alert"><AlertTriangle size={15} aria-hidden/>{error}</p>}
-   </div>
+   {noTemplate?<p className="eqc-warn" role="alert"><AlertTriangle size={16} aria-hidden/>{NO_PRE_USE}</p>:<>
+    {versions.length>1&&<Field label="Checklist *"><Choice value={versionId} onChange={setVersionId} options={versions.map(v=>({value:v.versionId,label:v.title}))} placeholder="Escolha o checklist"/></Field>}
+    <div className="eqc-hour">
+     <Field label="Horímetro (h) *" hint={error?undefined:'Use vírgula para a casa decimal, por exemplo 1.234,5.'}><Input required inputMode="decimal" autoComplete="off" enterKeyHint="go" maxLength={14} value={hourmeter} aria-invalid={!!error}
+      placeholder="Ex.: 1.234,5" onChange={e=>{setHourmeter(e.target.value.replace(/[^\d.,]/g,''));setError('')}}/></Field>
+     {error&&<p className="eqc-error" role="alert"><AlertTriangle size={15} aria-hidden/>{error}</p>}
+    </div>
+   </>}
   </>}
-  <div className="eqc-foot"><Button type="submit" className="primary-action eqc-submit" disabled={!chosen||!hourmeter.trim()||busy}>{busy?<LoaderCircle className="animate-spin" size={16}/>:null} Começar</Button></div>
+  <div className="eqc-foot"><div className="eqc-start-act">{why&&<p className="eqc-why" id="eqc-why">{why}</p>}
+   <Button type="submit" className="primary-action eqc-submit" disabled={!!why||noTemplate||busy} aria-describedby={why?'eqc-why':undefined}>{busy?<LoaderCircle className="animate-spin" size={16}/>:null} Começar</Button></div></div>
  </form>;
 }
 
@@ -218,7 +237,7 @@ function Questions({detail,onCompleted,onAnother,onClose}:{detail:R,onCompleted:
      const back=confirmed.current[q.id];
      sent.current={...sent.current,[q.id]:back};
      setShown(s=>{const next={...s};if(back)next[q.id]=back.answer;else delete next[q.id];return next});
-     setErrors(x=>({...x,[q.id]:(e as Error).message}));
+     setErrors(x=>({...x,[q.id]:failure(e)}));
     }
    }finally{setSaving(s=>({...s,[q.id]:(s[q.id]||1)-1}))}
   };
@@ -239,7 +258,7 @@ function Questions({detail,onCompleted,onAnother,onClose}:{detail:R,onCompleted:
    const message=typeof r.message==='string'?r.message:'Checklist concluído.';
    setDone(message);setFixHour(null);toast.success(message);onCompleted();
   }catch(e){
-   const message=(e as Error).message;setFootError(message);
+   const message=failure(e);setFootError(message);
    // Horímetro recusado na conclusão (outra leitura entrou no meio): deixa corrigir e concluir de novo.
    if(/^Horímetro/.test(message)&&fixHour==null)setFixHour(inst.hourmeter==null?'':fmtHours(inst.hourmeter));
   }finally{setBusy(false)}
@@ -269,7 +288,7 @@ function Questions({detail,onCompleted,onAnother,onClose}:{detail:R,onCompleted:
 
 function ChecklistDetail({id,onClose,onContinue}:{id:string,onClose:()=>void,onContinue?:(id:string)=>void}){
  const [d,setD]=useState<R|null>(null),[error,setError]=useState('');
- useEffect(()=>{load<R>('maint/checklist?id='+encodeURIComponent(id)).then(setD,e=>setError((e as Error).message))},[id]);
+ useEffect(()=>{load<R>('maint/checklist?id='+encodeURIComponent(id)).then(setD,e=>setError(failure(e)))},[id]);
  const inst=d?.instance,draft=inst&&inst.status!=='concluido';
  const answerOf=(q:R)=>(d?.answers as R[]|undefined)?.find(a=>a.question_id===q.id);
  const textOf=(questionId:string|null)=>(d?.questions as R[]|undefined)?.find(q=>q.id===questionId)?.text;
