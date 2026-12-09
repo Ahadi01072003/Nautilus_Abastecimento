@@ -1,7 +1,8 @@
 // Manutenção: checklist do equipamento, fora da OS. A pessoa escolhe o equipamento, informa o horímetro e responde o
 // checklist pré-uso ligado ao equipamento ou ao tipo dele. A NC crítica de equipamento impede na hora, como na OS; a
 // corretiva só abre quando o checklist é concluído com horímetro válido, que vira leitura do equipamento (origem
-// "checklist"). Quem tem Operação ou Manutenção preenche; Acompanhamento consulta.
+// "checklist"). Quem tem Operação ou Manutenção (e o gestor) consulta e preenche. Acompanhamento não vê: pode ser
+// cliente externo com escopo de organização, e o checklist do equipamento é dado interno da frota, sem esse escopo.
 import {db,type Executor,type Row} from './db';
 import {AppError,required} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
@@ -14,7 +15,6 @@ const id=()=>crypto.randomUUID();
 const now=()=>new Date().toISOString();
 const idOf=(value:unknown,label:string)=>required(value,label,100);
 const FILL=['operacao','manutencao'] as const;
-const VIEW=[...FILL,'acompanhamento'] as const;
 type Actor=Member&{capabilities:string[]};
 const canFill=(a:Actor)=>isManager(a)||FILL.some(c=>a.capabilities.includes(c));
 const MAX_HOURS=100000000;
@@ -69,7 +69,7 @@ const knownMacro=(v:unknown)=>(MACRO_TYPES as readonly string[]).includes(v as s
 /** Equipamentos ativos para preencher (horímetro, impedimentos e checklists aplicáveis) e os últimos checklists, com a
  * contagem C/NC/NA e `mine` (iniciado por quem consulta, para "Meus últimos checklists"). */
 export async function equipmentChecklists(member:Member,url:URL){
- const a=await requireAny(member,[...VIEW]) as Actor;
+ const a=await requireAny(member,[...FILL]) as Actor;
  const p=url.searchParams,where=['i.work_order_id IS NULL'],values:unknown[]=[];
  const equipmentId=p.get('equipment');if(equipmentId){where.push('i.equipment_id=?');values.push(equipmentId);}
  const macro=knownMacro(p.get('macro'));if(macro){where.push('ty.macro_type=?');values.push(macro);}
@@ -106,7 +106,7 @@ export async function equipmentChecklists(member:Member,url:URL){
 
 /** Um checklist do equipamento: instância, perguntas, respostas, corretivas abertas por ele e impedimentos atuais. */
 export async function equipmentChecklist(member:Member,instanceId:string){
- const a=await requireAny(member,[...VIEW]) as Actor;
+ const a=await requireAny(member,[...FILL]) as Actor;
  const inst=await db().first(`SELECT i.id,i.equipment_id,i.version_id,i.status,i.hourmeter::float8 hourmeter,i.reading_id,i.created_at,i.created_by_name,i.completed_at,i.completed_by_name,
    e.tag,e.description equipment_description,ty.name type_name,ty.macro_type,v.template_id,v.title,v.version,tp.code
   FROM checklist_instances i JOIN equipment e ON e.id=i.equipment_id LEFT JOIN equipment_types ty ON ty.id=e.type_id

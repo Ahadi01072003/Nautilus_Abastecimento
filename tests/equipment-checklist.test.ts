@@ -372,7 +372,7 @@ test('concluir a corretiva libera o impedimento da NC crítica',async()=>{
  assert.deepEqual((await equipmentChecklist(tech,id)).correctives.map((x:Row)=>[x.id,x.status]),[[c.id,'concluida']]);
 });
 
-test('operador conclui checklist com NC crítica; acompanhamento consulta mas não preenche (403)',async()=>{
+test('operador conclui checklist com NC crítica; acompanhamento não consulta nem preenche (403)',async()=>{
  const eq=await equipment();
  const {id,qs}=await fill(eq,90,BRAKE,operator);
  assert.equal((await ck('complete',{instanceId:id},operator)).message,'Checklist concluído com 1 NC. 1 corretiva(s) aberta(s).');
@@ -380,17 +380,19 @@ test('operador conclui checklist com NC crítica; acompanhamento consulta mas n�
  assert.equal(c.created_by,operator.id);
  for(const [action,entity] of [['Condição técnica: NC crítica',eq],['Manutenção: corretiva aberta por NC crítica',c.id],['Manutenção: checklist do equipamento concluído',eq]])
   assert.deepEqual((await audits(action,entity)).map(x=>x.author_id),[operator.id],action);
- // Acompanhamento consulta a lista, os filtros e o checklist, mas não preenche.
- const l=await list('?nc=1&periodo=7&macro=empilhadeira',viewer);
- assert.equal(l.canFill,false);
+ // O operador consulta a lista com os filtros e o checklist.
+ const l=await list('?nc=1&periodo=7&macro=empilhadeira',operator);
+ assert.equal(l.canFill,true);
  assert.ok(l.checklists.some((x:Row)=>x.id===id));
- assert.equal((await list('?macro=pta',viewer)).checklists.some((x:Row)=>x.id===id),false);
- const d=await equipmentChecklist(viewer,id);
- assert.deepEqual([d.instance.id,d.canFill],[id,false]);
+ assert.equal((await list('?macro=pta',operator)).checklists.some((x:Row)=>x.id===id),false);
+ assert.equal((await equipmentChecklist(operator,id)).instance.id,id);
+ // Acompanhamento (pode ser cliente externo, com escopo de organização) não vê dados da frota: nem consulta nem preenche.
+ await rejects(list('?nc=1&periodo=7&macro=empilhadeira',viewer),403);
+ await rejects(equipmentChecklist(viewer,id),403);
  await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:91},viewer),403);
  await rejects(ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'C'},viewer),403);
  await rejects(ck('complete',{instanceId:id},viewer),403);
- // Quem não tem Operação, Manutenção nem Acompanhamento não consulta.
+ // Quem não tem Operação nem Manutenção não consulta.
  await rejects(list('',planner),403);
  await rejects(equipmentChecklist(planner,id),403);
 });
