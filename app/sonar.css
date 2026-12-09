@@ -364,7 +364,6 @@ body{font-family:var(--f-body)}
 .mt-search input{border:0;outline:0;background:none;font:inherit;color:var(--ink);width:100%}
 .mt-legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 20px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--muted-c)}
 .mt-legend span{display:inline-flex;align-items:center;gap:6px}
-.mt-legend .m{position:static;transform:none;width:12px;height:12px}
 .mt-legend .now{position:static;display:inline-block;width:2px;height:12px;background:var(--ink)}
 .mt-rows{list-style:none;margin:0;padding:0}
 .mt-row{display:grid;grid-template-columns:minmax(190px,240px) minmax(0,1fr) 220px;gap:18px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);border-left:3px solid var(--s)}
@@ -373,24 +372,35 @@ body{font-family:var(--f-body)}
 .mt-who small{color:var(--muted-c);font-size:.74rem}
 .warn-text{color:var(--imp)!important}
 .mt-open{display:inline-flex;gap:5px;align-items:center;width:fit-content;font-size:.72rem;color:#fff;background:var(--evt);border:0;border-radius:4px;padding:2px 7px;cursor:pointer}
-.mt-track{position:relative;height:66px}
-.mt-axis{position:absolute;left:0;right:0;top:24px;height:2px;background:var(--line)}
-.mt-fill{position:absolute;top:23px;height:4px;border-radius:2px;background:var(--s);opacity:.85}
-.mt-track .m,.mt-legend .m{position:absolute;top:25px;transform:translate(-50%,-50%);width:20px;height:20px;border-radius:50%;border:2px solid var(--muted-c);background:var(--card);display:grid;place-items:center;cursor:pointer;color:#fff;padding:0;transition:transform .15s,box-shadow .15s}
-.mt-track .m:hover,.mt-track .m:focus-visible{transform:translate(-50%,-50%) scale(1.18);box-shadow:0 0 0 4px rgba(0,74,100,.12)}
-.m.feita{background:var(--ok);border-color:var(--ok)}
-.m.perdida{background:#b8c2c6;border-color:#b8c2c6}
-.m.em_andamento{background:var(--evt);border-color:var(--evt)}
-.m.vencida.pendente{background:var(--mwarn);border-color:var(--mwarn)}
-.m.vencida.atrasada{background:var(--occ);border-color:var(--occ)}
-.m.proxima{border-color:var(--s,var(--ok));border-width:3px}
-.mt-legend .m.proxima{border-color:var(--ok)}
-.m.futura{border-style:dashed}
-.m.target:not(.feita){box-shadow:0 0 0 3px rgba(31,201,188,.25)}
-.mt-track .ml{position:absolute;top:22px;left:50%;transform:translateX(-50%);font:500 10.5px/1 var(--f-mono);color:var(--ink-2);white-space:nowrap;pointer-events:none}
-.mt-track .ml.alt{top:-18px}
-.mt-track .now{position:absolute;top:6px;height:32px;width:2px;background:var(--ink);transform:translateX(-1px);pointer-events:none}
-.mt-track .now em{position:absolute;top:-2px;left:6px;font:600 10px/1 var(--f-mono);font-style:normal;color:var(--ink);background:var(--card);padding:1px 3px;white-space:nowrap}
+.mt-track{--axis:34px;--hit:28px;position:relative;height:68px}
+.mt-axis{position:absolute;left:0;right:0;top:calc(var(--axis) - 1px);height:2px;background:var(--line)}
+.mt-seg{position:absolute;top:calc(var(--axis) - 2px);height:4px;border-radius:2px;opacity:.85}
+/* Cor de cada situação do marco: a régua (SVG) e a legenda usam as mesmas variáveis. */
+.m{--mk-fill:var(--card);--mk-stroke:var(--muted-c)}
+.m.feita{--mk-fill:var(--ok);--mk-stroke:var(--ok)}
+.m.perdida{--mk-fill:#b8c2c6;--mk-stroke:#b8c2c6}
+.m.em_andamento{--mk-fill:var(--evt);--mk-stroke:var(--evt)}
+.m.vencida.pendente{--mk-fill:var(--mwarn);--mk-stroke:var(--mwarn)}
+.m.vencida.atrasada{--mk-fill:var(--occ);--mk-stroke:var(--occ)}
+.m.proxima{--mk-stroke:var(--s,var(--ok))}
+/* Marco: área de toque quadrada centrada no ponto da régua; o desenho (20 px) fica no meio. */
+.mt-track .m{position:absolute;top:var(--axis);width:var(--hit);height:var(--hit);transform:translate(-50%,-50%);border:0;border-radius:50%;background:none;padding:0;margin:0;display:grid;place-items:center;cursor:pointer;color:#fff;-webkit-tap-highlight-color:transparent}
+.mt-track .m:focus-visible{outline:none}
+.mt-track .mk{display:block;width:20px;height:20px;overflow:visible;border-radius:50%;transition:transform .15s,box-shadow .15s}
+.mt-track .mk circle{fill:var(--mk-fill);stroke:var(--mk-stroke);stroke-width:2}
+.mt-track .m.proxima .mk circle{stroke-width:3}
+.mt-track .m.futura .mk circle{stroke-dasharray:3 3}
+.mt-track .mk path{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.mt-track .m:hover .mk,.mt-track .m:focus-visible .mk{transform:scale(1.18);box-shadow:0 0 0 4px rgba(0,74,100,.14)}
+.mt-track .m.target:not(.feita) .mk{box-shadow:0 0 0 3px rgba(31,201,188,.25)}
+.mt-track .m:focus-visible .mk{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--brand)}
+/* Rótulos: centrados no marco, 15 px abaixo (ou acima) do centro; o da leitura atual na mesma linha de cima. */
+.mt-track .ml,.mt-track .now em{position:absolute;left:50%;transform:translateX(-50%);font:500 10.5px/1 var(--f-mono);font-style:normal;color:var(--ink-2);white-space:nowrap;pointer-events:none}
+.mt-track .ml{top:calc(50% + 15px)}
+.mt-track .ml.alt{top:auto;bottom:calc(50% + 15px)}
+.mt-track .now{position:absolute;top:calc(var(--axis) - 13px);height:26px;width:2px;background:var(--ink);transform:translateX(-1px);pointer-events:none}
+.mt-track .now em{bottom:calc(100% + 2px);font-weight:700;color:var(--ink)}
+@media(max-width:760px){.mt-track{--hit:44px}}
 .mt-box{border:1px solid var(--line);border-top:3px solid var(--s);border-radius:6px;padding:10px 12px;display:grid;gap:3px;background:var(--card)}
 .mt-box b{font:800 1.15rem/1.15 var(--f-display);font-variation-settings:"wdth" 108;color:var(--ink)}
 .mt-box small{font-size:.72rem;color:var(--muted-c)}
@@ -490,8 +500,9 @@ body{font-family:var(--f-body)}
 .mt-done{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;font-size:.85rem}
 .mt-done li{display:flex;gap:8px;align-items:center}
 .mt-done li.done svg{color:var(--ok)}.mt-done li.skip{color:var(--muted-c)}.mt-done li.nc svg{color:var(--imp)}
-.mt-legend .m{position:static;transform:none;width:12px;height:12px;display:inline-block;cursor:default;border-width:2px}
-.mt-legend .m.proxima{border-width:2px}
+.mt-legend .m{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid var(--mk-stroke);background:var(--mk-fill)}
+.mt-legend .m.proxima{--mk-stroke:var(--ok)}
+.mt-legend .m.futura{border-style:dashed}
 
 /* Painel de OS: filtros, legenda da régua, marca de realizada e dica do gráfico */
 .sn-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:4px 0 18px}
@@ -545,7 +556,6 @@ body{font-family:var(--f-body)}
 /* Critérios de manutenção: listas com marcadores. */
 .mt-specs ol{list-style:decimal;padding-left:18px}.mt-specs ul{list-style:disc;padding-left:18px}
 .mt-specs li::marker{color:var(--muted-c)}
-.mt-track .now.flip em{left:auto;right:6px}
 /* Celular: títulos longos de uma palavra ("Abastecimentos.") não empurram a página para o lado. */
 @media(max-width:480px){.page-header h1{font-size:clamp(1.9rem,10.5vw,2.4rem);overflow-wrap:anywhere}}
 .nw{white-space:nowrap}
