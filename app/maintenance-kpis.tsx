@@ -8,9 +8,10 @@ import {Input} from '@/components/ui/input';
 import {Skeleton} from '@/components/ui/skeleton';
 import {load} from './kit';
 import {MacroArt,Ring,Bars,useReducedMotion,type BarItem} from './kpi-visuals';
-import {Count,Var,JornadaDialog,Ranking,AllTable,NcList,NowList,rowsOf,ncTop,reading,utilSub,int,pct1,money,reais,hoursText,plural,dmy,hh,macroName,type Data,type Rank,type Sort,type SortKey} from './maintenance-kpis-parts';
+import {Count,Var,JornadaDialog,Ranking,AllTable,NcList,NowList,rowsOf,reading,utilSub,int,pct1,money,reais,hoursText,plural,dmy,hh,macroName,type Data,type Rank,type Sort,type SortKey} from './maintenance-kpis-parts';
 import {EquipmentKpis} from './maintenance-kpis-equipment';
 import {MACRO_TYPES,MACRO_LABEL,fmtHours,type MacroType} from '@/lib/maintenance-macro';
+import {ncTop} from '@/lib/maintenance-kpis-nc';
 import {sumBlocks,kpisOf,smallSampleOf,variation,MAX_DAYS} from '@/lib/maintenance-kpis-calc';
 import {saoPauloDate} from '@/lib/sp-date';
 import './kpis.css';
@@ -63,7 +64,7 @@ export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onG
   const tagOf=new Map(data.equipment.map(e=>[e.id,e.tag]));
   let heavy='';if(peak>=0)for(const [id,c] of by[peak])if(!heavy||c>(by[peak].get(heavy)??0))heavy=id;
   const topValue=[...rows].sort((a,b)=>b.cents-a.cents)[0];
-  return {present,hasOther,list,ids,curT,prevT,k,kp,cmp,small,rows,cents,peak,heavyTag:heavy?tagOf.get(heavy)??'':'',tagOf,nc:ncTop(data.ncs,tagOf),
+  return {present,hasOther,list,ids,curT,prevT,k,kp,cmp,small,rows,cents,peak,heavyTag:heavy?tagOf.get(heavy)??'':'',tagOf,nc:ncTop(data.ncs,list),
    now:data.now.filter(n=>ids.has(n.equipmentId)),art:topValue&&topValue.cents>0?topValue.macro:s.macro!=='todos'&&s.macro!=='outros'?s.macro:null};
  },[data,s.macro]);
 

@@ -11,6 +11,7 @@ import {Field,post} from './kit';
 import {useCountUp} from './kpi-visuals';
 import {MACRO_LABEL,fmtHours,type MacroType} from '@/lib/maintenance-macro';
 import {variation,type Totals} from '@/lib/maintenance-kpis-calc';
+import type {NcView} from '@/lib/maintenance-kpis-nc';
 import type {maintenanceKpis} from '@/lib/maintenance-kpis';
 
 export type Data=Awaited<ReturnType<typeof maintenanceKpis>>;
@@ -129,20 +130,6 @@ export function AllTable({rows,sort,onSort,onOpen}:{rows:Row[],sort:Sort,onSort:
 }
 
 /* ───────────── não conformidades ───────────── */
-
-export type NcView={key:string,text:string,critical:boolean,nc:number,answered:number,correctives:number,valueCents:number,tags:string[]};
-/** Soma as linhas (equipamento × item) do filtro por item e devolve os 6 com mais não conformidades. */
-export function ncTop(ncs:Data['ncs'],tagOf:Map<string,string>):NcView[]{
- const by=new Map<string,NcView>();
- for(const n of ncs){
-  const tag=tagOf.get(n.equipmentId);if(!tag||n.nc<=0)continue;
-  let v=by.get(n.itemKey);
-  if(!v){v={key:n.itemKey,text:n.itemText,critical:false,nc:0,answered:0,correctives:0,valueCents:0,tags:[]};by.set(n.itemKey,v);}
-  v.nc+=n.nc;v.answered+=n.answered;v.correctives+=n.correctives;v.valueCents+=n.valueCents;v.critical=v.critical||n.critical;
-  if(!v.tags.includes(tag))v.tags.push(tag);
- }
- return [...by.values()].sort((a,b)=>b.nc-a.nc||b.valueCents-a.valueCents||a.text.localeCompare(b.text,'pt-BR')).slice(0,6);
-}
 
 export function NcList({items,replay}:{items:NcView[],replay:string}){
  if(!items.length)return <p className="kpi-sub">Nenhuma não conformidade nos checklists deste período e filtro.</p>;
