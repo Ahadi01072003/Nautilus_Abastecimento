@@ -52,12 +52,13 @@ export async function sweepIfDue(now=new Date()):Promise<void>{
  }catch(e){lastFailure=now.getTime();console.error('[alertas] rotina diária falhou:',e instanceof Error?e.message:e);}
 }
 
-/** Causa de cada tipo que repete: a tabela e a condição que a mantêm aberta, e a ref do aviso que a aponta. Sem ref ou sem linha = resolvida (7.9). */
+/** Causa de cada tipo que repete: a tabela e a condição que a mantêm aberta, e a ref do aviso que a aponta. Sem ref ou sem linha = resolvida (7.9).
+ * Equipamento inativo também encerra a causa (nc_critica, corretiva_aberta, abast_solicitacao); ocorrência e reposição não dependem de equipamento. */
 const CAUSES:Partial<Record<AlertType,{ref:keyof AlertRefs;sql:string}>>={
- nc_critica:{ref:'impediment',sql:'SELECT id FROM equipment_impediments WHERE id=ANY(?::text[]) AND released_at IS NULL'},
- corretiva_aberta:{ref:'registro',sql:"SELECT id FROM maintenance_records WHERE id=ANY(?::text[]) AND status='em_andamento'"},
+ nc_critica:{ref:'impediment',sql:'SELECT i.id FROM equipment_impediments i JOIN equipment e ON e.id=i.equipment_id AND e.active=1 WHERE i.id=ANY(?::text[]) AND i.released_at IS NULL'},
+ corretiva_aberta:{ref:'registro',sql:"SELECT m.id FROM maintenance_records m JOIN equipment e ON e.id=m.equipment_id AND e.active=1 WHERE m.id=ANY(?::text[]) AND m.status='em_andamento'"},
  os_impacto:{ref:'occurrence',sql:"SELECT id FROM occurrences WHERE id=ANY(?::text[]) AND pauses_os=1 AND status='aberto'"},
- abast_solicitacao:{ref:'appointment',sql:"SELECT id FROM appointments WHERE id=ANY(?::text[]) AND status='requested'"},
+ abast_solicitacao:{ref:'appointment',sql:"SELECT a.id FROM appointments a JOIN equipment e ON e.id=a.equipment_id AND e.active=1 WHERE a.id=ANY(?::text[]) AND a.status='requested'"},
  estoque_minimo:{ref:'request',sql:"SELECT id FROM requests WHERE id=ANY(?::text[]) AND status IN ('open','purchasing','partial')"}
 };
 

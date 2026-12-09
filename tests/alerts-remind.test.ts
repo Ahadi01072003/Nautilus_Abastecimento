@@ -244,3 +244,25 @@ test('rotina: confere as causas e a limpeza de 90 dias poupa aviso com causa abe
  const again=await checkOpenCauses();
  assert.equal(again,0,'nada novo a resolver');
 });
+
+test('causa: equipamento desativado encerra NC crítica, corretiva e solicitação',async()=>{
+ // Desativa por UPDATE direto: o cadastro recusa inativar equipamento com abastecimento solicitado.
+ const off=(eq:string)=>db.run('UPDATE equipment SET active=0 WHERE id=?',eq);
+ const {eq,imp}=await impediment();
+ const nc=await emit('nc_critica',{equipment:eq,impediment:imp});
+ const c=await corrective();
+ await mutate('stock',{operationKey:key(),fuelId:'diesel',quantity:500,reason:'Carga'},manager);
+ const ap=(await mutate('appointments',{operationKey:key(),equipmentId:'eq1',fuelId:'diesel',hourmeter:102.5},requester) as {id:string}).id;
+ const apAlert=(await db.first<Row>("SELECT id FROM alerts WHERE type='abast_solicitacao' AND refs->>'appointment'=?",ap))!.id as string;
+ await db.run("UPDATE alert_receipts SET shown_at=?,read_at=? WHERE alert_id IN (?,?,?)",ago(2),ago(2),nc,c.alert.id,apAlert);
+ assert.equal(await open('nc_critica',nc,{equipment:eq,impediment:imp}),true);
+ assert.equal(await open('corretiva_aberta',c.alert.id,{registro:c.rec}),true);
+ assert.equal(await open('abast_solicitacao',apAlert,{appointment:ap}),true);
+ await off(eq);await off(c.eq);await off('eq1');
+ assert.equal(await open('nc_critica',nc,{equipment:eq,impediment:imp}),false);
+ assert.equal(await open('corretiva_aberta',c.alert.id,{registro:c.rec}),false);
+ assert.equal(await open('abast_solicitacao',apAlert,{appointment:ap}),false);
+ for(const who of [tech,manager,scheduler])assert.deepEqual((await dueReminders(who,new Date())).filter(i=>[nc,c.alert.id,apAlert].includes(i.id)),[]);
+ for(const id of [nc,c.alert.id,apAlert])assert.ok((await alertRow(id))!.resolved_at,'resolved_at gravado');
+ await db.run('UPDATE equipment SET active=1 WHERE id=?','eq1');
+});
