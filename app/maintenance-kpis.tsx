@@ -31,7 +31,7 @@ function rangeIssue(from:string,to:string):string{
  return d>MAX_DAYS?`Escolha no máximo ${MAX_DAYS} dias (você pediu ${int(d)}).`:'';
 }
 
-export default function MaintenanceKpis({refreshKey}:{refreshKey:number}){
+export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onGo?:(v:string)=>void}){
  const [s,setS]=useState<KpiState>(()=>({days:30,...rangeOf(30),macro:'todos',rank:'valor',showAll:false,equipmentId:null}));
  const [draft,setDraft]=useState({from:s.from,to:s.to}),[sort,setSort]=useState<Sort>({key:'cents',dir:'desc'});
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[jornadaOpen,setJornadaOpen]=useState(false);
@@ -68,7 +68,7 @@ export default function MaintenanceKpis({refreshKey}:{refreshKey:number}){
  },[data,s.macro]);
 
  const open=(id:string)=>patch({equipmentId:id});
- if(s.equipmentId)return <EquipmentKpis id={s.equipmentId} from={s.from} to={s.to} onBack={()=>patch({equipmentId:null})}/>;
+ if(s.equipmentId)return <EquipmentKpis id={s.equipmentId} from={s.from} to={s.to} onBack={()=>patch({equipmentId:null})} onGo={onGo}/>;
  if(error&&!data)return <div className="error-panel"><AlertTriangle/><h2>Indicadores indisponíveis</h2><p>{error}</p><Button onClick={()=>void refresh()}>Tentar novamente</Button></div>;
  if(!data||!v)return <div className="kpi" aria-busy="true"><Skeleton className="h-24 rounded-xl"/><div className="kpi-grid">{[0,1,2,3].map(i=><Skeleton key={i} className="h-72 rounded-xl"/>)}</div></div>;
 

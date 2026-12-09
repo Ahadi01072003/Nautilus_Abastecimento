@@ -126,7 +126,7 @@ export default function Workspace({identity}:{identity:Identity}){
  {['plan-atividade','plan-os'].includes(view)&&<Planning view={view} planId={planId} openPlan={openPlan} navigate={navigate} openOrder={openOrder} refreshKey={registryTick}/>}
  {view==='op-painel'&&<OpsBoard onOpen={openOrder} refreshKey={registryTick}/>}
  {view==='painel'&&<Central refreshKey={registryTick} onGo={(v,os)=>{if(os)openOrder(os);else navigate(v)}}/>}
- {view==='man-kpis'&&<MaintenanceKpis refreshKey={registryTick}/>}
+ {view==='man-kpis'&&<MaintenanceKpis refreshKey={registryTick} onGo={navigate}/>}
  {view==='man-painel'&&<PreventivePanel refreshKey={registryTick}/>}
  {view==='man-criterios'&&<MaintenanceCriteria refreshKey={registryTick}/>}
  {view==='man-checklists'&&<EquipmentChecklists refreshKey={registryTick} mode="manutencao"/>}

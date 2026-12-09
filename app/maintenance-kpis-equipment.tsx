@@ -5,7 +5,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {AlertTriangle,ArrowLeft} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
-import {load} from './kit';
+import {load,HttpError} from './kit';
 import {MacroArt,Bars,type BarItem} from './kpi-visuals';
 import {Count,Var,reading,utilSub,int,pct1,money,reais,hoursText,plural,dmy,macroName} from './maintenance-kpis-parts';
 import {fmtHours} from '@/lib/maintenance-macro';
@@ -52,10 +52,9 @@ function HoursBars({hours,peak,label}:{hours:EqPage['hours'],peak:number,label:s
  </div>;
 }
 
-/** Atalho para a tela de leituras. Link comum de propósito: a tela lê o módulo da URL ao abrir, então precisa carregar a página. */
-function ReadingsLink({children}:{children:string}){
- // eslint-disable-next-line @next/next/no-html-link-for-pages -- a área de trabalho escolhe a tela pela URL ao carregar
- return <a className="kpi-link" href="/?modulo=man-leituras">{children}</a>;
+/** Atalho para a tela de leituras: troca de tela sem recarregar a página (a área de trabalho entrega `onGo`). */
+function ReadingsLink({children,onGo}:{children:string,onGo?:(v:string)=>void}){
+ return <button type="button" className="kpi-link" onClick={()=>onGo?.('man-leituras')}>{children}</button>;
 }
 
 function ProblemRow({p,i}:{p:Problem,i:number}){
@@ -81,13 +80,13 @@ function MaintRow({m}:{m:Maint}){
  </li>;
 }
 
-export function EquipmentKpis({id,from,to,onBack}:{id:string,from:string,to:string,onBack:()=>void}){
+export function EquipmentKpis({id,from,to,onBack,onGo}:{id:string,from:string,to:string,onBack:()=>void,onGo?:(v:string)=>void}){
  const [data,setData]=useState<EqPage|null>(null),[error,setError]=useState<{text:string,missing:boolean}|null>(null);
  const seq=useRef(0);
  const refresh=useCallback(async()=>{
   const n=++seq.current;setError(null);
   try{const d=await load<EqPage>(`maint/kpis/equipment?id=${encodeURIComponent(id)}&from=${from}&to=${to}`);if(n===seq.current)setData(d);}
-  catch(e){if(n===seq.current){const text=(e as Error).message;setError({text,missing:/não encontrado/i.test(text)});}}
+  catch(e){if(n===seq.current){const text=(e as Error).message;setError({text,missing:e instanceof HttpError&&e.status===404});}}
  },[id,from,to]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Indicadores calculados no servidor.
  useEffect(()=>{setData(null);void refresh();},[refresh]);
@@ -135,7 +134,7 @@ export function EquipmentKpis({id,from,to,onBack}:{id:string,from:string,to:stri
      <small>{util!=null&&!noOp?`${hoursText(curT.validOpH)} de operação · ${hoursText(avail)} disponíveis`:utilWhy}</small>
      {util!=null&&!noOp&&util>1&&<small>{utilWhy}</small>}
      {untilReading&&<small>operação até a leitura de {dm(readDay)}</small>}
-     {b.opInconsistent&&<small>a operação passa das horas corridas do período · <ReadingsLink>conferir as leituras</ReadingsLink></small>}
+     {b.opInconsistent&&<small>a operação passa das horas corridas do período · <ReadingsLink onGo={onGo}>conferir as leituras</ReadingsLink></small>}
     </div>
     <div className="kpi-eq-bar">
      <span className="kpi-eq-bar-top"><span>Próxima preventiva</span><b>{next?.big??'—'}</b></span>
@@ -182,7 +181,7 @@ export function EquipmentKpis({id,from,to,onBack}:{id:string,from:string,to:stri
     <div className="kpi-head"><h3 className="kpi-title">MTBF</h3>{!noDelta&&<Var v={variation(k.mtbf,kp.mtbf,'up')}/>}</div>
     {mtbf.kind==='ok'?<div className="kpi-num">{k.mtbf!=null&&<Count v={k.mtbf} k={runKey} fmt={x=>hoursText(x)}/>}</div>:<div className={`kpi-raw${mtbf.kind==='none'?' is-none':''}`}>{mtbf.big}</div>}
     <p className="kpi-sub">{mtbf.kind==='ok'?`de operação entre falhas · ${plural(curT.failures,'falha','falhas')}`:mtbf.why}</p>
-    {mtbf.big==='leitura inconsistente'&&<ReadingsLink>Conferir as leituras</ReadingsLink>}
+    {mtbf.big==='leitura inconsistente'&&<ReadingsLink onGo={onGo}>Conferir as leituras</ReadingsLink>}
     <p className="kpi-note">Mais <b>{plural(curT.noStop,'reparo sem parada','reparos sem parada')}</b>, que não contam como falha.</p>
    </article>
    <article className="kpi-card kpi-mini" style={{['--i' as string]:5}}>
