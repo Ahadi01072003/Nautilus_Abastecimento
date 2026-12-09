@@ -1,12 +1,12 @@
 /* Manutenção · Indicadores. Tudo sob .kpi para não vazar em outras telas. A raiz é um container de tamanho: a grade
    responde à largura da área da tela (com ou sem menu lateral), não à da janela. */
-.kpi{container-type:inline-size;container-name:kpi;display:grid;gap:18px;min-width:0;color:var(--ink);font-family:var(--f-body)}
+.kpi{--orange-ink:#a84f00;/* laranja para TEXTO em fundo claro: 5,2:1 em --surface, 4,7:1 em --paper */container-type:inline-size;container-name:kpi;display:grid;gap:18px;min-width:0;color:var(--ink);font-family:var(--f-body)}
 .kpi *,.kpi *::before,.kpi *::after{box-sizing:border-box}
 .kpi-grid{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr));min-width:0}
 @container kpi (max-width:1080px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container kpi (max-width:640px){.kpi-grid{grid-template-columns:minmax(0,1fr)}}
 
-.kpi-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0;
+.kpi-card{container-type:inline-size;container-name:kpicard;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0;
  animation:kpi-rise .55s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--i,0)*70ms)}
 .kpi-card.is-dark{background:var(--abyss);border-color:var(--abyss);color:var(--on-abyss)}
 .kpi-card.is-dark .kpi-sub{color:var(--on-abyss-dim)}
@@ -14,20 +14,35 @@
 .kpi-title{font-family:var(--f-display);font-weight:700;font-size:14px;margin:0 0 6px}
 .kpi-num{font-family:var(--f-mono);font-weight:700;font-size:32px;line-height:1.1;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .kpi-sub{color:var(--ink-2);font-size:13px;line-height:1.4;margin-top:4px}
-.kpi-hi{color:var(--orange)}
+.kpi-hi{color:var(--orange-ink)}
+.kpi-card.is-dark .kpi-hi{color:var(--orange)}
 
 .kpi-ring{display:block;max-width:100%;height:auto}
 .kpi-ring-arc{animation:kpi-ring 1.1s cubic-bezier(.2,.7,.2,1) both}
 
 .kpi-bars{display:flex;align-items:stretch;gap:4px;width:100%;min-width:0}
 .kpi-bar{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px}
-.kpi-bar-top{font-family:var(--f-mono);font-size:11px;color:var(--ink);min-height:14px;white-space:nowrap}
+.kpi-bar-top{font-family:var(--f-mono);font-size:11px;color:var(--ink);min-height:14px;white-space:nowrap;width:100%;display:flex;justify-content:center}
+.kpi-bar:first-child .kpi-bar-top{justify-content:flex-start}
+.kpi-bar:last-child .kpi-bar-top{justify-content:flex-end}
+.kpi-bar:first-child:last-child .kpi-bar-top{justify-content:center}
 .kpi-bar-col{display:flex;align-items:flex-end;justify-content:center;width:100%;height:var(--h,120px);background:var(--sunk);border-radius:6px;overflow:hidden;position:relative}
 .kpi-bar-fill{display:block;width:100%;background:var(--accent-ink);border-radius:6px 6px 0 0;transform-origin:bottom;
  animation:kpi-grow .8s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--i,0)*40ms)}
-.kpi-bar-fill.is-hi{background:var(--orange)}
+.kpi-bar-fill.is-hi{background:var(--orange);border-top:2px solid var(--orange-ink)}
+.kpi-bar.is-hi .kpi-bar-top,.kpi-bar.is-hi .kpi-bar-lab{color:var(--orange-ink);font-weight:700}
 .kpi-bar-none{align-self:center;font-size:11px;color:var(--ink-2);writing-mode:vertical-rl;transform:rotate(180deg);padding:4px 0}
-.kpi-bar-lab{font-size:11px;line-height:1.2;color:var(--ink-2);text-align:center;white-space:nowrap;min-height:14px;max-width:100%;overflow:visible}
+.kpi-bar-lab{font-size:11px;line-height:1.2;color:var(--ink-2);text-align:center;white-space:nowrap;min-height:14px;width:100%;overflow:hidden;text-overflow:ellipsis}
+/* Muitas barras ou área estreita: valor do topo só nas destacadas; rótulo do eixo um sim, outro não (destacadas sempre). */
+.kpi-bars.is-many .kpi-bar-top{font-size:10px}
+.kpi-bars.is-many .kpi-bar:not(.is-hi) .kpi-bar-top{visibility:hidden}
+.kpi-bars.is-many .kpi-bar:nth-child(even):not(.is-hi) .kpi-bar-lab{visibility:hidden}
+/* A largura que importa é a do cartão (numa grade de 4 colunas o cartão é estreito mesmo com a tela larga). */
+@container kpicard (max-width:479px){
+ .kpi-bar-top{font-size:10px}
+ .kpi-bar:not(.is-hi) .kpi-bar-top{visibility:hidden}
+ .kpi-bar:nth-child(even):not(.is-hi) .kpi-bar-lab{visibility:hidden}
+}
 
 @keyframes kpi-rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 @keyframes kpi-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}

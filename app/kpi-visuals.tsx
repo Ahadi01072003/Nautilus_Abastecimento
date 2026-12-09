@@ -113,7 +113,8 @@ export function MacroArt({macro,size,ink,body,accent}:ArtProps){
 
 /* ───────────── anel ───────────── */
 
-/** Anel de percentual (0 a 100). `null` mostra o anel vazio e "—". Completa-se com animação (desligada em reduzir movimento). */
+/** Anel de percentual (0 a 100). `null` mostra o anel vazio e "—". Completa-se com animação (desligada em reduzir movimento).
+ *  Anima só ao montar: o pai reinicia a animação mudando a `key` (os cartões não devem remontar). */
 export function Ring({value,size,label}:{value:number|null,size:number,label:string}){
  const sw=Math.max(6,Math.round(size*.1));
  const r=(size-sw)/2,c=2*Math.PI*r;
@@ -133,24 +134,23 @@ export function Ring({value,size,label}:{value:number|null,size:number,label:str
 
 export type BarItem={label:string,value:number|null,highlight?:boolean,top?:string};
 
-/** Barras verticais, escala pela maior. `value:null` mostra "sem leitura" (não uma barra zerada). Com mais de 8 itens o rótulo
- *  aparece um sim, outro não. Para animar de novo ao trocar o filtro, a tela muda a `key` do componente. */
+/** Barras verticais, escala pela maior. `value:null` mostra "sem leitura" (não uma barra zerada). Com mais de 8 itens, ou área
+ *  estreita (< 480 px, na CSS), o valor do topo só aparece nas barras destacadas e o rótulo do eixo aparece um sim, outro não.
+ *  O valor completo de todas as barras fica no aria-label. Anima só ao montar: o pai reinicia mudando a `key` (os cartões não devem remontar). */
 export function Bars({items,height,label}:{items:BarItem[],height:number,label:string}){
  const max=Math.max(0,...items.map(i=>i.value??0));
- const alt=items.length>8;
  const summary=items.map(i=>`${i.label}: ${i.value==null?'sem leitura':(i.top??i.value.toLocaleString('pt-BR'))}`).join('; ');
- return <div className="kpi-bars" role="img" aria-label={`${label}. ${summary}`} style={{['--h' as string]:`${height}px`}}>
+ return <div className={`kpi-bars${items.length>8?' is-many':''}`} role="img" aria-label={`${label}. ${summary}`} style={{['--h' as string]:`${height}px`}}>
   {items.map((it,n)=>{
    const none=it.value==null;
    const pct=none||max<=0?0:Math.max(2,Math.round((it.value as number)/max*100));
-   const showLabel=!alt||n%2===0;
-   return <div key={n} className="kpi-bar" style={{['--i' as string]:n}}>
+   return <div key={n} className={`kpi-bar${it.highlight?' is-hi':''}`} style={{['--i' as string]:n}}>
     <span className="kpi-bar-top">{it.top??(none?'':(it.value as number).toLocaleString('pt-BR'))}</span>
     <span className="kpi-bar-col">
      {none?<span className="kpi-bar-none">sem leitura</span>
       :<span className={`kpi-bar-fill${it.highlight?' is-hi':''}`} style={{height:`${pct}%`}}/>}
     </span>
-    <span className="kpi-bar-lab">{showLabel?it.label:' '}</span>
+    <span className="kpi-bar-lab">{it.label}</span>
    </div>;
   })}
  </div>;
