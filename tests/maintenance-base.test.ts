@@ -178,6 +178,9 @@ test('auditoria: operador grava "Manutenção: checklist do equipamento concluí
  await log(tech,'Condição técnica: NC crítica');
  // As permissões novas são só essas: o operador continua sem as demais ações da Manutenção.
  await assert.rejects(log(operator,'Manutenção: corretiva iniciada'),/Auditoria sem autorização/);
+ // A corretiva da NC comum é só da Manutenção (o operador chega só na da NC crítica).
+ await assert.rejects(log(operator,'Manutenção: corretiva aberta por não conformidade'),/Auditoria sem autorização/);
+ await log(tech,'Manutenção: corretiva aberta por não conformidade');
  await assert.rejects(log(operator,'Manutenção: tipo de equipamento atualizado'),/Auditoria sem autorização/);
 });
 

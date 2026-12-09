@@ -200,6 +200,15 @@ function MarkDialog({row:r,mark:m,operators,canEdit,onClose,onRecord,onChanged}:
 const stopText=(r:R)=>!r.downtime_start?'Sem parada':`${shortWhen(r.downtime_start)} → ${r.downtime_end?`${shortWhen(r.downtime_end)} · ${fmtHours(r.downtimeHours??0)}\u00a0h`:'em curso'}`;
 /** Horas da estimativa com até 2 casas (a mesma conta do valor estimado). */
 const hours2=(h:number)=>h.toLocaleString('pt-BR',{maximumFractionDigits:2});
+/** Lucro cessante que entra no valor total: o congelado na conclusão ou, na corretiva aberta com parada, a estimativa
+ * pelas horas paradas até agora × valor/hora atual do tipo. Nulo sem valor/hora, sem parada ou no registro anulado. */
+function lostValue(r:R):{cents:number|null,estimated:boolean,noHourly:boolean}{
+ if(r.status==='anulada')return {cents:null,estimated:false,noHourly:false};
+ if(r.lost_hours!=null)return {cents:r.lost_cents??null,estimated:false,noHourly:r.lost_cents==null};
+ if(r.status==='em_andamento'&&r.downtime_start)return r.hourly_cents==null?{cents:null,estimated:true,noHourly:true}
+  :{cents:Math.round((r.downtimeHours??0)*r.hourly_cents),estimated:true,noHourly:false};
+ return {cents:null,estimated:false,noHourly:false};
+}
 /** Lucro cessante: o congelado na conclusão; na corretiva aberta com parada, "em curso" e a estimativa pelas horas
  * paradas até agora × valor/hora atual do tipo; sem valor/hora no tipo, "sem valor/hora". */
 function lostText(r:R):{value:string,note?:string}{
@@ -212,21 +221,27 @@ function lostText(r:R):{value:string,note?:string}{
  }
  if(!r.downtime_start)return {value:'Sem parada'};
  if(r.status==='em_andamento')return r.hourly_cents==null?{value:'em curso · sem valor/hora'}
-  :{value:`em curso · ${money(Math.round((r.downtimeHours??0)*r.hourly_cents))} estimado`,note:`${hours2(r.downtimeHours??0)} h × ${money(r.hourly_cents)}/h até agora. Congela na conclusão.`};
+  :{value:`em curso · ${money(lostValue(r).cents)} estimado`,note:`${hours2(r.downtimeHours??0)} h × ${money(r.hourly_cents)}/h até agora. Congela na conclusão.`};
  return {value:'—'};
 }
 
-/** Corretiva no registro: origem (com o checklist que a abriu), parada, lucro cessante e custos. */
+/** Corretiva no registro: origem (com o checklist que a abriu), parada, lucro cessante, custos e o valor total
+ * (custos + lucro cessante, spec 7.5): estimado na corretiva aberta com parada; sem valor/hora, só os custos. */
 function CorrectiveFacts({r,onChecklist,onCosts}:{r:R,onChecklist?:()=>void,onCosts?:()=>void}){
  const lost=lostText(r),total=r.parts_cents==null&&r.labor_cents==null?null:(r.parts_cents||0)+(r.labor_cents||0);
+ const lv=lostValue(r),value=total==null&&lv.cents==null?null:(total||0)+(lv.cents||0);
+ const valueNotes=[lv.estimated&&'estimado',lv.noHourly&&'sem valor/hora',r.status==='anulada'&&'registro anulado: o lucro cessante não conta'].filter(Boolean);
  return <div className="mtc-facts">
   <div className="review-grid">
    <div><small>Origem</small><b>{originText(r.origin)}</b>{r.checklist_instance_id&&onChecklist&&<button type="button" className="text-action mtc-link" onClick={onChecklist}>Ver checklist</button>}</div>
    <div><small>Parada</small><b>{stopText(r)}</b>{r.downtime_start&&!r.downtime_end&&r.status==='em_andamento'?<small>{fmtHours(r.downtimeHours??0)} h até agora</small>:null}</div>
    <div><small>Lucro cessante</small><b>{lost.value}</b>{lost.note&&<small>{lost.note}</small>}</div>
-   <div><small>Custos</small><dl className="mtc-costs"><div><dt>Peças</dt><dd>{money(r.parts_cents)}</dd></div><div><dt>Mão de obra</dt><dd>{money(r.labor_cents)}</dd></div><div className="total"><dt>Total</dt><dd>{money(total)}</dd></div></dl></div>
+   <div><small>Custos</small><dl className="mtc-costs"><div><dt>Peças</dt><dd>{money(r.parts_cents)}</dd></div><div><dt>Mão de obra</dt><dd>{money(r.labor_cents)}</dd></div><div className="total"><dt>Custos (peças + mão de obra)</dt><dd>{money(total)}</dd></div></dl></div>
   </div>
-  {onCosts&&<div className="mtc-facts-acts"><Button type="button" variant="outline" size="sm" onClick={onCosts}><Coins size={15}/> Lançar custos</Button></div>}
+  <div className="mtc-total">
+   <div><small>Valor total (custos + lucro cessante)</small><b>{money(value)}</b>{valueNotes.length>0&&<small>{valueNotes.join(' · ')}</small>}</div>
+   {onCosts&&<Button type="button" variant="outline" size="sm" onClick={onCosts}><Coins size={15}/> Lançar custos</Button>}
+  </div>
  </div>;
 }
 

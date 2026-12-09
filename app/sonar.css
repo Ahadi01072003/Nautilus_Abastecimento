@@ -1153,7 +1153,10 @@ body{font-family:var(--f-body)}
 .mtc-costs dt{color:#7f95a2;font-size:.76rem}
 .mtc-costs dd{margin:0;color:#23404a;font-size:.84rem;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mtc-costs .total{border-top:1px solid #e1eaef;padding-top:3px}
-.mtc-facts-acts{display:flex;justify-content:flex-end}
+.mtc-total{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:10px 12px;border:1px solid #e1eaef;border-radius:8px}
+.mtc-total>div{display:grid;gap:3px;min-width:0}
+.mtc-total small{color:#7f95a2;font-size:.72rem}
+.mtc-total b{color:#23404a;font-size:1rem;font-weight:650;font-variant-numeric:tabular-nums}
 .mtc-types{display:grid}
 .mtc-type{display:grid;grid-template-columns:minmax(120px,1.1fr) minmax(170px,1.2fr) minmax(150px,1fr) auto;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}
 .mtc-type-head{border-top:0;padding:0 0 6px;font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-c)}
@@ -1181,7 +1184,7 @@ body{font-family:var(--f-body)}
  .mtc-head-acts>button,.mtc .n-empty button{min-height:44px;height:auto!important}
  .mtc-head-acts>.primary-action{order:-1}
  .mtc-link{display:inline-flex;align-items:center;min-height:44px}
- .mtc-facts-acts>button{width:100%;min-height:44px}
+ .mtc-total>button{width:100%;min-height:44px}
  /* Tipo: nome, tipo macro na linha inteira, e o valor/hora com o Salvar ao lado. */
  .mtc-type{grid-template-columns:minmax(0,1fr) auto}
  .mtc-type>b,.mtc-type>.choice{grid-column:1/-1}

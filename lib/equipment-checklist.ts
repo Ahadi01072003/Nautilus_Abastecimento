@@ -206,7 +206,7 @@ async function complete(a:Actor,b:Row){
    const imp=await tx.first('SELECT id,opened_at,released_at FROM equipment_impediments WHERE source_ref=? ORDER BY released_at IS NULL DESC,opened_at::timestamptz DESC LIMIT 1 FOR UPDATE',`checklist:${inst.id}:${q.id}`);
    const open=!!imp&&!imp.released_at;
    await openCorrective(tx,a,{equipmentId:e.id,origin:'checklist',failure:(x.note?`${q.text}: ${x.note}`:q.text).slice(0,1000),reading:hourmeter,stopped:true,
-    downtimeStart:imp?.opened_at??x.answered_at,downtimeEnd:open?null:imp?.released_at??null,impedimentId:open?imp.id:null,checklistInstanceId:inst.id,checklistQuestionId:q.id,operationKey});
+    downtimeStart:imp?.opened_at??x.answered_at,downtimeEnd:open?null:imp?.released_at??null,impedimentId:open?imp.id:null,checklistInstanceId:inst.id,checklistQuestionId:q.id,operationKey,trigger:'nc_critica'});
    opened++;
   }
   await audit(tx,a,'Manutenção: checklist do equipamento concluído',e.id,{tag:e.tag,instance:inst.id,nc:nc.length,critical:critical.length,hourmeter});
@@ -270,7 +270,7 @@ async function treatNc(a:Actor,b:Row,action:'corretiva'|'sem_acao'){
   let recordId:string|null=null;
   if(action==='corretiva'){
    const failure=(last.note?`${last.itemText}: ${last.note}`:last.itemText as string).slice(0,1000);
-   recordId=await openCorrective(tx,a,{equipmentId,origin:'checklist',failure,reading:last.hourmeter,stopped,startedAt,checklistInstanceId:last.instanceId,checklistQuestionId:last.questionId,operationKey:`nccor-grupo:${key}`});
+   recordId=await openCorrective(tx,a,{equipmentId,origin:'checklist',failure,reading:last.hourmeter,stopped,startedAt,checklistInstanceId:last.instanceId,checklistQuestionId:last.questionId,operationKey:`nccor-grupo:${key}`,trigger:'nc_comum'});
   }
   await tx.run('INSERT INTO checklist_nc_closures(id,equipment_id,template_id,item_key,action,reason,record_id,closed_at,closed_by,closed_by_name,operation_key) VALUES(?,?,?,lower(btrim(?)),?,?,?,?,?,?,?)',
    id(),equipmentId,templateId,itemKey,action,reason,recordId,now(),a.id,a.name,key);

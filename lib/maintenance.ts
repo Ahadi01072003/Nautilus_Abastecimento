@@ -249,11 +249,15 @@ async function frozenLoss(tx:Executor,equipmentId:string,own:Span){
  return {hours,cents};
 }
 
+/** Ação da auditoria da corretiva aberta por outra tela: a NC crítica (que o operador também grava, ao concluir o
+ * checklist) e a não conformidade comum tratada na Manutenção; sem `trigger`, "corretiva iniciada". */
+const OPENED_BY={nc_critica:'Manutenção: corretiva aberta por NC crítica',nc_comum:'Manutenção: corretiva aberta por não conformidade'} as const;
+
 /** Abre uma corretiva em andamento a partir de outra tela (checklist do equipamento, não conformidade comum).
  * O responsável é quem abriu. Parada: começa na falha informada (ou no início); com a chave `impedimentId`, adota
  * esse impedimento (nulo quando já foi liberado, e aí vem o fim da parada); sem a chave, impede o equipamento até o
- * fim, como a corretiva aberta pela tela. Sem parada, nada de impedimento. */
-export async function openCorrective(tx:Executor,a:Member,o:{equipmentId:string,origin:Origin,failure:string,reading:number|null,stopped:boolean,startedAt?:string|null,downtimeStart?:string|null,downtimeEnd?:string|null,impedimentId?:string|null,checklistInstanceId?:string|null,checklistQuestionId?:string|null,operationKey:string}):Promise<string>{
+ * fim, como a corretiva aberta pela tela. Sem parada, nada de impedimento. `trigger` escolhe a ação da auditoria. */
+export async function openCorrective(tx:Executor,a:Member,o:{equipmentId:string,origin:Origin,failure:string,reading:number|null,stopped:boolean,startedAt?:string|null,downtimeStart?:string|null,downtimeEnd?:string|null,impedimentId?:string|null,checklistInstanceId?:string|null,checklistQuestionId?:string|null,operationKey:string,trigger?:keyof typeof OPENED_BY}):Promise<string>{
  const e=await tx.first('SELECT id,tag FROM equipment WHERE id=?',o.equipmentId);
  if(!e)throw new AppError('Equipamento não encontrado.',404);
  const rid=id(),t=now(),startedAt=o.startedAt||o.downtimeStart||t;
@@ -263,7 +267,7 @@ export async function openCorrective(tx:Executor,a:Member,o:{equipmentId:string,
  await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,responsible_name,reading,reading_kind,failure,stopped,impediment_id,origin,checklist_instance_id,checklist_question_id,downtime_start,downtime_end,operation_key,created_at,created_by,created_by_name)
   VALUES(?,'corretiva',?,'em_andamento',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,rid,e.id,startedAt,a.name,o.reading,o.reading==null?null:'horimetro',o.failure,o.stopped?1:0,impediment,
   o.origin,o.checklistInstanceId??null,o.checklistQuestionId??null,downtimeStart,downtimeEnd,o.operationKey,t,a.id,a.name);
- await audit(tx,a,o.origin==='checklist'?'Manutenção: corretiva aberta por NC crítica':'Manutenção: corretiva iniciada',rid,
+ await audit(tx,a,o.trigger?OPENED_BY[o.trigger]:'Manutenção: corretiva iniciada',rid,
   {tag:e.tag,origin:o.origin,startedAt,stopped:o.stopped,downtimeStart,downtimeEnd,impediment,checklist:o.checklistInstanceId||undefined});
  return rid;
 }
@@ -416,6 +420,9 @@ async function finish(a:Actor,b:Row){
    const reading=r.kind==='preventiva'&&r.method!=='dias'
     ?{kind:r.method as 'horimetro'|'odometro',value:num(b.reading,`Leitura do ${r.method==='horimetro'?'horímetro':'odômetro'} no fim`,0)}
     :readingOf(b);
+   // Corretiva concluída sem leitura: fica a que ela já tinha (o horímetro da falha, de quando foi aberta pelo
+   // checklist ou por um grupo de NC). Leitura nova na conclusão substitui e entra nas leituras do equipamento.
+   const kept=reading?{value:reading.value,kind:reading.kind}:r.kind==='corretiva'?{value:r.reading,kind:r.reading_kind}:{value:null,kind:null};
    const t=now(),late=Date.now()-Date.parse(endedAt)>24*HOUR?1:0;
    // Corretiva parada: a parada termina na liberação técnica ou na conclusão, o que veio primeiro. As horas
    // paradas e o lucro cessante congelam aqui.
@@ -426,7 +433,7 @@ async function finish(a:Actor,b:Row){
    const partsCents=corrective&&parts!==undefined?parts:r.parts_cents,laborCents=corrective&&labor!==undefined?labor:r.labor_cents;
    await tx.run(`UPDATE maintenance_records SET status='concluida',ended_at=?,items=?::text::jsonb,nonconformities=?::text::jsonb,notes=?,failure=?,reading=?,reading_kind=?,late=?,closed_at=?,closed_by=?,closed_by_name=?,
     downtime_end=?,lost_hours=?,lost_cents=?,parts_cents=?,labor_cents=? WHERE id=?`,
-    endedAt,JSON.stringify(items),JSON.stringify(ncs),b.notes===undefined?r.notes:text(b.notes,4000),b.failure===undefined?r.failure:text(b.failure,1000),reading?.value??null,reading?.kind??null,late,t,a.id,a.name,
+    endedAt,JSON.stringify(items),JSON.stringify(ncs),b.notes===undefined?r.notes:text(b.notes,4000),b.failure===undefined?r.failure:text(b.failure,1000),kept.value??null,kept.kind??null,late,t,a.id,a.name,
     downtimeEnd,loss?.hours??null,loss?.cents??null,partsCents,laborCents,r.id);
    if(reading)await insertReading(tx,a,r.equipment_id,reading.kind,reading.value,endedAt,'manutencao',r.id,r.kind==='preventiva'?`Preventiva: ${r.plan_name}`:'Manutenção corretiva');
    let released=0;

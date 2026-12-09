@@ -328,7 +328,7 @@ test('openCorrective: a chave impedimentId adota o valor (mesmo nulo), sem a cha
  const before=(await db.first('SELECT count(*)::int n FROM equipment_impediments WHERE equipment_id=?',eq))!.n;
  const answeredAt=ago(3),releasedAt=ago(2);
  const nc=await db.tx(tx=>openCorrective(tx,operator,{...base,origin:'checklist',downtimeStart:answeredAt,downtimeEnd:releasedAt,impedimentId:null,
-  checklistInstanceId:'ci-aberta',checklistQuestionId:version!.question_id,operationKey:'nccor:ci-aberta:'+version!.question_id}));
+  checklistInstanceId:'ci-aberta',checklistQuestionId:version!.question_id,operationKey:'nccor:ci-aberta:'+version!.question_id,trigger:'nc_critica'}));
  r=await rec(nc);
  assert.deepEqual([r.origin,r.started_at,r.downtime_start,r.downtime_end,r.impediment_id,r.checklist_instance_id,r.checklist_question_id,r.responsible_name,r.operation_key],
   ['checklist',answeredAt,answeredAt,releasedAt,null,'ci-aberta',version!.question_id,operator.name,'nccor:ci-aberta:'+version!.question_id]);

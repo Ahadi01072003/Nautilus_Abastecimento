@@ -255,6 +255,26 @@ test('NC crítica impede na hora; a corretiva só abre ao concluir com horímetr
  assert.deepEqual(detail.correctives.map((x:Row)=>[x.id,x.status,x.checklist_question_id]),[[c.id,'em_andamento',brake]]);
 });
 
+test('concluir a corretiva da NC crítica sem leitura mantém o horímetro da falha; com leitura nova, troca',async()=>{
+ const finish=async(id:string,extra:Row={})=>{await new Promise(r=>setTimeout(r,20));return maintenanceMutate('maint/finish',{id,endedAt:new Date().toISOString(),items:['Regulagem do freio'],...extra},tech);};
+ const eq=await equipment(),{id}=await fill(eq,1250,BRAKE);
+ await ck('complete',{instanceId:id});
+ const [c]=await correctives(eq);
+ assert.deepEqual([c.reading,c.reading_kind],[1250,'horimetro']);
+ await finish(c.id);
+ const [done]=await correctives(eq);
+ assert.deepEqual([done.status,done.reading,done.reading_kind],['concluida',1250,'horimetro'],'sem leitura na conclusão, fica o horímetro da falha');
+ assert.equal((await readings(eq)).length,1,'nenhuma leitura nova além da do checklist');
+ // Com leitura na conclusão, a leitura nova vale (e entra nas leituras do equipamento).
+ const other=await equipment(),second=await fill(other,1300,BRAKE);
+ await ck('complete',{instanceId:second.id});
+ const [d]=await correctives(other);
+ await finish(d.id,{reading:'50',readingKind:'odometro'});
+ const [after]=await correctives(other);
+ assert.deepEqual([after.reading,after.reading_kind],[50,'odometro']);
+ assert.deepEqual((await readings(other)).map(r=>[r.kind,r.value,r.source]),[['horimetro',1300,'checklist'],['odometro',50,'manutencao']]);
+});
+
 test('a parada da corretiva começa quando o equipamento foi impedido, não na última vez que a NC foi salva',async()=>{
  const eq=await equipment();
  const {id,qs}=await fill(eq,110,BRAKE);
@@ -518,6 +538,9 @@ test('Abrir corretiva encerra o grupo inteiro; uma nova NC depois abre grupo nov
  assert.deepEqual([closure!.action,closure!.record_id,closure!.item_key,closure!.closed_by],['corretiva',r.id,'pneus',tech.id]);
  assert.equal((await ncs(`?equipment=${eq}`)).groups.length,0);
  assert.equal((await audits('Manutenção: não conformidades viraram corretiva',eq)).length,1);
+ // A corretiva da NC comum audita a própria ação (não a da NC crítica).
+ assert.deepEqual((await audits('Manutenção: corretiva aberta por não conformidade',r.id)).map(x=>x.author_id),[tech.id]);
+ assert.equal((await audits('Manutenção: corretiva aberta por NC crítica',r.id)).length,0);
  // Repetir o mesmo envio não duplica.
  const again=await nc('corrective',{operationKey:k,equipmentId:eq,templateId,itemKey:'pneus',stopped:true});
  assert.deepEqual([again.repeated,again.id],[true,r.id]);
