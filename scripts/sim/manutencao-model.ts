@@ -1,6 +1,7 @@
 // Simulação da Manutenção (Entrega 1): modelo puro e determinístico do histórico simulado do teste, de 08/06/2026
 // até o "hoje" da geração. Mesma semente e mesmo "hoje" dão o mesmo resultado. Gera:
-// - a frota: os equipamentos reais do teste (citados pela tag) e os SIM-, de 4 a 6 por tipo macro;
+// - a frota: os equipamentos reais do teste (citados pela tag) e os SIM-, de 4 a 6 por tipo macro; o real deixado de
+//   fora (--skip-real, por exemplo porque já tem horímetro registrado) é trocado por um SIM- do mesmo tipo;
 // - pessoas SIM (operadores e manutentores) e os colaboradores correspondentes;
 // - um checklist pré-uso por dia de uso (segunda a sábado, com pausas), com horímetro que vira leitura;
 // - NC com itens crônicos por equipamento e equipamentos bons e problemáticos;
@@ -98,6 +99,18 @@ const SIM_FLEET:{tag:string,typeName:string,description:string,capacity:string}[
  {tag:'SIM-PTA-003',typeName:'PTA',description:'Plataforma telescópica 20 m (simulado)',capacity:'20 m'},
  {tag:'SIM-PTA-004',typeName:'PTA',description:'Plataforma articulada 26 m (simulado)',capacity:'26 m'},
 ];
+/** SIM- que entram no lugar dos reais deixados de fora, pelo tipo (um por real do tipo). */
+const FILLERS:Record<string,{tag:string,description:string,capacity:string}[]>={
+ 'Empilhadeira':[{tag:'SIM-EMP-02',description:'Empilhadeira a combustão 4 t (simulado)',capacity:'4 t'},{tag:'SIM-EMP-03',description:'Empilhadeira elétrica 1,6 t (simulado)',capacity:'1,6 t'},
+  {tag:'SIM-EMP-04',description:'Empilhadeira a GLP 2,5 t (simulado)',capacity:'2,5 t'},{tag:'SIM-EMP-05',description:'Empilhadeira a combustão 10 t (simulado)',capacity:'10 t'},
+  {tag:'SIM-EMP-06',description:'Empilhadeira a combustão 12 t (simulado)',capacity:'12 t'}],
+ 'Guindaste':[{tag:'SIM-GR-120T',description:'Guindaste treliçado sobre esteiras 120 t (simulado)',capacity:'120 t'},{tag:'SIM-GR-200T',description:'Guindaste treliçado sobre esteiras 200 t (simulado)',capacity:'200 t'},
+  {tag:'SIM-GR-300T',description:'Guindaste treliçado sobre esteiras 300 t (simulado)',capacity:'300 t'}],
+ 'Pórtico':[{tag:'SIM-POR-004',description:'Pórtico rolante 25 t (simulado)',capacity:'25 t'},{tag:'SIM-POR-005',description:'Pórtico rolante 60 t (simulado)',capacity:'60 t'}],
+ 'Ponte 130t':[{tag:'SIM-PTR-131',description:'Ponte rolante 130 t (simulado)',capacity:'130 t'}],
+ 'Ponte 50t':[{tag:'SIM-PTR-51',description:'Ponte rolante 50 t (simulado)',capacity:'50 t'}],
+ 'PTA':[{tag:'SIM-PTA-005',description:'Plataforma articulada 20 m (simulado)',capacity:'20 m'}],
+};
 const PEOPLE:[string,'operator'|'maintainer'][]=[['Carlos Andrade','operator'],['Juliana Prado','operator'],['Marcos Teixeira','operator'],['Renata Lopes','operator'],
  ['Eduardo Farias','maintainer'],['Patrícia Nunes','maintainer'],['Rogério Bastos','maintainer']];
 /** Observação da NC pelo assunto do item. */
@@ -158,11 +171,27 @@ export type ClosureRow={id:string,equipment_tag:string,template_id:string,
  /** Texto do item; o SQL grava item_key como lower(btrim(texto)), a mesma chave de openNcGroups. */
  item_text:string,action:'corretiva'|'sem_acao',reason:string,record_id:string|null,closed_at:string,closed_by:string,closed_by_name:string,operation_key:string};
 export type Sim={today:string,seed:number,
+ /** Todos os reais do teste (espelho e configuração) e os deixados de fora da simulação (--skip-real). */
+ real:Real[],skipped:string[],
  /** Início do histórico e último instante simulado (antes da meia-noite de "hoje" em São Paulo). */
  startIso:string,endIso:string,
  fleet:FleetItem[],types:TypeConfig[],templates:TemplateConfig[],
  equipment:EquipmentRow[],members:MemberRow[],operators:OperatorRow[],plans:PlanRow[],
  readings:ReadingRow[],instances:InstanceRow[],answers:AnswerRow[],impediments:ImpedimentRow[],records:RecordRow[],closures:ClosureRow[]};
+
+/** Lista do --skip-real: tags reais separadas por vírgula (a tag pode ter vírgula, como EG-4,5-01) ou "all". */
+export function parseSkipReal(value:string,real:Real[]):string[]{
+ if(value.trim().toLowerCase()==='all')return real.map(r=>r.tag);
+ const tags=[...real.map(r=>r.tag)].sort((a,b)=>b.length-a.length),out:string[]=[];
+ let rest=value.trim();
+ while(rest){
+  const tag=tags.find(t=>rest.startsWith(t)&&(rest.length===t.length||rest[t.length]===','));
+  if(!tag)throw new Error(`--skip-real: tag real desconhecida "${rest.split(',')[0]}". Use tags de ${real.map(r=>r.tag).join(' ')} ou "all".`);
+  if(!out.includes(tag))out.push(tag);
+  rest=rest.slice(tag.length).replace(/^,\s*/,'');
+ }
+ return out;
+}
 
 /* ───────────── tempo e sorteio ───────────── */
 
@@ -204,7 +233,7 @@ type Entry={day:number,inst:InstanceRow,answers:AnswerRow[],reading:ReadingRow,
  /** Uso do dia em décimos de hora: null = a distribuir; 0 = parado por NC crítica; >0 = já fixado (falha na operação). */
  usage:number|null,value:number,stops:Stop[]};
 
-export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
+export function buildSimulation(o:{today:string,seed:number,real:Real[],skip?:string[]}):Sim{
  if(!/^\d{4}-\d{2}-\d{2}$/.test(o.today)||!Number.isFinite(dayOf(o.today)))throw new Error(`Data de hoje inválida: ${o.today}.`);
  const startDay=dayOf(START_DATE),lastDay=dayOf(o.today)-1;
  if(lastDay-startDay<60)throw new Error('O histórico precisa de ao menos 60 dias depois de 08/06/2026.');
@@ -213,6 +242,12 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
 
  // Configuração: tipos (macro e valor/hora) e um modelo pré-uso por macro, ligado a cada tipo do macro.
  for(const r of o.real)if(!TYPE_MACRO[r.typeName])throw new Error(`Tipo real sem tipo macro conhecido: ${r.typeName}.`);
+ const skipped=o.real.filter(r=>o.skip?.includes(r.tag)).map(r=>r.tag);
+ for(const tag of o.skip??[])if(!skipped.includes(tag))throw new Error(`--skip-real: ${tag} não é um equipamento real do teste.`);
+ const used=o.real.filter(r=>!skipped.includes(r.tag));
+ // Um SIM- do mesmo tipo no lugar de cada real deixado de fora: o macro continua com o mesmo número de equipamentos.
+ const fillers=Object.entries(FILLERS).flatMap(([typeName,list])=>list.slice(0,o.real.filter(r=>r.typeName===typeName&&skipped.includes(r.tag)).length).map(f=>({...f,typeName})));
+ const simFleet=[...SIM_FLEET,...fillers];
  const typeNames=[...new Set([...o.real.map(r=>r.typeName),...SIM_FLEET.map(s=>s.typeName)])];
  const types:TypeConfig[]=typeNames.map(name=>({name,macro:TYPE_MACRO[name],hourlyCents:MACROS[TYPE_MACRO[name]].hourly,id:o.real.some(r=>r.typeName===name)?null:CREATED_TYPES[name]??null}));
  const templates:TemplateConfig[]=MACRO_TYPES.map(macro=>{
@@ -234,21 +269,22 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
  const fleet:FleetItem[]=[];
  const equipment:EquipmentRow[]=[];
  for(const macro of MACRO_TYPES){
-  const list=[...o.real.filter(r=>TYPE_MACRO[r.typeName]===macro).map(r=>({tag:r.tag,typeName:r.typeName,real:true})),
-   ...SIM_FLEET.filter(s=>TYPE_MACRO[s.typeName]===macro).map(s=>({tag:s.tag,typeName:s.typeName,real:false}))];
+  const list=[...used.filter(r=>TYPE_MACRO[r.typeName]===macro).map(r=>({tag:r.tag,typeName:r.typeName,real:true})),
+   ...simFleet.filter(s=>TYPE_MACRO[s.typeName]===macro).map(s=>({tag:s.tag,typeName:s.typeName,real:false}))];
   const order=shuffle(R('perfil:'+macro),list.map((_,i)=>i));
   list.forEach((e,i)=>{
    const r=R('cronicos:'+e.tag),items=MACROS[macro].items;
    const common=shuffle(r,items.flatMap(([,c],p)=>c?[]:[p+1])),others=shuffle(r,items.map((_,p)=>p+1)).filter(p=>p!==common[0]);
    const chronic=[common[0],...others.slice(0,int(r,1,2))].sort((a,b)=>a-b);
-   const sim=SIM_FLEET.find(s=>s.tag===e.tag);
+   const sim=simFleet.find(s=>s.tag===e.tag);
    const id=sim?`sim-eq${pad(equipment.length+1,2)}`:null;
    if(sim)equipment.push({id:id!,tag:sim.tag,description:sim.description,type_name:sim.typeName,capacity:sim.capacity});
    fleet.push({tag:e.tag,macro,typeName:e.typeName,real:e.real,id,profile:i===order[0]?'bom':i===order[1]?'problematico':'normal',chronic,lowUse:false,openCorrective:false,status:'em_dia'});
   });
  }
- // Baixo uso (uns 45 checklists): uma empilhadeira real, boa. O "bom" do macro passa a ser ela.
- const forklifts=fleet.filter(e=>e.macro==='empilhadeira'&&e.real);
+ // Baixo uso (uns 45 checklists): uma empilhadeira real (ou SIM-, se as reais ficaram de fora), boa. O "bom" do macro passa a ser ela.
+ const realForklifts=fleet.filter(e=>e.macro==='empilhadeira'&&e.real);
+ const forklifts=realForklifts.length?realForklifts:fleet.filter(e=>e.macro==='empilhadeira');
  const low=pick(R('baixo-uso'),forklifts);
  const formerGood=fleet.find(e=>e.macro==='empilhadeira'&&e.profile==='bom')!;
  if(formerGood!==low){formerGood.profile=low.profile==='problematico'?'problematico':'normal';low.profile='bom';}
@@ -532,7 +568,7 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[]}):Sim{
 
  // Linhas por tabela, em ordem cronológica por equipamento.
  const byTime=(a:string,b:string)=>Date.parse(a)-Date.parse(b);
- const out:Sim={today:o.today,seed:o.seed,startIso:iso(startMs),endIso:iso(endMs),fleet,types,templates,equipment,members,operators,plans,
+ const out:Sim={today:o.today,seed:o.seed,real:o.real,skipped,startIso:iso(startMs),endIso:iso(endMs),fleet,types,templates,equipment,members,operators,plans,
   readings:[],instances:[],answers:[],impediments:[],records:[],closures:[]};
  for(const e of fleet){
   const entries=entriesOf.get(e.tag)!;

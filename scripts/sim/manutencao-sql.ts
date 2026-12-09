@@ -1,10 +1,12 @@
 // Simulação da Manutenção: transforma o modelo (manutencao-model.ts) em SQL.
-// - apply-01…NN: carga, cada arquivo com menos de 1,5 MB. O apply-01 recusa a produção e a segunda carga, grava a
-//   configuração (tipo macro, valor/hora e modelos pré-uso, só o que falta), as pessoas, os equipamentos e os planos;
-//   os outros levam o histórico por grupo de equipamentos, em ordem cronológica por equipamento. As travas do banco
-//   ficam ligadas: o checklist entra em rascunho, recebe as respostas e a leitura e só então é concluído.
-// - remove.sql: lista as linhas reais que dependem do simulado, apaga só o simulado (com os tratamentos de NC) (desligando as travas das tabelas
-//   tocadas durante a remoção) e mantém, desativado, o simulado que alguma linha real usa. A configuração fica.
+// - apply-01…NN: carga, cada arquivo com menos de 1,5 MB. O apply-01 recusa a produção, a segunda carga e reais fora do
+//   esperado (tipo diferente ou horímetro já registrado), grava a configuração (tipo macro, valor/hora e modelos
+//   pré-uso, só o que falta), as pessoas, os equipamentos e os planos; os outros levam o histórico por grupo de
+//   equipamentos, em ordem cronológica por equipamento. As travas do banco ficam ligadas: o checklist entra em
+//   rascunho, recebe as respostas e a leitura e só então é concluído.
+// - remove.sql: lista as linhas reais que dependem do simulado (em NOTICE e num resultado no fim, que o editor do
+//   Supabase mostra), apaga só o simulado, com os tratamentos de NC (desligando as travas das tabelas tocadas durante
+//   a remoção), e mantém, desativado, o simulado que alguma linha real usa. A configuração fica.
 // - mirror-teste.sql: os tipos e os 13 equipamentos reais do teste, para banco local ou de teste automatizado.
 // Os arquivos não abrem nem fecham transação (quem roda dá a transação), não trocam de papel e não citam esquema:
 // rodam como o dono das tabelas.
@@ -31,8 +33,10 @@ const typeId=(name:string)=>`(SELECT id FROM equipment_types WHERE lower(name) =
 const slug=(s:string)=>s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const NOW_ISO=`to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
-function header(sim:Sim,what:string){
+function header(sim:Sim,what:string,notes:string[]=[]){
  return `-- NAUTILUS · Simulação da Manutenção (Entrega 1): ${what}\n-- Gerado pela semente ${sim.seed}, hoje ${sim.today}; histórico de ${sim.startIso} a ${sim.endIso}.\n`
+  +(sim.skipped.length?`-- Reais deixados de fora (--skip-real): ${sim.skipped.join(', ')}.\n`:'')
+  +notes.map(n=>`-- ${n}\n`).join('')
   +'-- Sem BEGIN/COMMIT: rode numa transação, por exemplo psql --single-transaction -v ON_ERROR_STOP=1 -f <arquivo>.\n\n';
 }
 
@@ -83,14 +87,28 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
  };
 
  // apply-01: recusas, configuração, pessoas, equipamentos e planos; depois os grupos de equipamentos.
- const realTags=sim.fleet.filter(e=>e.real).map(e=>e.tag);
- const setup=header(sim,'carga, arquivo 01 (configuração, pessoas, equipamentos e planos)')
+ // Reais usados pela simulação (os do --skip-real ficam de fora): têm de existir, com o tipo esperado e sem horímetro.
+ const realUsed=sim.fleet.filter(e=>e.real),realTags=realUsed.map(e=>e.tag),tags=`${textArray(realTags)}::text[]`;
+ const expected=`(VALUES ${realUsed.map(e=>`(${lit(e.tag)},${lit(e.typeName)})`).join(',')}) v(tag, type_name)`;
+ const wrongType=`FROM ${expected} JOIN equipment e ON e.tag = v.tag LEFT JOIN equipment_types t ON t.id = e.type_id WHERE t.id IS NULL OR lower(t.name) <> lower(v.type_name)`;
+ const meters=`FROM equipment_meter m JOIN equipment e ON e.id = m.equipment_id WHERE m.kind = 'horimetro' AND e.tag = ANY(${tags})`;
+ const realChecks=realUsed.length?[
+  `IF EXISTS (SELECT 1 ${wrongType}) THEN`,
+  `  RAISE EXCEPTION 'Tipo dos equipamentos reais diferente do esperado: %', (SELECT string_agg(v.tag || ': ' || coalesce(t.name, 'sem tipo') || ' → ' || v.type_name, ', ' ORDER BY v.tag) ${wrongType});`,
+  'END IF;',
+  `IF EXISTS (SELECT 1 ${meters}) THEN`,
+  "  RAISE EXCEPTION 'Equipamentos reais já têm horímetro registrado: %. Gere a simulação com --skip-real para deixá-los de fora.', (SELECT string_agg(x.tag || ' ('"
+   +" || translate(to_char(x.value, 'FM999,999,990.0'), ',.', '.,') || ' h em ' || to_char(x.read_at::timestamptz AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY') || ')', ', ' ORDER BY x.tag)"
+   +` FROM (SELECT DISTINCT ON (e.id) e.tag, m.value, m.read_at ${meters} ORDER BY e.id, m.read_at::timestamptz DESC, m.value DESC) x);`,
+  'END IF;']:[];
+ const setup=header(sim,'carga, arquivo 01 (configuração, pessoas, equipamentos e planos)',
+  ['Atenção: enquanto a simulação estiver carregada, o horímetro simulado dos equipamentos reais vale na conferência de solicitações e abastecimentos deles.'])
   +guard([productionCheck(NOT_ON_PRODUCTION),
    "IF EXISTS (SELECT 1 FROM equipment WHERE id LIKE 'sim-%') THEN RAISE EXCEPTION 'Simulação já aplicada: rode remove.sql antes.'; END IF;",
    "IF NOT EXISTS (SELECT 1 FROM members WHERE profile = 'manager' AND active = 1) THEN RAISE EXCEPTION 'Cadastre um gestor ativo antes da simulação.'; END IF;",
-   `IF EXISTS (SELECT 1 FROM unnest(${textArray(realTags)}::text[]) t WHERE NOT EXISTS (SELECT 1 FROM equipment e WHERE e.tag = t)) THEN`,
-   "  RAISE EXCEPTION 'Faltam equipamentos reais do teste (em banco local, rode mirror-teste.sql antes): %', (SELECT string_agg(t, ', ') FROM unnest("+textArray(realTags)+"::text[]) t WHERE NOT EXISTS (SELECT 1 FROM equipment e WHERE e.tag = t));",
-   'END IF;'])
+   `IF EXISTS (SELECT 1 FROM unnest(${tags}) t WHERE NOT EXISTS (SELECT 1 FROM equipment e WHERE e.tag = t)) THEN`,
+   `  RAISE EXCEPTION 'Faltam equipamentos reais do teste (em banco local, rode mirror-teste.sql antes): %', (SELECT string_agg(t, ', ') FROM unnest(${tags}) t WHERE NOT EXISTS (SELECT 1 FROM equipment e WHERE e.tag = t));`,
+   'END IF;',...realChecks])
   +'\n-- Configuração (fica depois da remoção): tipos que faltam, tipo macro e valor/hora onde ainda estão vazios.\n'
   +sim.types.filter(t=>t.id).map(t=>`INSERT INTO equipment_types(id,name,description,active,macro_type,hourly_cents,created_at,updated_at)\nSELECT ${[t.id,t.name].map(lit).join(',')},'',1,${lit(t.macro)},${t.hourlyCents},${lit(sim.startIso)},${lit(sim.startIso)}\nWHERE NOT EXISTS (SELECT 1 FROM equipment_types WHERE lower(name) = lower(${q(t.name)}));\n`).join('')
   +`UPDATE equipment_types t SET macro_type = v.macro, updated_at = ${NOW_ISO}\nFROM (VALUES ${sim.types.map(t=>`(${lit(t.name)},${lit(t.macro)})`).join(',')}) v(name, macro)\nWHERE lower(t.name) = lower(v.name) AND t.macro_type IS NULL;\n`
@@ -139,24 +157,28 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
 }
 
 /** Tabelas com coluna equipment_id: uma linha real nelas apontando para um SIM- segura o equipamento. */
-const EQUIPMENT_DEPENDENTS:[string,string][]=[['appointments','agendamento de abastecimento'],['supplies','abastecimento'],['reservations','reserva'],
- ['checklist_links','vínculo de checklist'],['checklist_requirements','checklist previsto'],['checklist_instances','checklist'],['checklist_nc_closures','tratamento de NC'],
- ['equipment_impediments','impedimento'],['equipment_readings','leitura'],['equipment_uses','uso de equipamento'],['maintenance_plans','plano de manutenção'],
- ['maintenance_records','registro de manutenção'],['occurrences','ocorrência'],['recovery_rates','tarifa de recobrável']];
-/** Outras ligações de uma linha real com uma linha simulada: [tabela, rótulo, coluna, o que é a linha simulada]. */
-const OTHER_DEPENDENTS:[string,string,string,string][]=[['maintenance_records','registro de manutenção','checklist_instance_id','checklist'],
- ['maintenance_records','registro de manutenção','impediment_id','impedimento'],['maintenance_records','registro de manutenção','released_impediment_id','impedimento'],
- ['maintenance_records','registro de manutenção','plan_id','plano'],['maintenance_records','registro de manutenção','responsible_id','colaborador'],
- ['occurrences','ocorrência','impediment_id','impedimento'],['maintenance_notes','apontamento','record_id','registro de manutenção'],
- ['checklist_nc_closures','tratamento de NC','record_id','registro de manutenção'],['supplies','abastecimento','operator_id','colaborador']];
+const EQUIPMENT_DEPENDENTS=['appointments','supplies','reservations','checklist_links','checklist_requirements','checklist_instances','checklist_nc_closures',
+ 'equipment_impediments','equipment_readings','equipment_uses','maintenance_plans','maintenance_records','occurrences','recovery_rates'];
+/** Outras ligações de uma linha real com uma linha simulada: coluna, o que é a linha simulada, o que acontece com ela e de
+ * onde vem o equipamento. */
+const OTHER_DEPENDENTS:{table:string,col:string,what:string,action:string,equipment:string}[]=[
+ {table:'maintenance_records',col:'checklist_instance_id',what:'checklist',action:'checklist simulado mantido',equipment:'x.equipment_id'},
+ {table:'maintenance_records',col:'impediment_id',what:'impedimento',action:'impedimento simulado mantido',equipment:'x.equipment_id'},
+ {table:'maintenance_records',col:'released_impediment_id',what:'impedimento',action:'impedimento simulado mantido',equipment:'x.equipment_id'},
+ {table:'maintenance_records',col:'plan_id',what:'plano',action:'plano simulado desativado',equipment:'x.equipment_id'},
+ {table:'maintenance_records',col:'responsible_id',what:'colaborador',action:'colaborador simulado desativado',equipment:'x.equipment_id'},
+ {table:'occurrences',col:'impediment_id',what:'impedimento',action:'impedimento simulado mantido',equipment:'(SELECT i.equipment_id FROM equipment_impediments i WHERE i.id = x.impediment_id)'},
+ {table:'maintenance_notes',col:'record_id',what:'registro de manutenção',action:'registro simulado mantido',equipment:'(SELECT r.equipment_id FROM maintenance_records r WHERE r.id = x.record_id)'},
+ {table:'checklist_nc_closures',col:'record_id',what:'registro de manutenção',action:'registro simulado mantido',equipment:'x.equipment_id'},
+ {table:'supplies',col:'operator_id',what:'colaborador',action:'colaborador simulado desativado',equipment:'x.equipment_id'}];
 /** Tabelas com trava que a remoção apaga. */
 const GUARDED=['checklist_nc_closures','maintenance_records','checklist_answers','checklist_instances','equipment_readings','equipment_impediments'];
 
 function removeSql(sim:Sim){
  const dependents=[
-  ...EQUIPMENT_DEPENDENTS.map(([t,label])=>`SELECT ${q(label)} AS what, x.id AS ref, 'equipamento ' || e.tag AS dep FROM ${t} x JOIN equipment e ON e.id = x.equipment_id WHERE e.id LIKE 'sim-%' AND x.id NOT LIKE 'sim-%'`),
-  ...OTHER_DEPENDENTS.map(([t,label,col,what])=>`SELECT ${q(label)}, x.id, ${q(what+' ')} || x.${col} FROM ${t} x WHERE x.${col} LIKE 'sim-%' AND x.id NOT LIKE 'sim-%'`),
-  `SELECT 'pessoa na etapa do planejamento', x.plan_step_id, 'colaborador ' || x.operator_id FROM plan_step_people x WHERE x.operator_id LIKE 'sim-%'`,
+  ...EQUIPMENT_DEPENDENTS.map(t=>`SELECT ${q(t)}, x.id, e.tag, 'equipamento desativado', 'equipamento ' || e.tag FROM ${t} x JOIN equipment e ON e.id = x.equipment_id WHERE e.id LIKE 'sim-%' AND x.id NOT LIKE 'sim-%'`),
+  ...OTHER_DEPENDENTS.map(d=>`SELECT ${q(d.table)}, x.id, (SELECT tag FROM equipment WHERE id = ${d.equipment}), ${q(d.action)}, ${q(d.what+' ')} || x.${d.col} FROM ${d.table} x WHERE x.${d.col} LIKE 'sim-%' AND x.id NOT LIKE 'sim-%'`),
+  `SELECT 'plan_step_people', x.plan_step_id, NULL, 'colaborador simulado desativado', 'colaborador ' || x.operator_id FROM plan_step_people x WHERE x.operator_id LIKE 'sim-%'`,
  ];
  const keepOrDelete=(table:string,label:string,name:string,why:string)=>`  FOR r IN SELECT id, ${name==='name'?'name':`${name} AS name`} FROM ${table} WHERE id LIKE 'sim-%' ORDER BY id LOOP\n`
   +`    BEGIN\n      DELETE FROM ${table} WHERE id = r.id;\n      n := n + 1;\n    EXCEPTION WHEN foreign_key_violation THEN\n`
@@ -164,9 +186,13 @@ function removeSql(sim:Sim){
  return header(sim,'remoção (só o simulado; a configuração fica)')
   +guard([productionCheck('Simulação não pode ser removida na produção.')])
   +"SET LOCAL lock_timeout = '15s';\n"
-  +'\n-- 1. Linhas reais que dependem do simulado (o simulado que elas usam fica, desativado quando é equipamento, plano ou pessoa).\n'
-  +`DO $$\nDECLARE r record;\nBEGIN\n  FOR r IN\n    ${dependents.join('\n    UNION ALL ')}\n    ORDER BY 1, 2\n  LOOP\n`
-  +"    RAISE NOTICE 'Linha real: % % depende do simulado (%).', r.what, r.ref, r.dep;\n  END LOOP;\nEND $$;\n"
+  +'\n-- 1. Linhas reais que dependem do simulado (o simulado que elas usam fica, desativado quando é equipamento, plano ou pessoa),\n'
+  +'--    guardadas antes de apagar: saem em NOTICE e no resultado do fim do arquivo.\n'
+  +'CREATE TEMP TABLE IF NOT EXISTS sim_dependencias (tabela text, id text, equipamento text, acao text, simulado text) ON COMMIT DROP;\n'
+  +'TRUNCATE sim_dependencias;\n'
+  +`INSERT INTO sim_dependencias (tabela, id, equipamento, acao, simulado)\n    ${dependents.join('\n    UNION ALL ')};\n`
+  +'DO $$\nDECLARE r record;\nBEGIN\n  FOR r IN SELECT * FROM sim_dependencias ORDER BY tabela, id LOOP\n'
+  +"    RAISE NOTICE 'Linha real: % % depende do simulado (%).', r.tabela, r.id, r.simulado;\n  END LOOP;\nEND $$;\n"
   +'\n-- 2. Travas desligadas só nas tabelas que a remoção apaga, até o fim deste arquivo.\n'
   +GUARDED.map(t=>`ALTER TABLE ${t} DISABLE TRIGGER USER;\n`).join('')
   +'\n-- 3. Apaga em ordem de dependência o que nenhuma linha real usa; o resto fica (equipamento, plano e pessoa desativados).\n'
@@ -193,11 +219,13 @@ function removeSql(sim:Sim){
   +"  RAISE NOTICE 'Simulação removida: % tratamentos de NC, % corretivas e preventivas, % respostas, % checklists, % leituras, % impedimentos, % planos, % colaboradores, % usuários e % equipamentos.',\n"
   +'    counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], counts[8], counts[9], counts[10];\nEND $$;\n'
   +'\n-- 4. Travas religadas.\n'
-  +GUARDED.map(t=>`ALTER TABLE ${t} ENABLE TRIGGER USER;\n`).join('');
+  +GUARDED.map(t=>`ALTER TABLE ${t} ENABLE TRIGGER USER;\n`).join('')
+  +'\n-- 5. Linhas reais que dependem do simulado, como resultado (o editor do Supabase não mostra NOTICE).\n'
+  +"SELECT tabela, id, equipamento, acao FROM sim_dependencias\nUNION ALL SELECT NULL, NULL, NULL, 'nenhuma dependência real' WHERE NOT EXISTS (SELECT 1 FROM sim_dependencias)\nORDER BY 1, 2;\n";
 }
 
 function mirrorSql(sim:Sim){
- const real=sim.fleet.filter(e=>e.real),typeNames=[...new Set(real.map(e=>e.typeName))];
+ const real=sim.real,typeNames=[...new Set(real.map(e=>e.typeName))];
  return header(sim,'espelho do teste (só para banco local ou de teste automatizado): os tipos e os equipamentos reais, pelas mesmas tags')
   +guard([productionCheck('Espelho do teste não pode ser aplicado na produção.')])
   +`INSERT INTO equipment_types(id,name,description,active,created_at,updated_at)\nSELECT v.id, v.name, '', 1, ${lit(sim.startIso)}, ${lit(sim.startIso)}\n`

@@ -5,13 +5,13 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import {freshDatabase,addMember,ADMIN_URL} from './helpers';
-import {buildSimulation,REAL_TESTE,MACROS} from '../scripts/sim/manutencao-model';
+import {buildSimulation,parseSkipReal,REAL_TESTE,MACROS} from '../scripts/sim/manutencao-model';
 import {toSql} from '../scripts/sim/manutencao-sql';
 import {maintenancePanel,maintenanceRecords,maintenanceMutate} from '../lib/maintenance';
 import {equipmentChecklists,openNcGroups} from '../lib/equipment-checklist';
 import {MACRO_TYPES} from '../lib/maintenance-macro';
 import type {Member} from '../lib/permissions';
-import type {Database,Row} from '../lib/db';
+import {setTestDatabase,type Database,type Row} from '../lib/db';
 
 const TODAY='2026-12-08',SEED=20261208,HOUR=3600000;
 const sim=buildSimulation({today:TODAY,seed:SEED,real:REAL_TESTE});
@@ -22,9 +22,19 @@ const SIM_TABLES=['checklist_nc_closures','maintenance_records','checklist_insta
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database,manager:Member;
 let owner:postgres.Sql,admin:postgres.Sql,role:string;
+/** Segundo banco, para as recusas por horímetro e tipo dos reais e o --skip-real (sem a carga do primeiro). */
+let ctx2:Awaited<ReturnType<typeof freshDatabase>>,db2:Database,owner2:postgres.Sql,manager2:Member;
 let notices:string[]=[];
-/** Roda um arquivo gerado como o dono das tabelas, numa transação própria (como no teste: SET LOCAL ROLE). */
-const run=(sql:string,setup='')=>owner.begin(async tx=>{await tx.unsafe(`SET LOCAL ROLE ${role}${setup}`);await tx.unsafe(sql);});
+/** Roda um arquivo gerado como o dono das tabelas, numa transação própria (como no teste: SET LOCAL ROLE), e devolve
+ * o último conjunto de resultados. */
+const runOn=(conn:postgres.Sql,sql:string,setup='')=>conn.begin(async tx=>{await tx.unsafe(`SET LOCAL ROLE ${role}${setup}`);const last=(await tx.unsafe(sql) as unknown as Row[][]).at(-1);return last&&[...last];}) as Promise<Row[]|undefined>;
+const run=(sql:string,setup='')=>runOn(owner,sql,setup);
+const run2=(sql:string)=>runOn(owner2,sql);
+/** Roda no segundo banco e desfaz: confere que o arquivo passa sem gravar nada. */
+const passesWithoutWriting=async(sql:string)=>{
+ const undo=new Error('desfazer');
+ await assert.rejects(owner2.begin(async tx=>{await tx.unsafe(`SET LOCAL ROLE ${role}`);await tx.unsafe(sql);throw undo;}),(e:Error)=>e===undo);
+};
 const rejectsWith=(p:Promise<unknown>,message:string)=>assert.rejects(p,(e:Error)=>{assert.equal(e.message,message);return true;});
 const count=async(q:string)=>(await db.first<{n:number}>(q))!.n;
 /** Grupos de NC comum em aberto pela regra de openNcGroups: NC de checklist concluído depois do último tratamento do
@@ -52,15 +62,21 @@ before(async()=>{
  role='sim_dono_'+Math.random().toString(36).slice(2,8);
  admin=postgres(ADMIN_URL,{max:1,onnotice:()=>{}});
  await admin.unsafe(`CREATE ROLE ${role} NOLOGIN NOSUPERUSER`);
- await db.run(`DO $$ DECLARE r record; BEGIN
-  FOR r IN SELECT c.relname,c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','v') LOOP
-   EXECUTE format('ALTER %s %I OWNER TO ${role}',CASE r.relkind WHEN 'r' THEN 'TABLE' ELSE 'VIEW' END,r.relname);
-  END LOOP; END $$`);
- const name=(await db.first<{d:string}>('SELECT current_database() d'))!.d;
- const url=new URL(ADMIN_URL);url.pathname='/'+name;
- owner=postgres(url.toString(),{max:1,onnotice:n=>{notices.push(n.message);}});
+ const connect=async(database:Database)=>{
+  await database.run(`DO $$ DECLARE r record; BEGIN
+   FOR r IN SELECT c.relname,c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','v') LOOP
+    EXECUTE format('ALTER %s %I OWNER TO ${role}',CASE r.relkind WHEN 'r' THEN 'TABLE' ELSE 'VIEW' END,r.relname);
+   END LOOP; END $$`);
+  const name=(await database.first<{d:string}>('SELECT current_database() d'))!.d;
+  const url=new URL(ADMIN_URL);url.pathname='/'+name;
+  return postgres(url.toString(),{max:1,onnotice:n=>{notices.push(n.message);}});
+ };
+ owner=await connect(db);
+ ctx2=await freshDatabase();db2=ctx2.database;setTestDatabase(db);
+ manager2=await addMember(db2,'manager',{mustChange:false});
+ owner2=await connect(db2);
 });
-after(async()=>{await owner.end();await ctx.drop();await admin.unsafe(`DROP ROLE IF EXISTS ${role}`);await admin.end();});
+after(async()=>{await owner.end();await owner2.end();await ctx2.drop();await ctx.drop();await admin.unsafe(`DROP ROLE IF EXISTS ${role}`);await admin.end();});
 
 /* ───────────── modelo ───────────── */
 
@@ -291,7 +307,7 @@ const config=()=>db.all("SELECT t.name,t.macro_type,t.hourly_cents FROM equipmen
 
 test('SQL: sem dependência real, remover e reaplicar volta ao mesmo estado',async()=>{
  const before=await realRows(),types=await config();
- await run(files.remove);
+ assert.deepEqual(await run(files.remove),[{tabela:null,id:null,equipamento:null,acao:'nenhuma dependência real'}]);
  assert.deepEqual(Object.values(await simRows()).filter(n=>n>0),[]);
  assert.deepEqual(await realRows(),before);
  assert.deepEqual(await config(),types);
@@ -306,7 +322,9 @@ test('SQL: remoção apaga só o simulado, mantém configuração e reais; SIM c
   startedAt:new Date(Date.now()-2*HOUR).toISOString(),responsibleName:'Equipe real'},manager) as Row;
  const before=await realRows(),types=await config();
  notices=[];
- await run(files.remove);
+ const dependents=await run(files.remove);
+ // A lista das linhas reais volta também como resultado (o editor do Supabase não mostra NOTICE).
+ assert.deepEqual(dependents,[{tabela:'maintenance_records',id:real.id,equipamento:target.tag,acao:'equipamento desativado'}]);
  // Só o SIM com registro real fica, desativado; nada real sai e a configuração continua.
  assert.deepEqual(await db.all("SELECT id,active FROM equipment WHERE id LIKE 'sim-%'"),[{id:target.id,active:0}]);
  const left=await simRows();
@@ -342,4 +360,63 @@ test('SQL: arquivos sem transação própria, sem troca de papel e sem esquema f
  }
  for(const file of files.apply)assert.doesNotMatch(file,/DISABLE TRIGGER/);
  assert.match(files.remove,/DISABLE TRIGGER USER/);
+});
+
+/* ───────────── reais com horímetro ou tipo diferente, e --skip-real ───────────── */
+
+test('modelo: --skip-real tira os reais da simulação e completa cada macro com SIM-',()=>{
+ assert.deepEqual(parseSkipReal('EG-4,5-01,GR-100T',REAL_TESTE),['EG-4,5-01','GR-100T']);
+ assert.deepEqual(parseSkipReal('all',REAL_TESTE),REAL_TESTE.map(r=>r.tag));
+ assert.throws(()=>parseSkipReal('GR-100T,XX-9',REAL_TESTE),/XX-9/);
+ const perMacro=(list:{macro:string}[])=>MACRO_TYPES.map(m=>list.filter(e=>e.macro===m).length);
+ for(const skip of [['EG-4,5-01','GR-100T'],REAL_TESTE.map(r=>r.tag)]){
+  const other=buildSimulation({today:TODAY,seed:SEED,real:REAL_TESTE,skip});
+  assert.deepEqual(perMacro(other.fleet),perMacro(sim.fleet),'mesma frota por macro');
+  assert.ok(other.fleet.every(e=>!skip.includes(e.tag)));
+  for(const e of other.fleet.filter(x=>!x.real))assert.match(e.tag,/^SIM-/);
+  const used=new Set([...other.readings,...other.instances,...other.plans,...other.records,...other.impediments,...other.closures].map(r=>r.equipment_tag));
+  for(const tag of skip)assert.ok(!used.has(tag),`${tag} com linha simulada`);
+  const n=(t:string)=>other.instances.filter(i=>i.equipment_tag===t).length;
+  assert.ok(other.fleet.some(e=>e.macro==='empilhadeira'&&n(e.tag)>=40&&n(e.tag)<=50));
+  // O espelho continua com os 13 reais e a configuração com os tipos deles.
+  const sql=toSql(other);
+  for(const r of REAL_TESTE)assert.ok(sql.mirror.includes(`'${r.tag}'`),r.tag);
+  assert.deepEqual(other.types,sim.types);
+ }
+});
+
+test('SQL: tipo dos reais diferente do esperado recusa a carga com a mensagem',async()=>{
+ await run2(files.mirror);
+ const guindaste=(await db2.first<{id:string}>("SELECT id FROM equipment_types WHERE name='Guindaste'"))!.id;
+ await db2.run("UPDATE equipment SET type_id=? WHERE tag='PTA-001'",guindaste);
+ await db2.run("UPDATE equipment SET type_id=NULL WHERE tag='POR-002'");
+ await rejectsWith(run2(files.apply[0]),'Tipo dos equipamentos reais diferente do esperado: POR-002: sem tipo → Pórtico, PTA-001: Guindaste → PTA');
+ // Quem fica de fora com --skip-real não é conferido.
+ await passesWithoutWriting(toSql(buildSimulation({today:TODAY,seed:SEED,real:REAL_TESTE,skip:['PTA-001','POR-002']})).apply[0]);
+ await db2.run("UPDATE equipment e SET type_id=t.id FROM equipment_types t WHERE e.tag IN ('PTA-001','POR-002') AND t.name=e.type");
+});
+
+test('SQL: real com horímetro registrado recusa a carga com a mensagem e nada é gravado',async()=>{
+ // Abastecimento confirmado com horímetro num real (entra em equipment_meter).
+ await db2.run("INSERT INTO fuels(id,name,unit,integral,capacity_milli,minimum_milli,stock_milli,lead_days,provisional,active) VALUES('diesel','Diesel','L',0,1000000,100000,500000,2,1,1)");
+ await db2.run("UPDATE equipment SET fuel_ids=ARRAY['diesel'] WHERE tag='GR-100T'");
+ await db2.run("INSERT INTO operators(id,name,badge,active) VALUES('op-real','Operador real','',1)");
+ const eq=(await db2.first<{id:string}>("SELECT id FROM equipment WHERE tag='GR-100T'"))!.id;
+ await db2.run("INSERT INTO supplies(id,operation_key,fuel_id,equipment_id,operator_id,quantity_milli,occurred_at,created_at,author_id,author_name,equipment_tag,equipment_name,operator_name,fuel_name,unit,hourmeter_milli,notes) VALUES('s-real','k-s-real','diesel',?,'op-real',50000,'2026-11-20T15:00:00.000Z','2026-11-20T15:00:00.000Z',?,'Gestor','GR-100T','Guindaste','Operador real','Diesel','L',4321500,'Abastecimento real')",eq,manager2.id);
+ await rejectsWith(run2(files.apply[0]),'Equipamentos reais já têm horímetro registrado: GR-100T (4.321,5 h em 20/11/2026). Gere a simulação com --skip-real para deixá-los de fora.');
+ assert.equal((await db2.first<{n:number}>("SELECT count(*)::int n FROM equipment WHERE id LIKE 'sim-%'"))!.n,0);
+ assert.equal((await db2.first<{n:number}>("SELECT count(*)::int n FROM checklist_templates"))!.n,0);
+ assert.equal((await db2.first<{n:number}>("SELECT count(*)::int n FROM equipment_types WHERE macro_type IS NOT NULL OR hourly_cents IS NOT NULL"))!.n,0);
+});
+
+test('SQL: com --skip-real a carga passa e o real fica sem nada simulado',async()=>{
+ const other=buildSimulation({today:TODAY,seed:SEED,real:REAL_TESTE,skip:['GR-100T']});
+ for(const file of toSql(other).apply)await run2(file);
+ const eq=(await db2.first<{id:string}>("SELECT id FROM equipment WHERE tag='GR-100T'"))!.id;
+ for(const t of ['equipment_readings','checklist_instances','maintenance_plans','maintenance_records','equipment_impediments','checklist_nc_closures'])
+  assert.equal((await db2.first<{n:number}>(`SELECT count(*)::int n FROM ${t} WHERE equipment_id=? AND id LIKE 'sim-%'`,eq))!.n,0,t);
+ assert.deepEqual(await db2.all("SELECT source,value::float8 value FROM equipment_meter WHERE equipment_id=?",eq),[{source:'abastecimento',value:4321.5}]);
+ const macros=await db2.all<{macro_type:string,n:number}>("SELECT t.macro_type,count(*)::int n FROM equipment e JOIN equipment_types t ON t.id=e.type_id WHERE e.active=1 AND e.tag<>'GR-100T' GROUP BY 1");
+ for(const m of macros)assert.ok(m.n>=4&&m.n<=6,`${m.macro_type}: ${m.n}`);
+ assert.equal(macros.length,6);
 });
