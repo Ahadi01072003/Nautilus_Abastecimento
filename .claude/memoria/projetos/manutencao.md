@@ -1,77 +1,44 @@
 # Manutenção · reformulação (Entregas 1 a 4)
 
 ## Status
-- **Entrega 1 (base):** concluída e no teste desde 09/12/2026, com a simulação carregada no `nautilus_teste`. Falta ir para a produção.
-- **Ajuste visual do Painel de preventivas:** no teste desde 09/12/2026 (PR #43).
-- **Entregas 2, 3 e 4:** não começaram. A próxima é a **Entrega 2 (KPIs)**.
+- **Entrega 1 (base):** no teste desde 09/12/2026, com a simulação carregada no `nautilus_teste`. Falta a produção.
+- **Ajuste dos marcadores do Painel de preventivas:** no teste desde 09/12/2026 (PR #43).
+- **Entrega 2 (Indicadores/KPIs):** publicada no teste em 09/12/2026 (PR #45, squash `0c00ce0`; migração 0040 aplicada; lucro cessante da simulação refeito pela jornada). Falta a produção.
+- **Próximas:** Entrega 3 (notificações por perfil), Entrega 4 (documentações com vencimento), depois o Comercial v2.
 
 ## Onde está o código
-- **Repositório e ramo:** `Ahadi01072003/Nautilus_Abastecimento`, ramo `teste`, último commit `200f6d6`. O código não está em `main`.
-- **Documentos:** desenho `docs/superpowers/specs/2026-12-08-manutencao-base-design.md` e plano `docs/superpowers/plans/2026-12-08-manutencao-base.md`.
-- **Site de teste:** https://nautilus-abastecimentos-git-teste-thiagoathaide6-8092.vercel.app. As telas ficam em Manutenção › Checklists, Não conformidades, Corretivas e Painel de preventivas.
-- **Banco de teste:** a migração `0039_manutencao_base.sql` está aplicada no `nautilus_teste`.
+- `Ahadi01072003/Nautilus_Abastecimento`, ramo `teste` (último `0c00ce0`). Nada disso está em `main`.
+- Entrega 1: `docs/superpowers/specs/2026-12-08-manutencao-base-design.md` e o plano de mesmo nome.
+- Entrega 2: `docs/superpowers/specs/2026-12-09-manutencao-kpis-design.md` e `docs/superpowers/plans/2026-12-09-manutencao-kpis.md`.
+- Site de teste: https://nautilus-abastecimentos-git-teste-thiagoathaide6-8092.vercel.app (Manutenção › Indicadores é a primeira aba).
+- Migrações no `nautilus_teste`: até `0040_manutencao_kpis.sql`.
 
-## O que foi decidido (Entrega 1)
-- **Tipos macro:** são 6, numa lista fixa: Empilhadeiras, Guindastes treliçados, Guindastes de apoio, Ponte rolante, PEMT e PTA. Cada tipo de equipamento também tem um **valor/hora**, que serve de base para o lucro cessante. Esse valor é editável pela Manutenção, no diálogo "Valor/hora por tipo".
-- **Checklist do equipamento:** é feito fora da OS e o horímetro é obrigatório. A leitura do checklist atualiza a barra das preventivas por horas.
-- **Não conformidade crítica:**
-  - o equipamento fica impedido no momento;
-  - a corretiva só abre quando o checklist é concluído;
-  - quando a mesma não conformidade se repete, conta como falha nova.
-- **Não conformidade comum:** aparece na lista "em aberto", agrupada por equipamento e item. Sai da lista com "Abrir corretiva" ou com "Sem ação" mais um motivo. Não conformidades de checklists feitos dentro da OS entram só no ranking.
-- **Parada:** vai da falha até a liberação, que é a conclusão da corretiva ou a liberação técnica, o que vier primeiro.
-- **Lucro cessante:** fica congelado quando a corretiva é concluída. Se duas paradas se sobrepõem, a hora em comum conta para a corretiva **concluída primeiro**.
-- **Custos:** peças e mão de obra podem ser lançados depois da conclusão, com auditoria.
-- **Quem vê os checklists:**
-  - o Acompanhamento **interno**, sem limite de organização, só consulta;
-  - o cliente externo não vê;
-  - preenchem a Operação e a Manutenção.
-- **Simulação:** usa só equipamentos `SIM-`, e os 13 equipamentos reais ficam intactos. A configuração continua mesmo se a simulação for removida. Os modelos pré-uso são opcionais.
-- **Marcadores do Painel de preventivas (09/12):**
-  - o check fica no centro do círculo (círculo e ícone no mesmo SVG);
-  - a linha liga todos os marcos passados até a leitura atual: o trecho que termina num marco feito é verde, num perdido é cinza, e o resto tem a cor da situação;
-  - um marco feito antes da hora fica ligado, mesmo à frente da leitura;
-  - a leitura atual é texto sem fundo, centrado sobre a barra;
-  - a área de toque do marco é 28 px (44 px no celular).
-- **Produção:** a migração só cria a estrutura. Classificar os tipos e criar os modelos de checklist só acontece com o ok do usuário.
+## Decidido · Entrega 1
+- 6 tipos macro fixos (Empilhadeiras, Guindastes treliçados, Guindastes de apoio, Ponte rolante, PEMT, PTA) e valor/hora por tipo de equipamento.
+- Checklist do equipamento fora da OS, com horímetro obrigatório. NC crítica impede na hora e abre a corretiva ao concluir; NC repetida é falha nova. NC comum vai para "em aberto" ("Abrir corretiva" ou "Sem ação" com motivo).
+- Parada = da falha até a liberação. Lucro cessante congelado na conclusão; hora sobreposta fica com a corretiva concluída primeiro. Custos podem ser lançados depois.
+- Simulação só em `SIM-`; a configuração fica se a simulação sair. Produção: classificar tipos e criar modelos só com o ok do usuário.
+
+## Decidido · Entrega 2 (Indicadores)
+- Para o gestor: principais ofensores, saúde da frota num período livre e os principais problemas de cada equipamento.
+- **Jornada da base:** 08h–20h todos os dias (12 h), editável pela Manutenção (tabela `maintenance_settings`, id `frota`). O lucro cessante conta só horas dentro da jornada (corrige a Entrega 1).
+- Falha = corretiva com parada. Preventiva para o equipamento e conta na disponibilidade.
+- Fórmulas: MTBF = horas de operação ÷ falhas; MTTR = horas de reparo ÷ reparos; disponibilidade = (jornada − paradas) ÷ jornada; confiabilidade = e^(−12/MTBF). Amostra pequena (< 3 falhas no período atual ou no anterior) mostra o número bruto, sem % nem cor.
+- Ranking com chave R$ / horas paradas / falhas (abre em R$) e "Ver todos". Visual claro; ilustração por tipo macro (tipo novo herda; sem macro = "Outros").
+- O servidor manda um bloco somável por equipamento e a tela soma por tipo macro.
+- As 15 decisões tomadas na implementação estão em `/mnt/project-files/manutencao-kpis/decisoes-entrega2.md` (arquivo do projeto do Claude), para o usuário revisar.
 
 ## Peças técnicas
-- **Servidor:**
-  - `lib/maintenance.ts`: corretiva, `openCorrective`, `endDowntime`, `maint/costs` e `maint/equipment-type`;
-  - `lib/maintenance-cost.ts`: `exclusiveHours` e `lostCents`;
-  - `lib/equipment-checklist.ts`: checklist do equipamento e as não conformidades em aberto (`openNcGroups`, `maint/nc/*`);
-  - `lib/maintenance-macro.ts`.
-- **Telas:** `app/equipment-checklist.tsx`, `app/nc-open.tsx` e `app/maintenance.tsx` (régua de preventivas: `Track` e `MarkGlyph`; estilos `.mt-track` em `app/sonar.css`).
-- **Simulação:** `scripts/sim/manutencao-sim.ts --out <pasta> --today <data> --skip-real all`. Ela gera arquivos `apply-*.sql` grandes. O SQL Editor do Supabase recusa arquivos grandes, então foi usado `FILE_LIMIT` de cerca de 380 KB, que dá 16 partes. Isso foi feito com uma cópia temporária do código e não foi commitado. O `remove.sql` apaga só o que é simulado.
-- **Carga no teste (09/12):**
-  - 27 equipamentos SIM, 2.571 checklists, 243 corretivas (3 abertas) e 21 preventivas;
-  - 327 não conformidades tratadas;
-  - os 3 impedimentos abertos estão todos em equipamentos SIM.
-- **Testes:** são 518 ao todo. As telas foram conferidas com `scripts/ui/check-telas.cjs`, que tem as opções `--checks` e `--dialogs`.
-- **Banco local de telas (nuvem nova):** o Postgres 16 já vem instalado. Os passos são:
-  1. `initdb` e subir na porta 55432;
-  2. `migrate.mjs` no `nautilus_ui`;
-  3. `create-admin.mjs uiteste` e zerar `must_change_password`;
-  4. criar em `equipment_types` os tipos Empilhadeira, Guindaste, Guindaste de apoio, Pórtico, Ponte 130t, Ponte 50t, PEMT e PTA (o simulador exige);
-  5. gerar a simulação e aplicar `apply-01..04.sql` com `psql --single-transaction`.
+- Entrega 1: `lib/maintenance.ts`, `lib/maintenance-cost.ts` (`exclusiveHours`, `lostCents`, `lostOf`, `frozenOf`), `lib/equipment-checklist.ts`, `lib/maintenance-macro.ts`; telas `app/equipment-checklist.tsx`, `app/nc-open.tsx`, `app/maintenance.tsx`.
+- Entrega 2: `lib/maintenance-jornada.ts`, `lib/maintenance-kpis-calc.ts`, `lib/maintenance-kpis.ts`, `lib/maintenance-kpis-nc.ts`; rotas GET `maint/kpis`, `maint/kpis/equipment` e POST `maint/jornada`; telas `app/maintenance-kpis*.tsx`, `app/kpi-visuals.tsx`, `app/kpis.css` (tudo sob `.kpi`).
+- Testes: 597 em 09/12. Telas conferidas em 320/390/820/1280 com `scripts/ui/check-telas.cjs --modules man-kpis --dialogs "man-kpis:Jornada"`.
+- **Simulação:** `npx tsx scripts/sim/manutencao-sim.ts --out <pasta> --today <data> --skip-real all` (semente 20261208). O teste foi carregado com `--today 2026-12-09` (264 manutenções SIM). Em 09/12 o lucro cessante das 82 corretivas que mudaram com a jornada foi atualizado direto no teste (trava `maintenance_guard` desligada só dentro da transação): total 754,76 h e R$ 441.569,30.
+- **Banco local de telas (nuvem nova):** Postgres 16 já instalado; `initdb` na porta 55432; `migrate.mjs` no `nautilus_ui`; `create-admin.mjs uiteste` e `must_change_password=0`; criar em `equipment_types` Empilhadeira, Guindaste, Guindaste de apoio, Pórtico, Ponte 130t, Ponte 50t, PEMT e PTA; gerar a simulação e aplicar `apply-*.sql` com `psql --single-transaction`.
 
 ## Pendências
-- **Antes da produção:**
-  - corrigir a disputa de travas entre concluir ou anular uma corretiva e a liberação técnica;
-  - enviar o código logo depois da migração;
-  - ensaiar o `remove.sql` com ROLLBACK;
-  - acompanhar a auditoria do impacto finalizado por encerramento ou cancelamento.
-- **Problemas menores adiados:**
-  - mensagem de conclusão do checklist aparece duas vezes;
-  - parada curta aparece como "0 h";
-  - o aviso de não conformidade crítica cobre o X do painel no celular;
-  - corretiva anulada continua mostrando parada "em curso";
-  - toque duplo na corretiva devolve 409.
-- **Fora desta entrega:** botões menores que 44 px no celular em telas antigas (plan-os, cad-equipamentos, op-os, man-painel, visao). No man-painel, os marcadores já têm 44 px.
-- **Entrega 2 · KPIs:**
-  - indicadores: MTBF, MTTR, disponibilidade, confiabilidade, valor das corretivas (custos + lucro cessante) e principais não conformidades por equipamento;
-  - filtro por tipo macro com filtragem cruzada, cartões, ilustrações e animação de entrada;
-  - inspirações: painel "EquipFlow" e o vídeo "Spectra";
-  - notas: o MTBF conta todas as corretivas; o MTTR não está definido quando não houve parada; a disponibilidade usa a união das paradas, sem as corretivas anuladas. As fórmulas ainda precisam ser decididas com o usuário.
-- **Entrega 3 · notificações por perfil:** pop-up no canto superior direito que leva à tela. **Entrega 4 · documentações:** documentos com vencimento, alerta diário a partir de 3 dias antes, alerta de vencido até o certificado ser trocado.
-- O contexto completo está em `projetos/nautilus-contexto-geral.md`.
+- **Antes da produção (Entregas 1 e 2):** corrigir a disputa de travas entre concluir/anular corretiva e liberação técnica; migração antes do código (0039, depois 0040) e conferir; ensaiar `remove.sql` com ROLLBACK.
+- **Limitações conhecidas da Entrega 2:** mudar a jornada não recalcula corretivas já congeladas; o diálogo da jornada não aceita 24:00 como fim; filtro e período voltam ao padrão (30 dias, todos) ao sair e voltar.
+- **Menores adiados (Entrega 1):** mensagem de conclusão do checklist duplicada; parada curta como "0 h"; aviso de NC crítica cobre o X no celular; corretiva anulada mostra parada "em curso"; toque duplo devolve 409.
+- **Entrega 3 · notificações por perfil:** perfil vinculado a tipos de notificação; pop-up no canto superior direito que leva à tela.
+- **Entrega 4 · documentações:** documentos por equipamento com vencimento; alerta diário a partir de 3 dias antes e de vencido até trocar o certificado.
+- Contexto completo: `projetos/nautilus-contexto-geral.md`.

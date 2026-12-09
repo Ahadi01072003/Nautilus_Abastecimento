@@ -1,6 +1,6 @@
 # Nautilus · contexto geral (para levar a um projeto novo)
 
-Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tudo o que está na fila. O que vale é o que está no repositório; este arquivo aponta onde cada coisa está.
+Atualizado em 09/12/2026, depois da publicação da Manutenção Entrega 2 no teste. Este é o resumo de tudo o que foi construído e de tudo o que está na fila. O que vale é o que está no repositório; este arquivo aponta onde cada coisa está.
 
 ## 1. O que é o Nautilus
 - **O que é:** sistema web de operação portuária e logística da base (OCP / Base Açu).
@@ -36,7 +36,7 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
   - Supabase, projeto `jmcghnptoagvjcgugzlf`;
   - site https://nautilus-abastecimentos-git-teste-thiagoathaide6-8092.vercel.app;
   - Vercel: projeto `prj_2zWRkr5RTtNZfUCOjuGHUAP6sFRD`, time `team_EAzpT0nFAjzMPJX8UqjfcBVL`.
-- **Produção:** ramo `main`, schema `nautilus`. Hoje o `teste` está 117 commits à frente do `main`.
+- **Produção:** ramo `main`, schema `nautilus`. Hoje o `teste` está 120 commits à frente do `main`.
 - **Migração no teste pelo Supabase `execute_sql`:**
   ```sql
   BEGIN; SET LOCAL ROLE nautilus_teste_app; SET LOCAL search_path TO nautilus_teste;
@@ -45,11 +45,12 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
   COMMIT;
   ```
   - Antes, conferir que o dono das tabelas e funções é `nautilus_teste_app`.
-  - Última migração aplicada no teste: `0039_manutencao_base.sql`.
+  - Última migração aplicada no teste: `0040_manutencao_kpis.sql`.
+  - Uma correção de dados em linha protegida (corretiva concluída) usa `ALTER TABLE … DISABLE TRIGGER maintenance_guard` e `ENABLE` dentro da mesma transação, como a migração 0039 e a simulação fazem.
 - **Testes locais:**
   1. Suba o Postgres local na porta 55432:
      `su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D /var/lib/postgresql/nautilus-test -o '-p 55432' -l /tmp/pg-nautilus.log start -w"`.
-  2. Rode `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres npm test`. Hoje são 518 testes.
+  2. Rode `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres npm test`. Hoje são 597 testes.
   3. Rode também `npm run typecheck` e `npm run lint`. O lint já tem um erro em `app/planning.tsx:151` e 4 avisos em `lib/portal-auth.ts`.
   4. A flake conhecida é `tests/finance.test.ts` "banco: uso não é apagado…".
 - **Telas locais:**
@@ -69,6 +70,7 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
 - **Memória entre sessões:** `.claude/memoria/` tem um índice no `README.md`.
   - Use `/retomar <assunto>` para continuar um assunto.
   - Use `/fim-de-sessao` para gravar o resumo da sessão.
+  - No projeto do Claude (com coordenador), cada entrega ou ajuste tem a sua thread. Quando a entrega é publicada, a própria thread atualiza a memória do repositório e este arquivo, sem pedir "fim de sessão" (decidido em 09/12/2026).
 
 ## 5. Situação de cada frente
 
@@ -110,6 +112,7 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
   - Ele gera `apply-01..04.sql`, cerca de 4,4 MB, que o usuário roda no SQL Editor do Supabase envolvidos em `BEGIN; SET LOCAL ROLE nautilus_teste_app; SET LOCAL search_path TO nautilus_teste; … COMMIT;`.
   - O `remove.sql` apaga só o simulado.
   - O teste tem 3 equipamentos reais com horímetro de abastecimento (ED-16-02, EG-4,5-01 e PTA-001), então eles ficam sempre de fora.
+  - O teste foi carregado com `--today 2026-12-09`. Em 09/12, com a Entrega 2, o lucro cessante das corretivas simuladas foi refeito pela jornada 08h–20h (82 corretivas mudaram; total 754,76 h e R$ 441.569,30).
 - **Antes da produção:**
   - corrigir a disputa de travas entre `finish` ou `void` e `condition/release`;
   - enviar o código logo depois da migração e conferir;
@@ -119,27 +122,18 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
 
 - **Ajuste visual (09/12, PR #43, no teste):** no Painel de preventivas, o check fica centrado e a linha liga os marcos passados até a leitura atual. A leitura atual virou texto sem fundo.
 
-### 5.3 Manutenção · Entregas 2, 3 e 4 — próximas, nesta ordem
-- **Entrega 2 · Tela de KPIs** (no módulo Manutenção).
-  - **Indicadores:**
-    - MTBF;
-    - MTTR;
-    - disponibilidade;
-    - confiabilidade;
-    - "núcleo cessante", ou seja, o valor financeiro das corretivas: custo de peças, mais mão de obra, mais lucro cessante;
-    - principais não conformidades por equipamento ("se tenho 45 checklists de uma empilhadeira, quais são as principais inconformidades dela?").
-  - **Interação e visual:**
-    - filtro por tipo macro, em que cada clique filtra todos os visuais;
-    - cartões auxiliares e ilustrações dos equipamentos;
-    - animação de entrada.
-  - **Inspirações do usuário:**
-    - um painel claro de ativo, no estilo "EquipFlow", com barras de utilização, custo acumulado, alocação atual e lista de manutenções;
-    - um vídeo de painel escuro, no estilo "Spectra": cartões entram em sequência subindo e aparecendo aos poucos, números contam até o valor final, barras crescem, um anel de percentual se completa e um cartão em destaque tem ilustração.
-  - **Notas para o desenho:**
-    - pelo spec, o MTBF conta todas as corretivas, inclusive as abertas por não conformidade comum;
-    - o MTTR não está definido para a corretiva sem parada;
-    - na disponibilidade, a parada é a união dos intervalos, sem contar as anuladas;
-    - as fórmulas exatas de disponibilidade e de confiabilidade ainda serão decididas com o usuário.
+### 5.3 Manutenção · Entrega 2 (Indicadores) — no teste desde 09/12, falta a produção (resumo em `projetos/manutencao.md`)
+- **Documentos:** desenho `docs/superpowers/specs/2026-12-09-manutencao-kpis-design.md` e plano `docs/superpowers/plans/2026-12-09-manutencao-kpis.md`. PR #45 (squash `0c00ce0`), migração `0040_manutencao_kpis.sql`.
+- **O que entrega:** aba Manutenção › Indicadores (a primeira), para o gestor:
+  - MTBF, MTTR, disponibilidade, confiabilidade e valor das corretivas (peças + mão de obra + lucro cessante), com comparação ao período anterior;
+  - ranking de ofensores com chave R$ / horas paradas / falhas (abre em R$) e "Ver todos";
+  - principais não conformidades e página de cada equipamento com seus problemas e manutenções do período;
+  - filtro por tipo macro que filtra todos os visuais, período livre, ilustrações por tipo macro e animação de entrada; visual claro.
+- **Decisões do usuário:** jornada da base 08h–20h todos os dias (12 h), editável pela Manutenção; lucro cessante só na jornada (corrige a Entrega 1); falha = corretiva com parada; preventiva para o equipamento e conta na disponibilidade.
+- **Decisões da implementação para o usuário revisar:** `/mnt/project-files/manutencao-kpis/decisoes-entrega2.md` (15 itens e limitações conhecidas).
+- **Antes da produção:** aplicar a 0040 depois da 0039 e antes do código; as mesmas pendências da Entrega 1.
+
+### 5.4 Manutenção · Entregas 3 e 4 — próximas, nesta ordem
 - **Entrega 3 · Notificações por perfil.**
   - No cadastro de usuários, vincular o perfil a tipos de notificação.
   - O pop-up é dinâmico, aparece no canto superior direito com fade e movimento vertical, e traz as informações básicas do alerta.
@@ -151,13 +145,13 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
   - Cada equipamento mostra o compilado dos seus documentos.
   - Já existe uma rotina diária às 08h (cron `/api/cron/notifications`) e anexos em bytea de até 4 MB (PDF, JPG e PNG), usados hoje no Financeiro e na Ferramentaria.
 
-### 5.4 Portal/Comercial v2 — desenhado e aprovado, não construído
+### 5.5 Portal/Comercial v2 — desenhado e aprovado, não construído
 - **Documento:** `docs/superpowers/specs/2026-12-08-portal-comercial-v2-design.md`.
 - **Parte A:** cadastro próprio do cliente; classes Spot, Recorrente e Fixo; tabelas de preço por serviço e por tipo de equipamento.
 - **Parte B:** pedido livre, documentos, recursos, conflitos e dados de demonstração (B9).
 - Vem depois da Manutenção, por decisão do usuário.
 
-### 5.5 Outras pendências antigas (sem resposta do usuário)
+### 5.6 Outras pendências antigas (sem resposta do usuário)
 - Planejamento, Parte P: ir para a produção e as decisões abertas 1 a 4.
 - Integração do portal enxuto: merge local, PR ou manter.
 - Merge do PR #42.
@@ -166,7 +160,7 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
 - Módulo marítimo, M1 (fundação): desenho e plano estão no ramo `claude/modest-sagan-wn22pp` (`docs/superpowers/plans/2026-12-04-maritimo-m1-fundacao.md`).
 
 ## 6. Onde continuar
-- **Código mais novo:** o ramo `teste` (último commit `200f6d6`, com o ajuste dos marcadores do Painel de preventivas).
-- **Simulação:** já está carregada no teste e foi conferida em 09/12: 27 equipamentos `SIM-`, 2.571 checklists, 243 corretivas (3 abertas) e 21 preventivas.
-- **Próximo passo:** começar a conversa da Entrega 2 (KPIs).
-- **Lembrete combinado com o usuário:** sempre lembrá-lo de dizer "fim de sessão" ao terminar e de começar o chat novo com `/retomar <assunto>`. Ele não quer que isso seja automático.
+- **Código mais novo:** o ramo `teste` (último commit `0c00ce0`, com a Manutenção Entrega 2).
+- **Simulação:** carregada no teste (27 equipamentos `SIM-`), com o lucro cessante pela jornada desde 09/12.
+- **Próximo passo:** começar a conversa da Entrega 3 (notificações por perfil). O usuário ainda pode pedir mudanças nas decisões da Entrega 2.
+- **Sessões:** no projeto do Claude, a thread de cada entrega atualiza a memória ao publicar. Fora dele, lembrar o usuário de dizer "fim de sessão" ao terminar e de começar o chat novo com `/retomar <assunto>`.
