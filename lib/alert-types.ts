@@ -92,3 +92,9 @@ export function visibleTypes(profile:string,capabilities:string[],orgScope:strin
 export function withType(list:AlertType[],type:AlertType,on:boolean):AlertType[]{
  return inOrder(on?[...list,type]:list.filter(t=>t!==type));
 }
+
+/** Duas listas têm os mesmos tipos (a ordem de entrada não importa; compara na ordem do catálogo). */
+export function sameTypes(a:string[],b:string[]):boolean{
+ const x=inOrder(a),y=inOrder(b);
+ return x.length===y.length&&x.every((t,i)=>t===y[i]);
+}

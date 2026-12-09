@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase} from './helpers';
-import {ALERT_ORDER,ALERT_TYPES,DEFAULT_PROFILE_TYPES,MODULE_LABEL,cleanTypes,effectiveTypes,targetFor,visibleTypes,withType} from '../lib/alert-types';
+import {ALERT_ORDER,ALERT_TYPES,DEFAULT_PROFILE_TYPES,MODULE_LABEL,cleanTypes,effectiveTypes,sameTypes,targetFor,visibleTypes,withType} from '../lib/alert-types';
 import type {Member} from '../lib/permissions';
 
 const who=(profile:Member['profile'],capabilities:string[]=[]):Member=>({id:'1',name:'x',profile,capabilities});
@@ -92,4 +92,12 @@ test('withType: liga ou desliga um tipo mantendo a ordem do catálogo e sem repe
  assert.deepEqual(withType(['nc_critica','os_lancada'],'nc_critica',false),['os_lancada']);
  assert.deepEqual(withType(['nc_critica'],'nc_critica',true),['nc_critica']);
  assert.deepEqual(withType([],'nc_critica',false),[]);
+});
+
+test('sameTypes: compara as listas como conjunto, na ordem do catálogo',()=>{
+ assert.equal(sameTypes(['os_lancada','nc_critica'],['nc_critica','os_lancada']),true);
+ assert.equal(sameTypes(withType(withType(['nc_critica'],'os_lancada',true),'os_lancada',false),['nc_critica']),true);
+ assert.equal(sameTypes(['nc_critica'],['nc_critica','os_lancada']),false);
+ assert.equal(sameTypes([],[]),true);
+ assert.equal(sameTypes(['nc_critica'],['os_lancada']),false);
 });

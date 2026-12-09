@@ -21,3 +21,8 @@
 .as-dialog .choice{height:44px!important}
 .as-dialog .modal-footer button{min-height:44px}
 .as-reset{min-width:44px}
+/* Rodapé fixo no fim da área visível: a lista rola por baixo e Salvar nunca fica abaixo da dobra (a última chave ainda rola até acima dele). */
+.as-dialog{--as-pad:28px}
+.as-dialog .modal-footer{position:sticky;bottom:calc(var(--as-pad)*-1);z-index:2;background:inherit;margin:24px calc(var(--as-pad)*-1) calc(var(--as-pad)*-1);padding:16px var(--as-pad) var(--as-pad);flex-wrap:wrap}
+.as-unsaved{flex:1 1 100%;font-size:.75rem;color:#946113;margin:0 0 2px;text-align:right}
+@media(max-width:767px){.as-dialog{--as-pad:23px}}

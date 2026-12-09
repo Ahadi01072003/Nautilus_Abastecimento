@@ -41,9 +41,30 @@ const sw=page=>page.locator('[role=dialog][data-state=open] .as-list [role=switc
    if(w===1280){
     ok('perfil: mostra quantas pessoas seguem (Mantenedor)',/(\d+) pessoas? segue|seguem este padrão/.test(await page.locator('.as-followers').innerText()),await page.locator('.as-followers').innerText());
     ok('perfil: Salvar desligado sem mudança',await page.getByRole('button',{name:'Salvar',exact:true}).isDisabled());
-    await sw(page).first().click();ok('perfil: Salvar liga ao mudar uma chave',await page.getByRole('button',{name:'Salvar',exact:true}).isEnabled());
    }
-   await page.keyboard.press('Escape');await page.waitForSelector('[role=dialog][data-state=open]',{state:'detached'}).catch(()=>{});
+   // Rascunho: rodapé à vista no celular, Esc e toque fora não fecham, ligar e desligar a mesma chave não conta como mudança, só Cancelar fecha.
+   const dlg=page.locator('[role=dialog][data-state=open]'),save=page.getByRole('button',{name:'Salvar',exact:true}),isOpen=async()=>(await dlg.count())>0;
+   await dlg.evaluate(el=>{el.scrollTop=el.scrollHeight});await page.waitForTimeout(150);
+   const geo=await page.evaluate(()=>{const d=document.querySelector('[role=dialog][data-state=open]'),f=d.querySelector('.modal-footer').getBoundingClientRect(),sws=[...d.querySelectorAll('.as-list [role=switch]')],l=sws[sws.length-1].getBoundingClientRect();return {footTop:f.top,footBottom:f.bottom,lastBottom:l.bottom,vh:innerHeight}});
+   ok(`@${w} perfil: rodapé (Cancelar/Salvar) dentro da tela e sem cobrir a última chave`,geo.footBottom<=geo.vh+0.5&&geo.lastBottom<=geo.footTop+0.5,JSON.stringify(geo));
+   await dlg.evaluate(el=>{el.scrollTop=0});
+   await save.waitFor();
+   await page.screenshot({path:path.join(out,`perfil-${w}.png`)});
+   const first=sw(page).first(),was=await first.getAttribute('aria-checked');
+   await first.click();await first.click();
+   ok(`@${w} perfil: ligar e desligar a mesma chave deixa Salvar desligado`,(await first.getAttribute('aria-checked'))===was&&await save.isDisabled()&&!/alterado/.test(await page.locator('[role=dialog] [role=combobox]').first().innerText()));
+   await page.keyboard.press('Escape');await page.waitForTimeout(250);
+   ok(`@${w} perfil: sem rascunho o Esc fecha`,!(await isOpen()));
+   await page.getByRole('button',{name:'Notificações por perfil',exact:true}).click();await page.waitForSelector('[role=dialog][data-state=open] .as-list [role=switch]');await page.waitForTimeout(300);
+   await sw(page).first().click();
+   ok(`@${w} perfil: mudar uma chave liga Salvar`,await save.isEnabled());
+   await page.keyboard.press('Escape');await page.waitForTimeout(300);
+   ok(`@${w} perfil: com rascunho, Esc não fecha`,await isOpen());
+   await page.mouse.click(4,4);await page.waitForTimeout(300);
+   ok(`@${w} perfil: com rascunho, toque fora não fecha`,await isOpen());
+   ok(`@${w} perfil: rascunho mantido após Esc e toque fora`,await save.isEnabled());
+   await page.getByRole('button',{name:'Cancelar',exact:true}).click();await page.waitForTimeout(300);
+   ok(`@${w} perfil: Cancelar fecha com rascunho`,!(await isOpen()));
    // Diálogo do usuário (no padrão e personalizado) em 390 e 1280
    for(const [who,key] of [[carla,'padrao'],[paulo,'personalizado']]){
     await page.getByRole('button',{name:`Editar usuário ${who}`}).click();await page.waitForSelector('.as-field');await page.waitForTimeout(300);

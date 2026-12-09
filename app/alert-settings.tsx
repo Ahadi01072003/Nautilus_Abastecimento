@@ -6,7 +6,7 @@ import {toast} from 'sonner';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
 import {Choice,Badge,Toggle,load,post} from './kit';
-import {ALERT_TYPES,ALERT_ORDER,MODULE_LABEL,visibleTypes,withType,effectiveTypes,type AlertType,type AlertModule} from '@/lib/alert-types';
+import {ALERT_TYPES,ALERT_ORDER,MODULE_LABEL,visibleTypes,withType,effectiveTypes,sameTypes,type AlertType,type AlertModule} from '@/lib/alert-types';
 import type {Profile} from '@/lib/access';
 import './alert-settings.css';
 
@@ -51,14 +51,17 @@ export function ProfileDefaultsDialog({open,onClose,onSaved}:{open:boolean,onClo
  const current=data?(drafts[profile]??effectiveTypes(data.defaults[profile]||[],[])):[];
  const marked=new Set(current),dirty=Object.keys(drafts);
  const n=data?.followers[profile]??0;
- const toggle=(t:AlertType,on:boolean)=>setDrafts(d=>({...d,[profile]:withType(current,t,on)}));
+ // Voltar a ficar igual ao padrão gravado descarta o rascunho do perfil (não fica "alterado" nem liga o Salvar sem mudança).
+ const toggle=(t:AlertType,on:boolean)=>{const next=withType(current,t,on),saved=effectiveTypes(data?.defaults[profile]||[],[]);setDrafts(d=>{const x={...d};if(sameTypes(next,saved))delete x[profile];else x[profile]=next;return x})};
  async function save(){
   setSaving(true);setError('');
   try{for(const p of dirty){await post('alerts/profile-defaults',{profile:p,types:drafts[p]});setData(d=>d&&{...d,defaults:{...d.defaults,[p]:drafts[p]}});setDrafts(d=>{const x={...d};delete x[p];return x})}
    toast.success(dirty.length>1?'Padrões salvos.':'Padrão salvo.');onSaved?.();onClose();
   }catch(e){setError(e instanceof Error?e.message:'Não foi possível salvar.');onSaved?.()}finally{setSaving(false)}
  }
- return <Dialog open={open} onOpenChange={v=>{if(!saving&&!v)onClose()}}><DialogContent className="n-dialog as-dialog"><DialogHeader><div className="modal-eyebrow"><Bell size={16}/> NOTIFICAÇÕES</div><DialogTitle>Notificações por perfil</DialogTitle><DialogDescription>O padrão vale para quem não foi personalizado no cadastro do usuário. Cada pessoa só recebe o que o perfil e os acessos dela permitem abrir.</DialogDescription></DialogHeader>
+ // Com rascunho, tocar fora, Esc e o X não fecham (no celular é fácil perder as chaves de vários perfis); só Cancelar descarta.
+ const keep=(e:Event)=>{if(dirty.length)e.preventDefault()};
+ return <Dialog open={open} onOpenChange={v=>{if(!saving&&!v&&!dirty.length)onClose()}}><DialogContent className="n-dialog as-dialog" showCloseButton={!dirty.length} onEscapeKeyDown={keep} onInteractOutside={keep}><DialogHeader><div className="modal-eyebrow"><Bell size={16}/> NOTIFICAÇÕES</div><DialogTitle>Notificações por perfil</DialogTitle><DialogDescription>O padrão vale para quem não foi personalizado no cadastro do usuário. Cada pessoa só recebe o que o perfil e os acessos dela permitem abrir.</DialogDescription></DialogHeader>
   {!data&&!error&&<div className="as-loading"><LoaderCircle className="animate-spin" size={18}/> Carregando…</div>}
   {data&&<div className="as-body">
    <div className="n-field"><label>Perfil</label><Choice value={profile} onChange={v=>setProfile(v as Profile)} label="Perfil" options={Object.entries(PROFILE_LABEL).map(([value,label])=>({value,label:label+(drafts[value]?' (alterado)':'')}))}/></div>
@@ -66,6 +69,6 @@ export function ProfileDefaultsDialog({open,onClose,onSaved}:{open:boolean,onClo
    <div className="as-list"><Switches shown={ALERT_ORDER} marked={marked} onToggle={toggle}/></div>
   </div>}
   {error&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{error}</div>}
-  <div className="modal-footer"><Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="button" className="primary-action" onClick={()=>void save()} disabled={saving||!data||!dirty.length}>{saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:'Salvar'}</Button></div>
+  <div className="modal-footer">{dirty.length>0&&<small className="as-unsaved" role="status">Alterações não salvas. Cancelar descarta.</small>}<Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="button" className="primary-action" onClick={()=>void save()} disabled={saving||!data||!dirty.length}>{saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:'Salvar'}</Button></div>
  </DialogContent></Dialog>;
 }
