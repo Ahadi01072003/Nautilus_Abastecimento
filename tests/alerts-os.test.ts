@@ -21,6 +21,7 @@ const ops=(path:string,b:Row,who:Member=operator)=>operationMutate('ops/'+path,{
 const alertsOf=(type:string)=>db.all<Row>('SELECT * FROM alerts WHERE type=? ORDER BY created_at',type);
 const receipts=async(alertId:string)=>(await db.all<{member_id:string}>('SELECT member_id FROM alert_receipts WHERE alert_id=?',alertId)).map(r=>r.member_id);
 const withCaps=async(who:Member,caps:string[],profile:string)=>{await db.run('UPDATE members SET capabilities=?::text[] WHERE id=?',caps,who.id);return {...who,profile,capabilities:caps} as Member;};
+const ddmm=(d:number)=>`${String(d).padStart(2,'0')}/02`;
 
 before(async()=>{
  ctx=await freshDatabase();db=ctx.database;await seedOperation(db);
@@ -42,12 +43,16 @@ before(async()=>{
 after(async()=>{await ctx.drop();});
 
 let day=1;
-async function launch(launchKey=key()){
+// `hourStart`: início com hora (como grava o Comercial); sem ele, o planejamento por dia.
+async function launch(launchKey=key(),hourStart?:string){
  const d=day++;
  const {id}=await planningMutate('planning/create',{activityTypeId:flow},planner) as {id:string};
  const p=(await planDetail(planner,id)).plan;
  await planningMutate('planning/save',{id,version:p.version,orgId:org,locationId:loc,plannedStart:at(d,7),plannedEnd:at(d,18),steps:p.steps.map((s:Row)=>({key:s.step_key,included:true,plannedStart:at(d,8),plannedEnd:at(d,10),needs:[],equipmentIds:[],operatorIds:[]}))},planner);
  const v=(await planDetail(planner,id)).plan.version;
+ if(hourStart){// Como o Comercial: plano e etapas com hora (o planejamento por dia grava 00h).
+ await db.run('UPDATE plans SET planned_start=?,planned_end=? WHERE id=?',hourStart,at(d,18),id);
+ await db.run('UPDATE plan_steps SET planned_start=?,planned_end=? WHERE plan_id=? AND included=1',hourStart,at(d,18),id);}
  const r=await planningMutate('planning/launch',{id,version:v,launchKey},planner) as {workOrderId:string;number:number};
  return {...r,plan:id,start:at(d,7)};
 }
@@ -58,7 +63,7 @@ test('OS lançada avisa o Operador da organização e não o Planejador que lan�
  assert.equal(rest.length,0);
  assert.equal(a.dedupe_key,'os_lancada:'+workOrderId);
  assert.equal(a.title,`OS ${String(number).padStart(6,'0')} lançada`);
- assert.match(a.detail,/^Movimentação · OPS · início 01\/02 \d\d:\d\d$/);
+ assert.equal(a.detail,`Movimentação · OPS · início ${ddmm(1)}`);
  assert.equal(a.org_id,org);assert.equal(a.actor_id,planner.id);
  const who=await receipts(a.id);
  assert.ok(who.includes(operator.id),'Operador sem escopo recebe');
@@ -67,6 +72,13 @@ test('OS lançada avisa o Operador da organização e não o Planejador que lan�
  const mine=(await listAlerts(operator)).items.find(i=>i.id===a.id)!;
  assert.deepEqual(mine.link,{view:'op-os',os:workOrderId});
  assert.ok(!(await listAlerts(operatorB)).items.some(i=>i.id===a.id));
+});
+
+test('OS com início por hora mostra dd/mm HH:mm',async()=>{
+ const d=day;
+ const {workOrderId}=await launch(key(),at(d,8));
+ const [a]=await db.all<Row>("SELECT * FROM alerts WHERE type='os_lancada' AND refs->>'os'=?",workOrderId);
+ assert.equal(a.detail,`Movimentação · OPS · início ${ddmm(d)} 08:00`);
 });
 
 test('lançar de novo (mesma chave de lançamento) não duplica',async()=>{
