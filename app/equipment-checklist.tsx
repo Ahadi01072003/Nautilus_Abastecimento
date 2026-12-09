@@ -27,11 +27,11 @@ const PERIODS=[['7','7 dias'],['30','30 dias'],['90','90 dias']];
 const NO_FILTERS={equipment:'',macro:'',periodo:'30',nc:false};
 const MINE=10,PAGE=50;
 
-const macroText=(m:string|null|undefined)=>m&&m in MACRO_LABEL?MACRO_LABEL[m as MacroType]:'Sem tipo macro';
+export const macroText=(m:string|null|undefined)=>m&&m in MACRO_LABEL?MACRO_LABEL[m as MacroType]:'Sem tipo macro';
 const hoursText=(h:number|null|undefined)=>h==null?'—':`${fmtHours(h)} h`;
 const SHORT=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 /** Data e hora curtas (dd/mm hh:mm) no horário de São Paulo, como nas mensagens de horímetro do servidor. */
-function shortWhen(iso:string){
+export function shortWhen(iso:string){
  const p=Object.fromEntries(SHORT.formatToParts(new Date(iso)).map(x=>[x.type,x.value]));
  return `${p.day}/${p.month} ${p.hour}:${p.minute}`;
 }
@@ -286,7 +286,8 @@ function Questions({detail,onCompleted,onAnother,onClose}:{detail:R,onCompleted:
 
 /* ───────────── Detalhe ───────────── */
 
-function ChecklistDetail({id,onClose,onContinue}:{id:string,onClose:()=>void,onContinue?:(id:string)=>void}){
+/** Também aberto pelo registro da corretiva ("Ver checklist"), por cima dele. */
+export function ChecklistDetail({id,onClose,onContinue}:{id:string,onClose:()=>void,onContinue?:(id:string)=>void}){
  const [d,setD]=useState<R|null>(null),[error,setError]=useState('');
  useEffect(()=>{load<R>('maint/checklist?id='+encodeURIComponent(id)).then(setD,e=>setError(failure(e)))},[id]);
  const inst=d?.instance,draft=inst&&inst.status!=='concluido';

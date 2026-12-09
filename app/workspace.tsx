@@ -33,6 +33,7 @@ import RecoveryRequests from './finance-requests';
 import FinanceConfig from './finance-config';
 import {PreventivePanel,MaintenanceCriteria,Correctives,Readings} from './maintenance';
 import {EquipmentChecklists} from './equipment-checklist';
+import {OpenNonconformities} from './nc-open';
 import Central from './central';
 import CommercialClients from './commercial-clients';
 import CommercialBookings from './commercial-bookings';
@@ -127,6 +128,7 @@ export default function Workspace({identity}:{identity:Identity}){
  {view==='man-painel'&&<PreventivePanel refreshKey={registryTick}/>}
  {view==='man-criterios'&&<MaintenanceCriteria refreshKey={registryTick}/>}
  {view==='man-checklists'&&<EquipmentChecklists refreshKey={registryTick} mode="manutencao"/>}
+ {view==='man-ncs'&&<OpenNonconformities refreshKey={registryTick}/>}
  {view==='man-corretivas'&&<Correctives refreshKey={registryTick}/>}
  {view==='man-leituras'&&<Readings refreshKey={registryTick}/>}
  {view==='op-registro'&&<RealizedActivities refreshKey={registryTick} openOrder={openOrder}/>}
