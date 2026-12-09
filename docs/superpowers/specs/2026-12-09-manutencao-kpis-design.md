@@ -1,6 +1,6 @@
 # Manutenção · Entrega 2: tela de indicadores (KPIs) da frota
 
-Status: rascunho para aprovação do usuário (09/12/2026). Passou pela revisão do construtor (Bruno) e da engenheira de confiabilidade (Rita) em 09/12; os achados estão incorporados.
+Status: aprovado pelo usuário em 09/12/2026. Passou pela revisão do construtor (Bruno) e da engenheira de confiabilidade (Rita) em 09/12; os achados estão incorporados.
 Mockup aprovado no visual claro: https://claude.ai/artifact/W9337GbwoYiTgKfg3rW3Hg (fonte em `/mnt/project-files/manutencao-kpis/mockup/`).
 Inspirações do usuário: `/mnt/project-files/manutencao-kpis/inspiracoes/` (EquipFlow e Spectra).
 
@@ -170,6 +170,7 @@ O mockup mostra a disposição. Na ordem:
 - **Identidade:** o Sonar claro do sistema (`app/globals.css`): fundo papel, cartões claros, títulos em Archivo expandida, números em JetBrains Mono. O cartão de destaque é escuro (abismo), com detalhes em verde-limão, e o pico ou o primeiro do ranking ficam em laranja.
 - **Ilustrações:** desenhadas em SVG no próprio código, uma por tipo macro e uma para "Outros". O mockup traz as 6.
   - PEMT é a plataforma tesoura e PTA é a articulada ou telescópica, como na simulação.
+  - A ilustração é do **tipo macro**, não do tipo de equipamento. Um tipo de equipamento novo herda a ilustração do tipo macro escolhido no cadastro, sem trabalho a mais. Tipo sem tipo macro aparece em "Outros", com a ilustração genérica. Um sétimo tipo macro exigiria mudar o código, porque a lista é fixa desde a Entrega 1.
 - **Gráficos:** feitos à mão em SVG e CSS, sem biblioteca nova, como os gráficos que o sistema já tem.
 - **Animação:**
   - os cartões sobem e aparecem em sequência;
