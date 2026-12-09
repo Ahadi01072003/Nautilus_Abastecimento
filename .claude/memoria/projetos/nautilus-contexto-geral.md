@@ -9,9 +9,7 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
   - Next.js 16.3 e React 19, em TypeScript;
   - postgres.js sobre Postgres/Supabase, com um schema por ambiente;
   - deploy na Vercel.
-- **Repositórios:**
-  - `Ahadi01072003/Nautilus_Abastecimento`: o app;
-  - `Ahadi01072003/Nautilus`: repositório irmão.
+- **Repositório:** `Ahadi01072003/Nautilus_Abastecimento` guarda tudo: app, desenhos, planos, memória e migrações. É o único que o projeto usa. O repositório `Ahadi01072003/Nautilus` não foi usado neste trabalho.
 
 ## 2. Regras permanentes do usuário
 - **Conversa e decisões:**
