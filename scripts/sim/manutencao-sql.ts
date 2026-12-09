@@ -113,12 +113,12 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
   +sim.types.filter(t=>t.id).map(t=>`INSERT INTO equipment_types(id,name,description,active,macro_type,hourly_cents,created_at,updated_at)\nSELECT ${[t.id,t.name].map(lit).join(',')},'',1,${lit(t.macro)},${t.hourlyCents},${lit(sim.startIso)},${lit(sim.startIso)}\nWHERE NOT EXISTS (SELECT 1 FROM equipment_types WHERE lower(name) = lower(${q(t.name)}));\n`).join('')
   +`UPDATE equipment_types t SET macro_type = v.macro, updated_at = ${NOW_ISO}\nFROM (VALUES ${sim.types.map(t=>`(${lit(t.name)},${lit(t.macro)})`).join(',')}) v(name, macro)\nWHERE lower(t.name) = lower(v.name) AND t.macro_type IS NULL;\n`
   +`UPDATE equipment_types t SET hourly_cents = v.cents, updated_at = ${NOW_ISO}\nFROM (VALUES ${sim.types.map(t=>`(${lit(t.name)},${t.hourlyCents})`).join(',')}) v(name, cents)\nWHERE lower(t.name) = lower(v.name) AND t.hourly_cents IS NULL;\n`
-  +'\n-- Modelos pré-uso por tipo macro (versão 1, itens do Anexo A), ligados a cada tipo do macro. O autor é o primeiro gestor ativo.\n'
+  +'\n-- Modelos pré-uso por tipo macro (versão 1, itens do Anexo A, opcionais: o pré-uso do equipamento é preenchido fora da OS), ligados a cada tipo do macro. O autor é o primeiro gestor ativo.\n'
   +sim.templates.map(t=>`DO $$\nDECLARE author record;\nBEGIN\n  SELECT id, name INTO author FROM members WHERE profile = 'manager' AND active = 1 ORDER BY created_at, id LIMIT 1;\n`
    +`  IF NOT EXISTS (SELECT 1 FROM checklist_templates WHERE code = ${q(t.code)}) THEN\n`
    +`    INSERT INTO checklist_templates(id,code,active,current_version,created_at,created_by,updated_at) VALUES (${lit(t.id)},${lit(t.code)},1,1,${lit(sim.startIso)},author.id,${lit(sim.startIso)});\n`
    +`    INSERT INTO checklist_versions(id,template_id,version,title,description,instructions,moment,mandatory,general_use,notes,created_at,created_by,created_by_name)\n`
-   +`      VALUES (${lit(t.versionId)},${lit(t.id)},1,${lit(t.title)},'',${lit(t.instructions)},'pre_uso',1,0,'',${lit(sim.startIso)},author.id,author.name);\n`
+   +`      VALUES (${lit(t.versionId)},${lit(t.id)},1,${lit(t.title)},'',${lit(t.instructions)},'pre_uso',0,0,'',${lit(sim.startIso)},author.id,author.name);\n`
    +`    INSERT INTO checklist_questions(id,version_id,position,text,required,critical,target,allow_na,note_on,evidence_on) VALUES\n`
    +t.questions.map(x=>`      (${[lit(x.id),lit(t.versionId),x.position,lit(x.text),1,x.critical?1:0,"'equipamento'",x.critical?0:1,"'{NC}'","'{}'"].join(',')})`).join(',\n')+';\n'
    +`    INSERT INTO checklist_links(id,version_id,equipment_type_id) SELECT ${q(t.versionId+'-')} || ty.id, ${lit(t.versionId)}, ty.id FROM equipment_types ty WHERE ty.macro_type = ${lit(t.macro)};\n`

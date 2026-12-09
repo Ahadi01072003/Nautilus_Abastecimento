@@ -9,6 +9,7 @@ import {buildSimulation,parseSkipReal,REAL_TESTE,MACROS} from '../scripts/sim/ma
 import {toSql} from '../scripts/sim/manutencao-sql';
 import {maintenancePanel,maintenanceRecords,maintenanceMutate} from '../lib/maintenance';
 import {equipmentChecklists,openNcGroups} from '../lib/equipment-checklist';
+import {createRequirements,type Plan} from '../lib/planning';
 import {MACRO_TYPES} from '../lib/maintenance-macro';
 import type {Member} from '../lib/permissions';
 import {setTestDatabase,type Database,type Row} from '../lib/db';
@@ -274,6 +275,37 @@ test('SQL: aplica num banco novo com o espelho do teste, passa pelas travas e as
  assert.equal(groups.groups.length,openGroups().size);
  assert.deepEqual(await db.all("SELECT action,count(*)::int n FROM checklist_nc_closures WHERE id LIKE 'sim-%' GROUP BY action ORDER BY action"),
   ['corretiva','sem_acao'].map(action=>({action,n:sim.closures.filter(c=>c.action===action).length})));
+});
+
+test('SQL: modelos pré-uso da simulação são opcionais (mandatory=0)',async()=>{
+ const rows=await db.all("SELECT v.id,v.mandatory FROM checklist_versions v JOIN checklist_templates t ON t.id=v.template_id WHERE t.code LIKE 'PRE-%'");
+ assert.equal(rows.length,6);
+ assert.deepEqual(rows.filter(r=>r.mandatory!==0),[]);
+});
+
+test('SQL: OS nova com equipamento real do macro não ganha checklist obrigatório',async()=>{
+ const real=(await db.first<{id:string}>(`SELECT e.id FROM equipment e JOIN equipment_types t ON t.id=e.type_id WHERE e.id NOT LIKE 'sim-%' AND t.macro_type IS NOT NULL ORDER BY e.tag LIMIT 1`))!;
+ const undo=new Error('desfazer');
+ await assert.rejects(db.tx(async tx=>{
+  const now=new Date().toISOString();
+  await tx.run('SET LOCAL session_replication_role = replica');// a OS é só um suporte da exigência: sem plano nem fluxo reais
+  await tx.run("INSERT INTO requester_orgs(id,name,acronym,category,color,active,created_at,updated_at) VALUES('t-org','Org teste','TST','interna','#112233',1,?,?)",now,now);
+  await tx.run("INSERT INTO activity_types(id,code,name,active,current_version,created_at,created_by,updated_at) VALUES('t-act','TST','Atividade teste',1,1,?,?,?)",now,manager.id,now);
+  await tx.run("INSERT INTO work_orders(id,status,current_plan_id,original_plan_id,activity_type_id,org_id,planned_start,planned_end,launched_at,launched_by,launched_by_name) VALUES('t-wo','programada','t-plan','t-plan','t-act','t-org',?,?,?,?,?)",now,now,now,manager.id,manager.name);
+  const plan={id:'t-plan',activity_type_id:'t-act',steps:[{included:true,equipment_ids:[real.id]}]} as unknown as Plan;
+  assert.ok(await createRequirements(tx,'t-wo',plan)>=1);
+  const reqs=await tx.all("SELECT r.mandatory FROM checklist_requirements r JOIN checklist_versions v ON v.id=r.version_id JOIN checklist_templates t ON t.id=v.template_id WHERE r.work_order_id='t-wo' AND t.code LIKE 'PRE-%'");
+  assert.ok(reqs.length>=1,'o equipamento real deveria receber a exigência opcional do modelo do macro');
+  assert.deepEqual(reqs.filter(r=>r.mandatory!==0),[]);
+  throw undo;
+ }),(e:Error)=>e===undo);
+});
+
+test('SQL: corretiva aberta e impedimento aberto só em equipamento SIM-',async()=>{
+ assert.equal(await count("SELECT count(*)::int n FROM equipment_impediments WHERE released_at IS NULL AND equipment_id NOT LIKE 'sim-%'"),0);
+ assert.equal(await count("SELECT count(*)::int n FROM maintenance_records WHERE kind='corretiva' AND status='em_andamento' AND equipment_id NOT LIKE 'sim-%'"),0);
+ const open=await count("SELECT count(*)::int n FROM maintenance_records WHERE kind='corretiva' AND status='em_andamento'");
+ assert.ok(open>=2&&open<=3,`${open} corretivas abertas`);
 });
 
 test('SQL: segunda aplicação é recusada com a mensagem',async()=>{

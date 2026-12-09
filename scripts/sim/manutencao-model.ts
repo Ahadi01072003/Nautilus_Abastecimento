@@ -293,7 +293,8 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[],skip?:st
  // 2 ou 3 corretivas abertas hoje, em macros diferentes; e uma parada dupla (duas NC críticas no mesmo checklist).
  const rOpen=R('abertas');
  const openMacros=shuffle(rOpen,MACRO_TYPES).slice(0,rOpen()<0.5?2:3);
- for(const m of openMacros)pick(rOpen,fleet.filter(e=>e.macro===m&&!e.lowUse)).openCorrective=true;
+ // Só em equipamento SIM-: o impedimento aberto travaria reservas e etapas de equipamento real no ambiente compartilhado.
+ for(const m of openMacros)pick(rOpen,fleet.filter(e=>e.macro===m&&!e.lowUse&&!e.real)).openCorrective=true;
  const doubleNc=pick(R('dupla'),fleet.filter(e=>e.profile==='problematico'&&!e.openCorrective&&!e.lowUse));
 
  // Dias de calendário e cortes do histórico.
