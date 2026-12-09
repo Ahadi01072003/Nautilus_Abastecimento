@@ -1094,11 +1094,32 @@ body{font-family:var(--f-body)}
 .eqc-reload{margin:0;align-items:center;flex-wrap:wrap}
 .eqc-reload>span{flex:1 1 220px}
 .eqc-reload .text-action{background:none;border:0;padding:0}
+/* Lista no tablet (menu lateral aberto): colunas mais estreitas e texto que quebra; até 1279 px "Preenchido por" vai
+   para baixo da data (eqc-tab) e, até 900 px, a data e o horímetro vão para baixo da TAG (eqc-narrow). C / NC / N/A e
+   Situação ficam à vista sem rolar a tabela. */
+.eqc-table th,.eqc-table [data-slot=table-cell]{padding-left:10px;padding-right:10px}
+.eqc-table [data-slot=table-cell]{white-space:normal;vertical-align:top}
+.eqc-table [data-slot=table-cell]:is(.eqc-when,.eqc-num),.eqc-table .eqc-c-eq .tag-label{white-space:nowrap}
+.eqc-table .eqc-when small{white-space:normal}
+.eqc-table .eqc-tab,.eqc-table .eqc-narrow{display:none}
+@media (max-width:1279px){
+ .eqc-table .eqc-c-who{display:none}
+ .eqc-table small.eqc-tab{display:block}
+}
+@media (max-width:900px){
+ .eqc-table th,.eqc-table [data-slot=table-cell]{padding-left:8px;padding-right:8px}
+ .eqc-table .eqc-c-when,.eqc-table .eqc-c-hour{display:none}
+ .eqc-table small.eqc-narrow{display:block}
+ .eqc-table span.eqc-narrow{display:inline;white-space:nowrap}
+}
 @media (max-width:759px){
  .eqc-table{display:none}
  .eqc-cards{display:grid}
+ /* Filtros: as duas escolhas de texto longo (TAG e tipo macro) na linha inteira, sem cortar o texto; o período e
+    "Com não conformidade" lado a lado. */
  .eqc .filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:12px}
  .eqc .filters>.choice{width:100%;min-width:0;max-width:none;height:44px!important}
+ .eqc .filters>.choice:nth-child(-n+2){grid-column:1/-1}
  .eqc-toggle{height:auto;min-height:44px;justify-content:center;white-space:normal}
  .eqc-clear{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
  .eqc-total{grid-column:1/-1;margin-left:0}
@@ -1208,6 +1229,8 @@ body{font-family:var(--f-body)}
  /* Filtros em grade (2 colunas a partir de 390 px) com toque de 44 px; ações das linhas e dos registros com 44 px. */
  .nco .filters,.mtc .mt-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:12px}
  .nco .filters>.choice,.mtc .mt-filters>.choice{width:100%;min-width:0;max-width:none;height:44px!important}
+ /* Não conformidades: as duas escolhas (tipo macro e TAG) na linha inteira, sem cortar "Todos os tipos macro". */
+ .nco .filters>.choice{grid-column:1/-1}
  .nco-clear{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
  .nco-total{grid-column:1/-1;margin-left:0}
  .nco-list>li{grid-template-columns:minmax(0,1fr);padding:14px 16px}
@@ -1248,4 +1271,14 @@ body{font-family:var(--f-body)}
  .mtc-touch [data-slot=switch]{box-sizing:content-box;padding:13px 6px;margin:-13px -6px;background-clip:content-box}
  .mtc-touch [data-slot=switch]:not(:focus-visible){box-shadow:none}
  :is(.mtc-touch,.mtc-record)>[data-slot=dialog-close]{display:grid;place-items:center;min-width:44px;min-height:44px;top:6px;right:6px}
+}
+/* Cadastros › Tipos de equipamento (tipo macro e valor/hora): no tablet com o menu lateral aberto, colunas mais
+   estreitas e, até 900 px, o valor/hora embaixo do tipo macro e a descrição só no Editar. Equipamentos, Situação e o
+   Editar ficam à vista sem rolar a tabela. */
+.types-table .ty-narrow{display:none}
+@media (max-width:1279px){.types-table th,.types-table [data-slot=table-cell]{padding-left:10px;padding-right:10px}}
+@media (max-width:900px){
+ .types-table th,.types-table [data-slot=table-cell]{padding-left:8px;padding-right:8px}
+ .types-table .ty-c-hourly,.types-table .ty-c-desc{display:none}
+ .types-table small.ty-narrow{display:block;white-space:nowrap;font-variant-numeric:tabular-nums}
 }

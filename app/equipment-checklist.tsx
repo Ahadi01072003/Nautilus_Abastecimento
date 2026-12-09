@@ -60,18 +60,20 @@ function Flags({r,dash=true}:{r:R,dash?:boolean}){
   r.correctives>0&&<Badge key="c" tone="info"><Wrench size={11}/> {r.correctives} corretiva{r.correctives>1?'s':''}</Badge>].filter(Boolean);
  return items.length?<span className="status-cell">{items}</span>:dash?<span className="eqc-dash">—</span>:null;
 }
-/** Linhas da lista: tabela no tablet e no computador, cartões no celular. Tocar abre o detalhe (ou continua o rascunho). */
+/** Linhas da lista: tabela no tablet e no computador, cartões no celular. Tocar abre o detalhe (ou continua o rascunho).
+ * No tablet (menu lateral aberto), "Preenchido por" vai para baixo da data e, até 900 px, a data e o horímetro vão para
+ * baixo da TAG (eqc-tab, eqc-narrow): C / NC / N/A e Situação ficam à vista sem rolar a tabela. */
 function Rows({rows,onOpen}:{rows:R[],onOpen:(r:R)=>void}){
  const when=(r:R)=>fmt(r.completedAt||r.createdAt),who=(r:R)=>r.completedBy||r.createdBy;
  return <>
-  <div className="table-scroll eqc-table"><Table><TableHeader><TableRow><TableHead>Data</TableHead><TableHead>Equipamento</TableHead><TableHead className="text-right">Horímetro</TableHead><TableHead>C / NC / N/A</TableHead><TableHead>Situação</TableHead><TableHead>Preenchido por</TableHead></TableRow></TableHeader>
+  <div className="table-scroll eqc-table"><Table><TableHeader><TableRow><TableHead className="eqc-c-when">Data</TableHead><TableHead>Equipamento</TableHead><TableHead className="text-right eqc-c-hour">Horímetro</TableHead><TableHead>C / NC / N/A</TableHead><TableHead>Situação</TableHead><TableHead className="eqc-c-who">Preenchido por</TableHead></TableRow></TableHeader>
    <TableBody>{rows.map(r=><TableRow key={r.id} className="clickable" onClick={()=>onOpen(r)}>
-    <TableCell className="eqc-when">{when(r)}</TableCell>
-    <TableCell><button type="button" className="tag-label" onClick={e=>{e.stopPropagation();onOpen(r)}}>{r.tag}</button><small>{macroText(r.macro)}</small></TableCell>
-    <TableCell className="eqc-num">{hoursText(r.hourmeter)}</TableCell>
+    <TableCell className="eqc-when eqc-c-when">{when(r)}<small className="eqc-tab">{who(r)}</small></TableCell>
+    <TableCell className="eqc-c-eq"><button type="button" className="tag-label" onClick={e=>{e.stopPropagation();onOpen(r)}}>{r.tag}</button><small>{macroText(r.macro)}<span className="eqc-narrow"> · {hoursText(r.hourmeter)}</span></small><small className="eqc-narrow">{when(r)} · {who(r)}</small></TableCell>
+    <TableCell className="eqc-num eqc-c-hour">{hoursText(r.hourmeter)}</TableCell>
     <TableCell><Counts r={r}/></TableCell>
     <TableCell><Flags r={r}/></TableCell>
-    <TableCell>{who(r)}</TableCell>
+    <TableCell className="eqc-c-who">{who(r)}</TableCell>
    </TableRow>)}</TableBody></Table></div>
   <ul className="eqc-cards">{rows.map(r=><li key={r.id}><button type="button" onClick={()=>onOpen(r)}>
    <span className="eqc-card-top"><b className="tag-label">{r.tag}</b><span>{when(r)}</span></span>
@@ -136,7 +138,7 @@ export function EquipmentChecklists({refreshKey,mode}:{refreshKey:number,mode:Mo
    </section>
   </>}
   {fill&&<ChecklistFill key={fill.n} instanceId={fill.id} operationKey={fill.key} equipment={data.equipment as R[]} onStarted={id=>setFill(x=>x&&{...x,id})}
-   onChanged={()=>void refresh()} onAnother={start} onClose={()=>setFill(null)}/>}
+   onChanged={()=>void refresh()} onAnother={start} onClose={()=>{setFill(null);void refresh()}}/>}
   {detail&&<ChecklistDetail id={detail} onClose={()=>setDetail(null)} onContinue={canFill?id=>{setDetail(null);open(id)}:undefined}/>}
  </div>;
 }
@@ -229,9 +231,11 @@ function Questions({detail,onCompleted,onAnother,onClose}:{detail:R,onCompleted:
   setSaving(s=>({...s,[q.id]:(s[q.id]||0)+1}));
   const run=async()=>{
    try{
+    // O aviso da NC crítica aparece quando a resposta muda; salvar só a observação de novo não repete o aviso.
+    const changed=confirmed.current[q.id]?.answer!==answer;
     const r=await post('maint/checklist/answer',{instanceId,questionId:q.id,answer,note});
     confirmed.current={...confirmed.current,[q.id]:{answer,note}};
-    if(r.message&&r.message!=='Resposta salva.')toast.warning(r.message,{duration:12000});
+    if(changed&&r.message&&r.message!=='Resposta salva.')toast.warning(r.message,{duration:12000});
    }catch(e){
     if(seq.current[q.id]===n){
      const back=confirmed.current[q.id];
