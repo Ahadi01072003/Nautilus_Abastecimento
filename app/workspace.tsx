@@ -31,6 +31,7 @@ import ExportCenter from './export-center';
 import {Rates,RecoverablePanel} from './finance';
 import RecoveryRequests from './finance-requests';
 import FinanceConfig from './finance-config';
+import MaintenanceKpis from './maintenance-kpis';
 import {PreventivePanel,MaintenanceCriteria,Correctives,Readings} from './maintenance';
 import {EquipmentChecklists} from './equipment-checklist';
 import {OpenNonconformities} from './nc-open';
@@ -125,6 +126,7 @@ export default function Workspace({identity}:{identity:Identity}){
  {['plan-atividade','plan-os'].includes(view)&&<Planning view={view} planId={planId} openPlan={openPlan} navigate={navigate} openOrder={openOrder} refreshKey={registryTick}/>}
  {view==='op-painel'&&<OpsBoard onOpen={openOrder} refreshKey={registryTick}/>}
  {view==='painel'&&<Central refreshKey={registryTick} onGo={(v,os)=>{if(os)openOrder(os);else navigate(v)}}/>}
+ {view==='man-kpis'&&<MaintenanceKpis refreshKey={registryTick} onGo={navigate}/>}
  {view==='man-painel'&&<PreventivePanel refreshKey={registryTick}/>}
  {view==='man-criterios'&&<MaintenanceCriteria refreshKey={registryTick}/>}
  {view==='man-checklists'&&<EquipmentChecklists refreshKey={registryTick} mode="manutencao"/>}

@@ -10,6 +10,7 @@ import {financeConfig,financeRequestsMutate,requestDetail,requestList} from '@/l
 import {uploadAttachment,downloadAttachment,readAttachmentBody} from '@/lib/finance-files';
 import {centralState} from '@/lib/central';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
+import {maintenanceKpis,maintenanceKpisEquipment} from '@/lib/maintenance-kpis';
 import {equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '@/lib/equipment-checklist';
 import {planningState,planningMutate,planDetail,availability,ordersList,ordersRefs,ordersSteps,ordersResources} from '@/lib/planning';
 import {conditionState,conditionMutate} from '@/lib/condition';
@@ -71,6 +72,8 @@ export async function GET(req:Request){try{
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}
+ if(path==='maint/kpis'){await rateLimit(member.id,'read');return json(await maintenanceKpis(member,url));}
+ if(path==='maint/kpis/equipment'){await rateLimit(member.id,'read');return json(await maintenanceKpisEquipment(member,url));}
  if(path==='maint/panel'){await rateLimit(member.id,'read');return json(await maintenancePanel(member,url));}
  if(path==='maint/criteria'){await rateLimit(member.id,'read');return json(await maintenanceCriteria(member));}
  if(path==='maint/record'){await rateLimit(member.id,'read');return json(await maintenanceRecord(member,url.searchParams.get('id')||''));}

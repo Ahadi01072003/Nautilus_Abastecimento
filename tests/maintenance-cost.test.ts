@@ -3,6 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {exclusiveHours,lostCents} from '../lib/maintenance-cost';
+import {DEFAULT_JORNADA} from '../lib/maintenance-jornada';
 
 const at=(hhmm:string)=>`2026-12-01T${hhmm}:00.000Z`;
 const own={id:'b',start:at('10:00'),end:at('14:00')};
@@ -54,4 +55,13 @@ test('paradas já congeladas sobrepostas entre si contam uma vez',()=>{
 test('parada própria aberta conta até agora, arredondada em 2 casas',()=>{
  assert.equal(exclusiveHours({id:'b',start:at('10:00'),end:null},[],'2026-12-01T11:20:00.000Z'),1.33);
  assert.equal(exclusiveHours({id:'b',start:at('10:00'),end:null},[],at('09:00')),0,'início no futuro não dá horas negativas');
+});
+
+const fri18={id:'x',start:'2026-12-04T21:00:00.000Z',end:'2026-12-07T13:00:00.000Z'};
+test('com jornada: sexta 18h → segunda 10h = 28 h',()=>assert.equal(exclusiveHours(fri18,[],'2026-12-08T00:00:00.000Z',DEFAULT_JORNADA),28));
+test('com jornada: congelada no sábado inteiro (SP) desconta 12 h',()=>assert.equal(exclusiveHours(fri18,[{id:'a',start:'2026-12-05T03:00:00.000Z',end:'2026-12-06T03:00:00.000Z'}],'2026-12-08T00:00:00.000Z',DEFAULT_JORNADA),16));
+
+test('jornada padrão com parada aberta conta até agora: sexta 18h → sábado 10h (SP) = 4 h',()=>{
+ const open={id:'o',start:'2026-12-04T21:00:00Z',end:null};
+ assert.equal(exclusiveHours(open,[],'2026-12-05T13:00:00Z',DEFAULT_JORNADA),4);
 });

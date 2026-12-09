@@ -9,7 +9,8 @@ import {type Member,isManager,requireAny} from './permissions';
 import {audit,hourlyCents} from './registry';
 import {reaisToCents} from './finance-requests';
 import {macroOf,type Origin} from './maintenance-macro';
-import {exclusiveHours,lostCents,type Span} from './maintenance-cost';
+import {exclusiveHours,frozenOf,lostCents,lostOf,type LostRow,type Span} from './maintenance-cost';
+import {DEFAULT_JORNADA,hoursInJornada,jornadaOf,type Jornada} from './maintenance-jornada';
 import {computeCycle,usageRate,localDay,dateOf,markLabel,unitOf,previewMarks,type CyclePlan,type CycleRecord,type CycleStatus,type Method} from './maintenance-cycle';
 
 const id=()=>crypto.randomUUID();
@@ -21,7 +22,7 @@ const METHODS:Method[]=['dias','horimetro','odometro'];
 const VIEW=['manutencao','planejamento','operacao'] as const;
 const HOUR=3600000;
 type Actor=Member&{capabilities:string[]};
-const canMaintain=(a:Actor)=>isManager(a)||a.capabilities.includes('manutencao');
+export const canMaintain=(a:Actor)=>isManager(a)||a.capabilities.includes('manutencao');
 
 /** Lista de textos (itens do plano, pontos de atenção, inconformidades). */
 function textList(value:unknown,label:string,max=60,len=300){
@@ -237,13 +238,27 @@ export async function endDowntime(tx:Executor,impedimentId:string,at:string):Pro
 }
 /** Congelamentos do mesmo equipamento em fila: duas conclusões simultâneas não deixam de ver uma à outra. */
 const lockEquipment=(tx:Executor,equipmentId:string)=>tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',equipmentId);
+/** Linha da jornada (`columns` da tabela maintenance_settings). `undefined` quando a tabela ainda não existe: o código pode ir ao ar
+ * antes da migração 0040. Só "tabela inexistente" (42P01) é tolerado; qualquer outro erro continua falhando. O `to_regclass` evita
+ * o erro dentro de uma transação, que a deixaria abortada. */
+export async function jornadaRow(ex:Executor,columns:string):Promise<Row|null|undefined>{
+ if(!(await ex.first("SELECT to_regclass('maintenance_settings') t"))?.t)return undefined;
+ try{return (await ex.first(`SELECT ${columns} FROM maintenance_settings WHERE id=?`,'frota'))??null;}
+ catch(e){if((e as {code?:string}).code==='42P01')return undefined;throw e;}
+}
+/** Jornada da frota (janela diária de trabalho); sem linha ou sem a tabela (migração ainda não aplicada), a padrão. Passa por
+ * `jornadaOf`: valor inválido no banco falha alto em vez de virar 00:00 sem aviso. */
+export async function jornadaSetting(ex:Executor):Promise<Jornada>{
+ const row=await jornadaRow(ex,'jornada_start,jornada_end');
+ return row?jornadaOf({start:row.jornada_start,end:row.jornada_end}):DEFAULT_JORNADA;
+}
 /** Horas paradas da corretiva sem a parte já congelada em outra corretiva do mesmo equipamento (não anulada, com
  * `lost_hours`) e o lucro cessante pelo valor/hora atual do tipo. São gravados ao concluir e não mudam. Paradas
  * ainda abertas não entram: elas descontam esta quando congelarem. */
 async function frozenLoss(tx:Executor,equipmentId:string,own:Span){
  const frozen=await tx.all("SELECT id,downtime_start,downtime_end FROM maintenance_records WHERE equipment_id=? AND status<>'anulada' AND lost_hours IS NOT NULL AND id<>?",equipmentId,own.id);
  const type=await tx.first('SELECT t.hourly_cents FROM equipment e LEFT JOIN equipment_types t ON t.id=e.type_id WHERE e.id=?',equipmentId);
- const hours=exclusiveHours(own,frozen.map(o=>({id:o.id,start:o.downtime_start,end:o.downtime_end})),now());
+ const hours=exclusiveHours(own,frozen.map(o=>({id:o.id,start:o.downtime_start,end:o.downtime_end})),now(),await jornadaSetting(tx));
  const cents=lostCents(hours,type?.hourly_cents??null);
  if(cents!=null&&cents>INT_MAX)throw new AppError('Lucro cessante acima do limite: confira o valor/hora do tipo.');
  return {hours,cents};
@@ -522,6 +537,23 @@ async function saveEquipmentType(a:Actor,b:Row){
  return {id:old.id,message:'Tipo de equipamento atualizado.'};
 }
 
+/** Jornada da frota: a Manutenção e o gestor mudam. Vale para os próximos congelamentos; o que já foi congelado não muda. */
+async function saveJornada(a:Actor,b:Row){
+ const next=jornadaOf({start:b.start,end:b.end});
+ const stale=()=>new AppError('A jornada foi alterada por outra pessoa. Atualize a tela e confira antes de salvar.',409);
+ return db().tx(async tx=>{
+  if(!(await tx.first("SELECT to_regclass('maintenance_settings') t"))?.t)throw new AppError('A jornada ainda não pode ser salva: falta aplicar a atualização do banco (migração 0040). Tente de novo depois da publicação.',503);
+  const old=await tx.first('SELECT jornada_start,jornada_end,updated_at FROM maintenance_settings WHERE id=? FOR UPDATE','frota');
+  if(!old)throw new AppError('Jornada da frota não encontrada.',404);
+  if(b.updatedAt!==old.updated_at)throw stale();
+  const t=now();
+  const changed=await tx.run('UPDATE maintenance_settings SET jornada_start=?,jornada_end=?,updated_at=?,updated_by=?,updated_by_name=? WHERE id=? AND updated_at=?',next.start,next.end,t,a.id,a.name,'frota',old.updated_at);
+  if(!changed)throw stale();
+  await audit(tx,a,'Manutenção: jornada da frota atualizada','frota',{before:{start:old.jornada_start,end:old.jornada_end},after:next});
+  return {jornada:next,updatedAt:t};
+ });
+}
+
 export async function maintenanceMutate(path:string,b:Row,member:Member){
  if(path==='maint/reading')return registerReading(await requireAny(member,['manutencao','operacao']) as Actor,b);
  const a=await requireAny(member,['manutencao']) as Actor;
@@ -535,6 +567,7 @@ export async function maintenanceMutate(path:string,b:Row,member:Member){
  if(path==='maint/void')return voidRecord(a,b);
  if(path==='maint/reading/void')return voidReading(a,b);
  if(path==='maint/equipment-type')return saveEquipmentType(a,b);
+ if(path==='maint/jornada')return saveJornada(a,b);
  throw new AppError('Ação não encontrada.',404);
 }
 
@@ -543,6 +576,19 @@ export async function maintenanceMutate(path:string,b:Row,member:Member){
 const durationH=(r:Row)=>r.ended_at?Math.round((Date.parse(r.ended_at)-Date.parse(r.started_at))/36000)/100:null;
 /** Horas da parada própria do registro (aberta conta até agora); sem parada, null. */
 const downtimeH=(r:Row)=>r.downtime_start?Math.max(0,Math.round(((r.downtime_end?Date.parse(r.downtime_end):Date.now())-Date.parse(r.downtime_start))/36000)/100):null;
+
+/** Horas da parada dentro da jornada e, na corretiva aberta com parada, o lucro cessante "em curso" (mesma regra dos indicadores:
+ * só a jornada e sem a parte já congelada em outra corretiva do equipamento). Os registros precisam de `hourly_cents`. */
+async function jornadaFacts(ex:Executor,rows:Row[],j:Jornada){
+ const nowMs=Date.now(),open=rows.filter(r=>r.kind==='corretiva'&&r.status==='em_andamento'&&r.downtime_start);
+ const frozenRows=open.length?await ex.all("SELECT equipment_id,id,kind,status,downtime_start,downtime_end,lost_hours::float8 lost_hours,lost_cents FROM maintenance_records WHERE equipment_id=ANY(?::text[]) AND status<>'anulada' AND lost_hours IS NOT NULL AND downtime_start IS NOT NULL",[...new Set(open.map(r=>r.equipment_id as string))]):[];
+ return new Map(rows.map(r=>{
+  const stop=r.kind==='corretiva'&&!!r.downtime_start,end=r.downtime_end?Date.parse(r.downtime_end):nowMs;
+  const downtimeJornadaH=stop?hoursInJornada([[Date.parse(r.downtime_start),end]],Date.parse(r.downtime_start),end,j):null;
+  const est=stop&&r.status==='em_andamento'?lostOf(r as LostRow,r.hourly_cents??null,frozenOf(frozenRows.filter(f=>f.equipment_id===r.equipment_id) as LostRow[]),nowMs,j,true):null;
+  return [r.id as string,{downtimeJornadaH,lostEstimateHours:est?.hours??null,lostEstimateCents:est&&!est.blank?est.lost:null}];
+ }));
+}
 
 export async function maintenanceRecord(member:Member,recordId:string){
  const a=await requireAny(member,[...VIEW]) as Actor;
@@ -557,7 +603,8 @@ export async function maintenanceRecord(member:Member,recordId:string){
   r.team_ids.length?all('SELECT id,name FROM operators WHERE id = ANY(?::text[])',r.team_ids):[],
   all('SELECT id,kind,reason,opened_at FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL AND id IS DISTINCT FROM ?',r.equipment_id,r.impediment_id),
  ]);
- return {record:{...r,hours:durationH(r),manHours:r.ended_at?Math.round(durationH(r)!*(1+r.team_ids.length)*100)/100:null,downtimeHours:downtimeH(r)},notes,team,impediments,canEdit:canMaintain(a),canVoid:isManager(a)};
+ const j=await jornadaSetting(db()),facts=(await jornadaFacts(db(),[r],j)).get(r.id)!;
+ return {record:{...r,hours:durationH(r),manHours:r.ended_at?Math.round(durationH(r)!*(1+r.team_ids.length)*100)/100:null,downtimeHours:downtimeH(r),...facts},jornada:j,notes,team,impediments,canEdit:canMaintain(a),canVoid:isManager(a)};
 }
 
 export async function maintenanceRecords(member:Member,url:URL){
@@ -573,14 +620,15 @@ export async function maintenanceRecords(member:Member,url:URL){
   e.tag,e.type_id,t.name type_name,t.hourly_cents,p.name plan_name,(SELECT count(*)::int FROM maintenance_notes n WHERE n.record_id=r.id) notes_count
   FROM maintenance_records r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN equipment_types t ON t.id=e.type_id LEFT JOIN maintenance_plans p ON p.id=r.plan_id
   WHERE ${where.join(' AND ')} ORDER BY r.started_at DESC LIMIT 500`,...values);
- const list:Row[]=rows.map(r=>({...r,hours:durationH(r),downtimeHours:downtimeH(r)}));
+ const j=await jornadaSetting(db()),facts=await jornadaFacts(db(),rows,j);
+ const list:Row[]=rows.map(r=>({...r,hours:durationH(r),downtimeHours:downtimeH(r),...facts.get(r.id)}));
  const done=list.filter(r=>r.status==='concluida');
  const byEquipment=new Map<string,{tag:string,n:number}>();for(const r of list.filter(x=>x.status!=='anulada')){const v=byEquipment.get(r.equipment_id)||{tag:r.tag,n:0};v.n++;byEquipment.set(r.equipment_id,v);}
  const top=[...byEquipment.values()].sort((x,y)=>y.n-x.n)[0]||null;
  const hours=Math.round(done.reduce((s,r)=>s+(r.hours||0),0)*100)/100;
  // Tipos com tipo macro e valor/hora (editáveis pela Manutenção em maint/equipment-type).
  const [equipment,types,operators]=await Promise.all([all('SELECT id,tag,description,type_id,active FROM equipment ORDER BY tag'),all('SELECT id,name,macro_type,hourly_cents,updated_at FROM equipment_types ORDER BY name'),all('SELECT id,name,active FROM operators ORDER BY name')]);
- return {records:list,equipment,types,operators,period:days,
+ return {records:list,jornada:j,equipment,types,operators,period:days,
   cards:{total:list.filter(r=>r.status!=='anulada').length,open:list.filter(r=>r.status==='em_andamento').length,hours,mttr:done.length?Math.round(hours/done.length*100)/100:null,top,stopped:list.filter(r=>r.status==='em_andamento'&&r.stopped&&!r.downtime_end).length},
   canEdit:canMaintain(a),canVoid:isManager(a),generatedAt:now()};
 }

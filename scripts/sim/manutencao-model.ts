@@ -13,6 +13,7 @@
 //   pendente e atrasada hoje (ciclos de lib/maintenance-cycle.ts).
 // Faixas do Anexo B do spec; itens do checklist do Anexo A. Nada aqui toca o banco: o SQL sai de manutencao-sql.ts.
 import {exclusiveHours,lostCents} from '../../lib/maintenance-cost';
+import {DEFAULT_JORNADA} from '../../lib/maintenance-jornada';
 import {computeCycle,markLabel,localDay,type CyclePlan,type CycleRecord} from '../../lib/maintenance-cycle';
 import {MACRO_TYPES,MACRO_LABEL,type MacroType} from '../../lib/maintenance-macro';
 
@@ -562,7 +563,7 @@ export function buildSimulation(o:{today:string,seed:number,real:Real[],skip?:st
   const done=[...entriesOf.get(e.tag)!.flatMap(x=>x.stops),...extraStops.get(e.tag)!].map(st=>st.rec).filter(x=>x.status==='concluida'&&x.stopped).sort((a,b)=>Date.parse(a.closed_at!)-Date.parse(b.closed_at!));
   for(const rec of done){
    const own={id:rec.id,start:rec.downtime_start!,end:rec.downtime_end!};
-   rec.lost_hours=exclusiveHours(own,frozen,rec.closed_at!);rec.lost_cents=lostCents(rec.lost_hours,hourly);
+   rec.lost_hours=exclusiveHours(own,frozen,rec.closed_at!,DEFAULT_JORNADA);rec.lost_cents=lostCents(rec.lost_hours,hourly);
    frozen.push(own);
   }
  }
