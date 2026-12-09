@@ -9,7 +9,8 @@ import {realizeActivity,validateRealized,recoverableEquipment} from '@/lib/reali
 import {financeConfig,financeRequestsMutate,requestDetail,requestList} from '@/lib/finance-requests';
 import {uploadAttachment,downloadAttachment,readAttachmentBody} from '@/lib/finance-files';
 import {centralState} from '@/lib/central';
-import {pollAlerts,listAlerts,markAlertsRead,profileDefaults,saveProfileDefaults} from '@/lib/alerts';
+import {pollAlerts,listAlerts,markAlertsRead} from '@/lib/alerts';
+import {profileDefaults,saveProfileDefaults} from '@/lib/alert-config';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
 import {maintenanceKpis,maintenanceKpisEquipment} from '@/lib/maintenance-kpis';
 import {equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '@/lib/equipment-checklist';

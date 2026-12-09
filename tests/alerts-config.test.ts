@@ -1,7 +1,8 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase,addMember} from './helpers';
-import {emitAlert,profileDefaults,saveProfileDefaults} from '../lib/alerts';
+import {emitAlert} from '../lib/alerts';
+import {profileDefaults,saveProfileDefaults} from '../lib/alert-config';
 import {mutate} from '../lib/service';
 import {registryState} from '../lib/registry';
 import type {Member} from '../lib/permissions';
@@ -70,4 +71,9 @@ test('Gestão: registryState traz alert_types dos membros e alertDefaults',async
  const view=await registryState(gestao) as Row;
  assert.ok(view.members.every((m:Row)=>'alert_types' in m));
  assert.deepEqual(view.alertDefaults.maintainer,['nc_critica']);
+});
+test('cadastro: não-Gestão não altera alertTypes de ninguém (403)',async()=>{
+ const antes=await stored(mant);
+ await assert.rejects(mutate('members',{id:mant.id,username:'x',name:'X',role:'maintainer',alertTypes:['nc_critica']},plan),{status:403});
+ assert.deepEqual(await stored(mant),antes);
 });

@@ -6,7 +6,7 @@ import {AppError,required,text,email} from './domain';
 import {type Member,isManager,requireCapability} from './permissions';
 import {defaultPassword,TEMPORARY_PASSWORD_DAYS} from './auth';
 import {reaisToCents} from './finance-requests';
-import {readProfileDefaults} from './alerts';
+import {readProfileDefaults} from './alert-defaults';
 import {macroOf} from './maintenance-macro';
 
 const id=()=>crypto.randomUUID();
