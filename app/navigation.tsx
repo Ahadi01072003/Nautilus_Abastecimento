@@ -30,10 +30,12 @@ export const MODULES:Module[]=[
   {id:'op-painel',label:'Painel de OS',icon:Gauge,subtitle:'Cada OS em andamento com a régua e o cronômetro do tempo efetivo.'},
   {id:'op-os',label:'Apontamentos',icon:ClipboardList,subtitle:'Execução das etapas, ocorrências, impactos, bloqueios e checklists de cada OS.'},
   {id:'op-registro',label:'Registrar atividade realizada',icon:ClipboardPlus,subtitle:'Atividade feita sem planejamento (urgência): mesmo formulário da OS sem fluxo, já com início e fim reais.'},
+  {id:'op-checklist',label:'Checklist do equipamento',icon:ListChecks,subtitle:'Checklist pré-uso com horímetro, direto no celular.'},
  ]},
  {id:'manutencao',label:'Manutenção',icon:Wrench,screens:[
   {id:'man-painel',label:'Painel de preventivas',icon:Activity,subtitle:'Linha do tempo de cada equipamento com os marcos do ciclo e quanto falta para o próximo.'},
   {id:'man-criterios',label:'Critérios de manutenção',icon:ClipboardCheck,subtitle:'Planos, pontos de atenção, inconformidades e o método de cada equipamento: dias, horímetro ou odômetro.'},
+  {id:'man-checklists',label:'Checklists',icon:ListChecks,subtitle:'Checklists pré-uso dos equipamentos com horímetro: conformidades, não conformidades e corretivas abertas.'},
   {id:'man-corretivas',label:'Corretivas',icon:Wrench,subtitle:'Manutenções não programadas: pontos manutenidos, horas e observações.'},
   {id:'man-leituras',label:'Leituras',icon:Timer,subtitle:'Horímetro e odômetro dos equipamentos, base dos critérios por leitura.'},
  ]},
@@ -82,7 +84,12 @@ export function Navigation({view,setView,allowed,counts,person,onAccount}:{view:
  const [expanded,setExpanded]=useState<string[]>([]);
  // Restaura o que estava aberto nesta sessão (sessionStorage só existe no navegador).
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Preferência local lida após montar, para não divergir da renderização do servidor.
- useEffect(()=>{setExpanded(readExpanded()??['abastecimento'])},[]);
+ useEffect(()=>{setExpanded(readExpanded()??[])},[]);
+ // Sem preferência guardada nesta sessão, o primeiro módulo liberado fica aberto (o gestor continua com o
+ // Abastecimento): o operador chega ao "Checklist do equipamento" com um toque no menu, sem abrir a Operação antes.
+ const first=allowed?MODULES.find(m=>m.screens.some(s=>allowed.includes(s.id)))?.id:undefined;
+ // eslint-disable-next-line react-hooks/set-state-in-effect -- Depende das telas liberadas pelo servidor e da preferência local.
+ useEffect(()=>{if(first&&!readExpanded())setExpanded(e=>e.length?e:[first])},[first]);
  // Depois que o servidor libera as telas, o módulo da tela ativa fica aberto
  // (inclusive ao chegar por link ou pelo voltar do navegador).
  const active=moduleOf(view)?.id,ready=!!allowed;

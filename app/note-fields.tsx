@@ -93,8 +93,9 @@ export const dragCloses=(dy:number)=>dy>DRAG_CLOSE;
 /** Formulário rápido do celular: sobe de baixo com a alça no topo e fecha com Esc, tocando fora, no Fechar ou
  * arrastando a alça mais de DRAG_CLOSE px para baixo (`onClose`: quem usa guarda o rascunho). Ao abrir, o foco vai
  * para a Descrição; ao fim da animação de abertura, o campo em foco rola para a vista (o `scroll-padding-bottom` do
- * .os-quick desconta o Salvar fixo). O formulário (campos, erro e Salvar) vem de quem envia. */
-export function NoteSheet({open,onClose,eyebrow,title,children}:{open:boolean,onClose:()=>void,eyebrow:ReactNode,title:string,children:ReactNode}){
+ * .os-quick desconta o Salvar fixo). O formulário (campos, erro e Salvar) vem de quem envia. `description` é o texto
+ * para leitor de tela (o padrão é o do apontamento); o checklist do equipamento também usa este painel. */
+export function NoteSheet({open,onClose,eyebrow,title,description='O registro fica ligado à etapa e não pode ser apagado.',children}:{open:boolean,onClose:()=>void,eyebrow:ReactNode,title:string,description?:string,children:ReactNode}){
  const box=useRef<HTMLDivElement>(null),from=useRef<number|null>(null),[dy,setDy]=useState(0);
  const release=(y:number|null)=>{const d=from.current==null||y==null?0:y-from.current;from.current=null;setDy(0);if(dragCloses(d))onClose()};
  return <Sheet open={open} onOpenChange={v=>{if(!v)onClose()}}>
@@ -107,7 +108,7 @@ export function NoteSheet({open,onClose,eyebrow,title,children}:{open:boolean,on
     <SheetClose asChild><button type="button" className="os-quick-close" aria-label="Fechar"><X size={20}/></button></SheetClose>
    </div>
    <div className="os-quick-head"><span className="modal-eyebrow">{eyebrow}</span><SheetTitle>{title}</SheetTitle>
-    <SheetDescription className="sr-only">O registro fica ligado à etapa e não pode ser apagado.</SheetDescription></div>
+    <SheetDescription className="sr-only">{description}</SheetDescription></div>
    {children}
   </SheetContent>
  </Sheet>;

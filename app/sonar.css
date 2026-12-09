@@ -1011,3 +1011,98 @@ body{font-family:var(--f-body)}
 @media (max-width:359px){.os-bar-acts .sn-btn svg{display:none}}
 /* A 320 px, as três abas da OS (Apontamentos, Checklists, Histórico) só cabem na linha com o espaço menor entre elas. */
 @media (max-width:359px){.os-tabs .n-tabs{gap:12px}}
+
+/* ---------- manutenção: checklist do equipamento (lista, preenchimento e detalhe) ---------- */
+.eqc .filters>.choice{width:auto;min-width:170px;max-width:240px}
+.eqc-toggle{display:inline-flex;align-items:center;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);font:600 13px/1 var(--f-body);color:var(--ink-2);cursor:pointer;white-space:nowrap}
+.eqc-toggle[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.eqc-total{margin-left:auto}
+.eqc-hero{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px 20px;padding:18px 22px}
+.eqc-hero h2{font-size:1rem;font-weight:650;color:var(--ink)}
+.eqc-hero p{margin-top:4px;font-size:.84rem;line-height:1.5;color:var(--ink-2);max-width:56ch}
+.eqc-none{padding:18px 22px}
+.eqc-table td small{display:block;margin-top:3px;font-size:11.5px;color:var(--ink-2)}
+.eqc-table .eqc-when{white-space:nowrap;font-variant-numeric:tabular-nums}
+.eqc-table .eqc-num{text-align:right;white-space:nowrap;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.eqc-counts{display:inline-flex;gap:8px;font:600 12px/1.3 var(--f-mono);font-variant-numeric:tabular-nums;color:var(--ink-2);white-space:nowrap}
+.eqc-counts .nc{color:var(--occ)}
+.eqc-dash{color:var(--muted-c)}
+.eqc-more{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 14px;padding:14px 12px;border-top:1px solid var(--line)}
+.eqc-cards{display:none;list-style:none;margin:0;padding:12px;gap:10px}
+.eqc-cards button{width:100%;min-height:44px;display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);text-align:left;cursor:pointer;color:var(--ink)}
+.eqc-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-variant-numeric:tabular-nums}
+.eqc-card-flags{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.eqc-cards small{color:var(--ink-2);font-size:12.5px}
+/* Preenchimento e detalhe: mesmo conteúdo no painel de baixo (celular) e no diálogo. */
+.eqc-fill{display:grid;gap:14px;min-width:0}
+.eqc-pick{min-width:0;border:0;padding:0;margin:0}
+.eqc-pick legend{margin-bottom:6px}
+.eqc-search{height:44px;min-width:0}
+.eqc-search input{min-width:0}
+.eqc-eqlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px;max-height:300px;overflow:auto}
+.eqc-eqlist button{width:100%;min-height:48px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);text-align:left;cursor:pointer;color:var(--ink)}
+.eqc-eqlist button:hover{border-color:var(--ink-2)}
+.eqc-eq-text{display:grid;min-width:0}
+.eqc-eq-text>span{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.eqc-eqlist small{font-size:11.5px;color:var(--ink-2)}
+.eqc-chosen{display:flex;align-items:center;gap:10px;padding:6px 6px 6px 12px;border:1px solid var(--ink);border-radius:6px;background:var(--card)}
+.eqc-chosen>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;flex:1;min-width:0}
+.eqc-chosen small{color:var(--ink-2);font-size:12.5px;overflow-wrap:anywhere}
+.eqc-change{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:6px;background:var(--surface);font:600 14px/1 var(--f-body);color:var(--ink);cursor:pointer}
+.eqc-last,.eqc-warn,.eqc-done{display:flex;align-items:flex-start;gap:8px;margin:0;padding:10px 12px;border-radius:6px;font-size:13.5px;line-height:1.45}
+.eqc-last{border:1px solid var(--line);background:var(--card);color:var(--ink);font-variant-numeric:tabular-nums}
+.eqc-warn{border:1px solid #f1cfd2;border-left:4px solid var(--occ);background:#fff1f2;color:#8b2533;font-weight:600}
+.eqc-done{border:1px solid #cfe6c2;border-left:4px solid var(--ok);background:#f2f9ee;color:#2f5f0b;font-weight:600}
+.eqc-last svg,.eqc-warn svg,.eqc-done svg{flex-shrink:0;margin-top:1px}
+.eqc-hour{display:grid;gap:6px}
+.eqc-hour input,.eqc-foot input{height:44px;font-size:16px;font-variant-numeric:tabular-nums}
+.eqc-error{display:flex;align-items:flex-start;gap:6px;margin:0;color:#a23d45;font-size:13px;line-height:1.45;font-weight:600}
+.eqc-error svg{flex-shrink:0;margin-top:2px}
+.eqc-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.eqc-summary>span{display:inline-flex;align-items:center;gap:5px}
+.eqc-questions,.eqc-answers,.eqc-correctives{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.eqc-questions li,.eqc-answers li,.eqc-correctives li{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);min-width:0}
+.eqc-questions li.nc,.eqc-answers li.nc{border-color:#e3a5aa;background:#fff8f8}
+.eqc-q{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
+.eqc-q b{font-weight:550;font-size:14.5px;color:var(--ink);overflow-wrap:anywhere}
+.eqc-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);max-width:420px;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--surface)}
+.eqc-seg button{min-height:44px;border:0;background:none;font:700 15px/1 var(--f-body);color:var(--ink-2);cursor:pointer}
+.eqc-seg button+button{border-left:1px solid var(--line)}
+.eqc-seg button:disabled{cursor:default;opacity:.6}
+.eqc-seg button[aria-pressed=true][data-v=C]{background:var(--ok);color:#fff}
+.eqc-seg button[aria-pressed=true][data-v=NC]{background:var(--occ);color:#fff}
+.eqc-seg button[aria-pressed=true][data-v=NA]{background:var(--ink);color:var(--paper)}
+.eqc-seg button:disabled[aria-pressed=true]{opacity:1}
+.eqc-questions input{height:44px;font-size:16px}
+.eqc-answers li{grid-template-columns:minmax(0,1fr) auto;align-items:start}
+.eqc-answers li>p{grid-column:1/-1;margin:0;font-size:13.5px;color:var(--ink-2);overflow-wrap:anywhere}
+.eqc-correctives small{font-size:12.5px;color:var(--ink-2)}
+.eqc-sec{display:grid;gap:8px}
+.eqc-sec h3{font:600 13px/1.3 var(--f-body);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2)}
+.eqc-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px 18px;margin:0}
+.eqc-facts dt{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-c)}
+.eqc-facts dd{margin:3px 0 0;font-size:.88rem;color:var(--ink);overflow-wrap:anywhere}
+/* Rodapé fixo: Começar / Concluir checklist e a mensagem do servidor, sempre à vista ao rolar as perguntas. */
+/* A sombra pinta o fundo sobre o respiro de baixo do painel e do diálogo: nada rola visível embaixo do rodapé. */
+.eqc-foot{position:sticky;bottom:0;z-index:1;display:grid;gap:8px;padding:12px 0 4px;background:var(--background,#fff);border-top:1px solid var(--line);box-shadow:0 48px 0 0 var(--background,#fff)}
+.eqc-foot-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
+.eqc-submit{width:100%;min-height:48px;font-size:15px!important}
+.eqc-dialog .eqc-submit{width:auto;justify-self:end;min-width:220px}
+@media (max-width:759px){
+ .eqc-table{display:none}
+ .eqc-cards{display:grid}
+ .eqc .filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:12px}
+ .eqc .filters>.choice{width:100%;min-width:0;max-width:none;height:44px!important}
+ .eqc-toggle{height:auto;min-height:44px;justify-content:center;white-space:normal}
+ .eqc-clear{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
+ .eqc-total{grid-column:1/-1;margin-left:0}
+ .eqc .mt-head{flex-wrap:wrap}
+ .eqc-go{width:100%;min-height:48px;height:auto!important;font-size:15px!important}
+ .eqc-hero{padding:16px}
+ .eqc-eqlist{max-height:none;overflow:visible}
+ .eqc-foot-acts>button{flex:1;min-height:44px}
+ .eqc-more>button{min-height:44px;width:100%}
+ /* Barra do topo no celular: o menu (onde o operador chega ao checklist) e o sino com toque de 44 × 44 px. */
+ .topbar .mobile-menu{width:44px;height:44px}
+ .topbar .top-icon{min-width:44px;min-height:44px;justify-content:center}
+}

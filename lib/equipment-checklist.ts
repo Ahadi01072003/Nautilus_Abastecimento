@@ -66,7 +66,8 @@ function preUseVersions(ex:Executor,equipmentId:string|null){
 /** Tipo macro da lista fixa, ou null (sem tipo macro ou filtro desconhecido). */
 const knownMacro=(v:unknown)=>(MACRO_TYPES as readonly string[]).includes(v as string)?v as MacroType:null;
 
-/** Equipamentos ativos para preencher (horímetro, impedimentos e checklists aplicáveis) e os últimos checklists. */
+/** Equipamentos ativos para preencher (horímetro, impedimentos e checklists aplicáveis) e os últimos checklists, com a
+ * contagem C/NC/NA e `mine` (iniciado por quem consulta, para "Meus últimos checklists"). */
 export async function equipmentChecklists(member:Member,url:URL){
  const a=await requireAny(member,[...VIEW]) as Actor;
  const p=url.searchParams,where=['i.work_order_id IS NULL'],values:unknown[]=[];
@@ -81,13 +82,15 @@ export async function equipmentChecklists(member:Member,url:URL){
   db().all('SELECT id,equipment_id,reason FROM equipment_impediments WHERE released_at IS NULL ORDER BY opened_at::timestamptz,id'),
   preUseVersions(db(),null),
   db().all(`SELECT i.id,i.equipment_id "equipmentId",e.tag,ty.name "typeName",ty.macro_type macro,v.template_id "templateId",tp.code,v.title,v.version,i.status,i.hourmeter::float8 hourmeter,
-    i.created_at "createdAt",i.created_by_name "createdBy",i.completed_at "completedAt",i.completed_by_name "completedBy",
+    i.created_at "createdAt",i.created_by_name "createdBy",i.completed_at "completedAt",i.completed_by_name "completedBy",i.created_by=? mine,
+    (SELECT count(*)::int FROM checklist_answers x WHERE x.instance_id=i.id AND x.answer='C') c,
     (SELECT count(*)::int FROM checklist_answers x WHERE x.instance_id=i.id AND x.answer='NC') nc,
+    (SELECT count(*)::int FROM checklist_answers x WHERE x.instance_id=i.id AND x.answer='NA') na,
     (SELECT count(*)::int FROM checklist_answers x JOIN checklist_questions q ON q.id=x.question_id WHERE x.instance_id=i.id AND x.answer='NC' AND q.critical=1) "criticalNc",
     (SELECT count(*)::int FROM maintenance_records r WHERE r.checklist_instance_id=i.id) correctives
    FROM checklist_instances i JOIN equipment e ON e.id=i.equipment_id LEFT JOIN equipment_types ty ON ty.id=e.type_id
    JOIN checklist_versions v ON v.id=i.version_id JOIN checklist_templates tp ON tp.id=v.template_id
-   WHERE ${where.join(' AND ')} ORDER BY i.created_at::timestamptz DESC,i.id LIMIT 300`,...values),
+   WHERE ${where.join(' AND ')} ORDER BY i.created_at::timestamptz DESC,i.id LIMIT 300`,a.id,...values),
  ]);
  return {
   equipment:equipment.map(e=>{

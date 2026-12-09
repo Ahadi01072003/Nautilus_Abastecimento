@@ -32,6 +32,7 @@ import {Rates,RecoverablePanel} from './finance';
 import RecoveryRequests from './finance-requests';
 import FinanceConfig from './finance-config';
 import {PreventivePanel,MaintenanceCriteria,Correctives,Readings} from './maintenance';
+import {EquipmentChecklists} from './equipment-checklist';
 import Central from './central';
 import CommercialClients from './commercial-clients';
 import CommercialBookings from './commercial-bookings';
@@ -125,10 +126,12 @@ export default function Workspace({identity}:{identity:Identity}){
  {view==='painel'&&<Central refreshKey={registryTick} onGo={(v,os)=>{if(os)openOrder(os);else navigate(v)}}/>}
  {view==='man-painel'&&<PreventivePanel refreshKey={registryTick}/>}
  {view==='man-criterios'&&<MaintenanceCriteria refreshKey={registryTick}/>}
+ {view==='man-checklists'&&<EquipmentChecklists refreshKey={registryTick} mode="manutencao"/>}
  {view==='man-corretivas'&&<Correctives refreshKey={registryTick}/>}
  {view==='man-leituras'&&<Readings refreshKey={registryTick}/>}
  {view==='op-registro'&&<RealizedActivities refreshKey={registryTick} openOrder={openOrder}/>}
  {view==='op-os'&&<Apontamentos refreshKey={registryTick}/>}
+ {view==='op-checklist'&&<EquipmentChecklists refreshKey={registryTick} mode="operacao"/>}
  {view==='fin-tarifas'&&<Rates refreshKey={registryTick}/>}
  {view==='fin-solicitacoes'&&<RecoveryRequests refreshKey={registryTick} canPlan={data.actor.modules.includes('plan-atividade')} canCreateResource={data.actor.modules.includes('plan-atividade')} onOpenPlan={id=>{openPlan(id);navigate('plan-atividade')}} onOpenOrder={data.actor.modules.includes('op-os')?openOrder:undefined}/>}
  {view==='fin-config'&&<FinanceConfig refreshKey={registryTick}/>}

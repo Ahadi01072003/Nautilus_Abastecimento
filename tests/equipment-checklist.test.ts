@@ -136,6 +136,9 @@ test('checklist sem OS: inicia com horímetro, responde e conclui; a leitura de 
  const after=await list('?equipment=eq1');
  assert.deepEqual(after.equipment.find((e:Row)=>e.id==='eq1')!.horimetro,{value:1250,read_at:reading.read_at});
  assert.deepEqual(after.checklists.map((c:Row)=>[c.id,c.status,c.tag,c.title,c.hourmeter,c.nc,c.criticalNc,c.correctives]),[[id,'concluido','EMP-01','Pré-uso da empilhadeira',1250,1,0,0]]);
+ // Contagem C/NC/NA da lista e "meu checklist" (quem iniciou), para a tela.
+ assert.deepEqual(after.checklists.map((c:Row)=>[c.c,c.nc,c.na,c.mine]),[[1,1,1,true]]);
+ assert.deepEqual((await list('?equipment=eq1',manager)).checklists.map((c:Row)=>c.mine),[false]);
 });
 
 test('horímetro menor que a última leitura é recusado com a mensagem clara',async()=>{
