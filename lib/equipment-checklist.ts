@@ -1,8 +1,9 @@
 // Manutenção: checklist do equipamento, fora da OS. A pessoa escolhe o equipamento, informa o horímetro e responde o
 // checklist pré-uso ligado ao equipamento ou ao tipo dele. A NC crítica de equipamento impede na hora, como na OS; a
 // corretiva só abre quando o checklist é concluído com horímetro válido, que vira leitura do equipamento (origem
-// "checklist"). Quem tem Operação ou Manutenção (e o gestor) consulta e preenche. Acompanhamento não vê: pode ser
-// cliente externo com escopo de organização, e o checklist do equipamento é dado interno da frota, sem esse escopo.
+// "checklist"). Quem tem Operação ou Manutenção (e o gestor) consulta e preenche. Acompanhamento interno (sem escopo
+// de organização) só consulta. Acompanhamento com escopo (cliente externo) não vê: o checklist do equipamento é dado
+// da frota, sem escopo de organização.
 import {db,type Executor,type Row} from './db';
 import {AppError,required} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
@@ -17,6 +18,12 @@ const idOf=(value:unknown,label:string)=>required(value,label,100);
 const FILL=['operacao','manutencao'] as const;
 type Actor=Member&{capabilities:string[]};
 const canFill=(a:Actor)=>isManager(a)||FILL.some(c=>a.capabilities.includes(c));
+/** Consulta: quem preenche, mais o Acompanhamento interno (escopo de organizações vazio). Com escopo, 403. */
+async function requireView(member:Member){
+ const a=await requireAny(member,[...FILL,'acompanhamento']) as Actor&{org_scope:string[]};
+ if(!canFill(a)&&a.org_scope.length)throw new AppError('Seu acesso não permite esta ação.',403,'FORBIDDEN');
+ return a as Actor;
+}
 const MAX_HOURS=100000000;
 const NO_PRE_USE='Este equipamento não tem checklist pré-uso vinculado. Vincule um modelo em Cadastros gerais › Checklists.';
 
@@ -69,7 +76,7 @@ const knownMacro=(v:unknown)=>(MACRO_TYPES as readonly string[]).includes(v as s
 /** Equipamentos ativos para preencher (horímetro, impedimentos e checklists aplicáveis) e os últimos checklists, com a
  * contagem C/NC/NA e `mine` (iniciado por quem consulta). Com `mine=1`, só os 10 mais recentes de quem consulta. */
 export async function equipmentChecklists(member:Member,url:URL){
- const a=await requireAny(member,[...FILL]) as Actor;
+ const a=await requireView(member);
  const p=url.searchParams,where=['i.work_order_id IS NULL'],values:unknown[]=[];
  const equipmentId=p.get('equipment');if(equipmentId){where.push('i.equipment_id=?');values.push(equipmentId);}
  const macro=knownMacro(p.get('macro'));if(macro){where.push('ty.macro_type=?');values.push(macro);}
@@ -108,7 +115,7 @@ export async function equipmentChecklists(member:Member,url:URL){
 
 /** Um checklist do equipamento: instância, perguntas, respostas, corretivas abertas por ele e impedimentos atuais. */
 export async function equipmentChecklist(member:Member,instanceId:string){
- const a=await requireAny(member,[...FILL]) as Actor;
+ const a=await requireView(member);
  const inst=await db().first(`SELECT i.id,i.equipment_id,i.version_id,i.status,i.hourmeter::float8 hourmeter,i.reading_id,i.created_at,i.created_by_name,i.completed_at,i.completed_by_name,
    e.tag,e.description equipment_description,ty.name type_name,ty.macro_type,v.template_id,v.title,v.version,tp.code
   FROM checklist_instances i JOIN equipment e ON e.id=i.equipment_id LEFT JOIN equipment_types ty ON ty.id=e.type_id

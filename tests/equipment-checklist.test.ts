@@ -11,16 +11,16 @@ import {conditionMutate} from '../lib/condition';
 import {orderDetail,operationMutate} from '../lib/operation';
 import {maintenanceMutate,maintenanceRecord,preventiveRows} from '../lib/maintenance';
 import {hoursValue,hourmeterProblem,equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '../lib/equipment-checklist';
-import type {Member} from '../lib/permissions';
+import {modules,type Member} from '../lib/permissions';
 import type {Database,Row} from '../lib/db';
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database;
-let manager:Member,tech:Member,operator:Member,planner:Member,viewer:Member;
+let manager:Member,tech:Member,operator:Member,planner:Member,viewer:Member,external:Member;
 let typeId:string,templateId:string,flow:string,org:string,loc:string;
 const rejects=(p:Promise<unknown>,status:number,pattern?:RegExp)=>assert.rejects(p,(e:{status?:number;message:string})=>{assert.equal(e.status,status,e.message);if(pattern)assert.match(e.message,pattern);return true;});
 const key=()=>crypto.randomUUID();
 const ago=(h:number)=>new Date(Date.now()-h*3600000).toISOString();
-const set=async(who:Member,caps:string[],profile:string)=>{const m=await db.first('SELECT * FROM members WHERE id=?',who.id);await mutate('members',{id:who.id,username:m!.username,name:m!.name,role:profile,capabilities:caps},manager);return {...who,profile,capabilities:caps} as Member;};
+const set=async(who:Member,caps:string[],profile:string,orgScope:string[]=[])=>{const m=await db.first('SELECT * FROM members WHERE id=?',who.id);await mutate('members',{id:who.id,username:m!.username,name:m!.name,role:profile,capabilities:caps,orgScope},manager);return {...who,profile,capabilities:caps} as Member;};
 const ck=(path:string,b:Row,who:Member=operator)=>equipmentChecklistMutate('maint/checklist/'+path,b,who) as Promise<Row>;
 const ops=(path:string,b:Row,who:Member=operator)=>operationMutate('ops/'+path,{operationKey:key(),...b},who) as Promise<Row>;
 const list=(query='',who:Member=operator)=>equipmentChecklists(who,new URL('http://x/'+query));
@@ -39,8 +39,9 @@ before(async()=>{
  tech=await addMember(db,'maintainer');// só Manutenção
  operator=await addMember(db,'operator');// só Operação
  planner=await set(await addMember(db,'planner'),['planejamento'],'planner');
- viewer=await set(await addMember(db,'fueler'),['acompanhamento'],'fueler');
+ viewer=await set(await addMember(db,'fueler'),['acompanhamento'],'fueler');// interno: sem escopo de organização
  const reg=(p:string,b:Row)=>registryMutate('registry/'+p,b,manager) as Promise<{id:string}>;
+ external=await set(await addMember(db,'fueler'),['acompanhamento'],'fueler',[(await reg('orgs',{name:'Cliente externo',acronym:'CLX',category:'cliente',color:'#F2C94C'})).id]);
  typeId=(await reg('equipment-types',{name:'Empilhadeira',macroType:'empilhadeira',hourlyValue:'180,00'})).id;
  await db.run("UPDATE equipment SET type_id=? WHERE id IN ('eq1','eq2')",typeId);
  templateId=(await reg('checklists',{code:'PRE-EMP',title:'Pré-uso da empilhadeira',moment:'pre_uso',links:{equipmentTypeIds:[typeId]},questions:QUESTIONS})).id;
@@ -413,9 +414,9 @@ test('"Meus últimos checklists" (mine=1): só os de quem consulta, os 10 mais r
  assert.equal((await list(`?equipment=${eq}`,me)).checklists.length,12);
 });
 
-test('operador conclui checklist com NC crítica; acompanhamento não consulta nem preenche (403)',async()=>{
+test('operador conclui checklist com NC crítica',async()=>{
  const eq=await equipment();
- const {id,qs}=await fill(eq,90,BRAKE,operator);
+ const {id}=await fill(eq,90,BRAKE,operator);
  assert.equal((await ck('complete',{instanceId:id},operator)).message,'Checklist concluído com 1 NC. 1 corretiva(s) aberta(s).');
  const [c]=await correctives(eq);
  assert.equal(c.created_by,operator.id);
@@ -427,15 +428,39 @@ test('operador conclui checklist com NC crítica; acompanhamento não consulta n
  assert.ok(l.checklists.some((x:Row)=>x.id===id));
  assert.equal((await list('?macro=pta',operator)).checklists.some((x:Row)=>x.id===id),false);
  assert.equal((await equipmentChecklist(operator,id)).instance.id,id);
- // Acompanhamento (pode ser cliente externo, com escopo de organização) não vê dados da frota: nem consulta nem preenche.
- await rejects(list('?nc=1&periodo=7&macro=empilhadeira',viewer),403);
- await rejects(equipmentChecklist(viewer,id),403);
- await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:91},viewer),403);
- await rejects(ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'C'},viewer),403);
- await rejects(ck('complete',{instanceId:id},viewer),403);
  // Quem não tem Operação nem Manutenção não consulta.
  await rejects(list('',planner),403);
  await rejects(equipmentChecklist(planner,id),403);
+});
+
+test('acompanhamento interno só consulta; acompanhamento com escopo de organização recebe 403',async()=>{
+ const eq=await equipment();
+ const {id,qs}=await fill(eq,95,{},operator);
+ // Interno (sem escopo): consulta a lista, com os filtros, e o detalhe, mas não preenche.
+ const l=await list('?periodo=7&macro=empilhadeira',viewer);
+ assert.equal(l.canFill,false);
+ assert.ok(l.checklists.some((x:Row)=>x.id===id));
+ const d=await equipmentChecklist(viewer,id);
+ assert.equal(d.instance.id,id);assert.equal(d.canFill,false);
+ await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:96},viewer),403);
+ await rejects(ck('answer',{instanceId:id,questionId:qs['Pneus'],answer:'C'},viewer),403);
+ await rejects(ck('complete',{instanceId:id},viewer),403);
+ // As NCs abertas continuam só da Manutenção.
+ await rejects(ncs('',viewer),403);
+ // Externo (com escopo): sem acesso, nem à lista nem ao detalhe.
+ await rejects(list('',external),403);
+ await rejects(equipmentChecklist(external,id),403);
+ await rejects(ck('start',{operationKey:key(),equipmentId:eq,hourmeter:96},external),403);
+});
+
+test('modules: acompanhamento interno ganha man-checklists; externo e sem escopo conhecido não',()=>{
+ const base={id:'x',name:'x',profile:'fueler' as const,capabilities:['acompanhamento']};
+ assert.ok(modules({...base,org_scope:[]}).includes('man-checklists'));
+ assert.ok(!modules({...base,org_scope:[]}).includes('man-ncs'),'só a tela de checklists, não as demais da Manutenção');
+ assert.ok(!modules({...base,org_scope:['org-1']}).includes('man-checklists'));
+ assert.ok(!modules(base).includes('man-checklists'),'escopo desconhecido não libera');
+ assert.ok(!modules({...base,capabilities:['operacao'],org_scope:[]}).includes('man-checklists'),'Operação sozinha não ganha a tela');
+ assert.equal(modules({...base,capabilities:['acompanhamento','manutencao'],org_scope:[]}).filter(m=>m==='man-checklists').length,1);
 });
 
 test('checklist da OS continua igual',async()=>{

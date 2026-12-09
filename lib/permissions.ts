@@ -51,6 +51,9 @@ export const commercialModules=['com-pedidos','com-bercos','com-servicos','com-c
 export const financeModules=['fin-painel','fin-solicitacoes','fin-tarifas','fin-config'];
 /** Comercial: gestor ou quem tem o acesso `comercial` (acesso único: pedidos, berços, serviços e clientes do portal). */
 export function canCommercial(a:Member){return has(a,'comercial');}
+/** Acompanhamento interno: sem Operação, Manutenção nem gestão e com o escopo de organizações conhecido e vazio. Só
+ * consulta os checklists do equipamento. Escopo desconhecido (membro sem `org_scope`) não libera. */
+export function isInternalViewer(a:Member){return !isManager(a)&&has(a,'acompanhamento')&&!has(a,'operacao')&&Array.isArray(a.org_scope)&&a.org_scope.length===0;}
 /** Telas liberadas: o módulo principal do perfil e os módulos dos acessos adicionais (o gestor vê
  * todos). O servidor revalida cada consulta e comando. */
 export function modules(a:Member){
@@ -62,6 +65,7 @@ export function modules(a:Member){
  if(has(a,'operacao'))list.push(...operationModules);
  else if(has(a,'acompanhamento'))list.push('op-painel','op-os');
  if(has(a,'manutencao'))list.push(...maintenanceModules);
+ else if(isInternalViewer(a))list.push('man-checklists');
  if(has(a,'financeiro'))list.push(...financeModules);
  if(has(a,'ferramentaria'))list.push(...toolsModules);
  if(canCommercial(a))list.push(...commercialModules);

@@ -125,7 +125,8 @@ Hoje nada disso existe com volume:
   - se o equipamento está impedido, o checklist mostra o aviso antes de começar, mas deixa preencher.
 - **Quem preenche:**
   - quem tem Operação ou Manutenção, e o gestor;
-  - "Acompanhamento" só vê;
+  - "Acompanhamento" **interno** (sem limite de organização) só consulta, read-only (decisão de 09/12/2026);
+  - "Acompanhamento" de cliente externo (com limite de organização) não vê os checklists, porque são dado da frota, sem escopo de organização (decisão de 09/12/2026);
   - o operador chega ao "Preencher checklist" em no máximo 2 toques no celular, seja pela Operação, seja pela Manutenção;
   - o construtor decide onde fica no menu.
 - **Banco:**
@@ -167,7 +168,9 @@ Hoje nada disso existe com volume:
   - A corretiva registrada depois do fato pode informar os dois. Hoje ela é forçada a "não parada", e isso muda.
   - Enquanto a parada está aberta, ela conta até agora.
 - **Horas paradas do equipamento** (lucro cessante e disponibilidade): é a **união** dos intervalos de parada do equipamento, então a sobreposição conta uma vez só (decisão 6).
-  - Na corretiva, o lucro cessante dela usa só a parte que não estava coberta por uma parada anterior ainda aberta do mesmo equipamento.
+  - Regra aprovada em 09/12/2026: a hora sobreposta conta uma vez só e vai para a corretiva **concluída primeiro** (ordem de congelamento).
+  - O valor congelado nunca muda.
+  - Os congelamentos do mesmo equipamento são serializados.
   - Assim a soma dos lucros cessantes das corretivas bate com o total do equipamento.
 - **Lucro cessante:**
   - é horas paradas (como acima) × valor/hora do tipo do equipamento;
