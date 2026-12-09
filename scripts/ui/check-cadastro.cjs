@@ -63,6 +63,18 @@ const sw=page=>page.locator('[role=dialog][data-state=open] .as-list [role=switc
    await page.mouse.click(4,4);await page.waitForTimeout(300);
    ok(`@${w} perfil: com rascunho, toque fora não fecha`,await isOpen());
    ok(`@${w} perfil: rascunho mantido após Esc e toque fora`,await save.isEnabled());
+   // Falha ao salvar: o erro aparece no rodapé fixo (dentro da tela) logo após tocar Salvar, mesmo com a lista rolada ao topo; a última chave ainda rola até acima do rodapé.
+   await page.route('**/api/alerts/profile-defaults',route=>route.request().method()==='POST'?route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:'Falha simulada ao salvar o padrão.'})}):route.continue());
+   await dlg.evaluate(el=>{el.scrollTop=0});await save.click();
+   const errBox=page.locator('[role=dialog][data-state=open] .modal-footer .form-error');await errBox.waitFor({timeout:5000});await page.waitForTimeout(200);
+   const eg=await page.evaluate(()=>{const e=document.querySelector('[role=dialog][data-state=open] .modal-footer .form-error').getBoundingClientRect();return {top:e.top,bottom:e.bottom,vh:innerHeight}});
+   ok(`@${w} perfil: erro de salvamento visível na tela logo após tocar Salvar`,eg.top>=0&&eg.bottom<=eg.vh+0.5&&/Falha simulada/.test(await errBox.innerText()),JSON.stringify(eg));
+   ok(`@${w} perfil: após o erro o diálogo segue aberto e o rascunho mantido`,await isOpen()&&await save.isEnabled());
+   await dlg.evaluate(el=>{el.scrollTop=el.scrollHeight});await page.waitForTimeout(150);
+   const g2=await page.evaluate(()=>{const d=document.querySelector('[role=dialog][data-state=open]'),f=d.querySelector('.modal-footer').getBoundingClientRect(),sws=[...d.querySelectorAll('.as-list [role=switch]')];return {footTop:f.top,footBottom:f.bottom,lastBottom:sws[sws.length-1].getBoundingClientRect().bottom,vh:innerHeight}});
+   ok(`@${w} perfil: com rascunho e erro, a última chave rola até acima do rodapé`,g2.footBottom<=g2.vh+0.5&&g2.lastBottom<=g2.footTop+0.5,JSON.stringify(g2));
+   if(w===320||w===1280)await page.screenshot({path:path.join(out,`perfil-erro-${w}.png`)});
+   await page.unroute('**/api/alerts/profile-defaults');
    await page.getByRole('button',{name:'Cancelar',exact:true}).click();await page.waitForTimeout(300);
    ok(`@${w} perfil: Cancelar fecha com rascunho`,!(await isOpen()));
    // Diálogo do usuário (no padrão e personalizado) em 390 e 1280

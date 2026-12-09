@@ -68,7 +68,6 @@ export function ProfileDefaultsDialog({open,onClose,onSaved}:{open:boolean,onClo
    <p className="as-followers" aria-live="polite">{n===0?'Nenhuma pessoa ativa segue este padrão.':n===1?'1 pessoa segue este padrão.':`${n} pessoas seguem este padrão.`}</p>
    <div className="as-list"><Switches shown={ALERT_ORDER} marked={marked} onToggle={toggle}/></div>
   </div>}
-  {error&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{error}</div>}
-  <div className="modal-footer">{dirty.length>0&&<small className="as-unsaved" role="status">Alterações não salvas. Cancelar descarta.</small>}<Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="button" className="primary-action" onClick={()=>void save()} disabled={saving||!data||!dirty.length}>{saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:'Salvar'}</Button></div>
+  <div className="modal-footer">{error?<div className="form-error as-error" role="alert"><AlertTriangle size={17}/>{error}</div>:dirty.length>0&&<small className="as-unsaved" role="status">Alterações não salvas. Cancelar descarta.</small>}<Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="button" className="primary-action" onClick={()=>void save()} disabled={saving||!data||!dirty.length}>{saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:'Salvar'}</Button></div>
  </DialogContent></Dialog>;
 }
