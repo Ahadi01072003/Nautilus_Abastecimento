@@ -7,8 +7,9 @@ import {db,type Executor,type Row} from './db';
 import {AppError,required,text,isoDay} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
 import {audit,hourlyCents} from './registry';
+import {emitAlert,equipmentReleased} from './alerts';
 import {reaisToCents} from './finance-requests';
-import {macroOf,type Origin} from './maintenance-macro';
+import {macroOf,ORIGIN_LABEL,type Origin} from './maintenance-macro';
 import {exclusiveHours,frozenOf,lostCents,lostOf,type LostRow,type Span} from './maintenance-cost';
 import {DEFAULT_JORNADA,hoursInJornada,jornadaOf,type Jornada} from './maintenance-jornada';
 import {computeCycle,usageRate,localDay,dateOf,markLabel,unitOf,previewMarks,type CyclePlan,type CycleRecord,type CycleStatus,type Method} from './maintenance-cycle';
@@ -227,7 +228,11 @@ async function stopEquipment(tx:Executor,a:Member,equipmentId:string,reason:stri
 async function release(tx:Executor,a:Actor,impedimentId:string,reason:string,evidence:string){
  const t=now();
  const n=await tx.run('UPDATE equipment_impediments SET released_at=?,released_by=?,released_by_name=?,release_reason=?,release_evidence=? WHERE id=? AND released_at IS NULL',t,a.id,a.name,reason,evidence,impedimentId);
- if(n)await endDowntime(tx,impedimentId,t);
+ if(n){
+  await endDowntime(tx,impedimentId,t);
+  const imp=(await tx.first<{equipment_id:string}>('SELECT equipment_id FROM equipment_impediments WHERE id=?',impedimentId))!;
+  await equipmentReleased(tx,a,imp.equipment_id,impedimentId,reason);
+ }
  return n;
 }
 /** O equipamento voltou a operar na liberação técnica do impedimento: termina a parada das corretivas em andamento
@@ -268,6 +273,10 @@ async function frozenLoss(tx:Executor,equipmentId:string,own:Span){
  * checklist) e a não conformidade comum tratada na Manutenção; sem `trigger`, "corretiva iniciada". */
 const OPENED_BY={nc_critica:'Manutenção: corretiva aberta por NC crítica',nc_comum:'Manutenção: corretiva aberta por não conformidade'} as const;
 
+/** Aviso da corretiva aberta (a que nasce de NC crítica não avisa: o aviso da NC já cobriu). */
+const correctiveAlert=(tx:Executor,a:Member,rid:string,tag:string,equipmentId:string,failure:string,origin:Origin,stopped:boolean)=>emitAlert(tx,{type:'corretiva_aberta',dedupeKey:'corretiva_aberta:'+rid,title:`Corretiva aberta · ${tag}`,
+ detail:`${failure||'Falha não descrita'} · ${ORIGIN_LABEL[origin]??origin} · ${stopped?'equipamento parado':'sem parada'}`,refs:{registro:rid,equipment:equipmentId},actorId:a.id});
+
 /** Abre uma corretiva em andamento a partir de outra tela (checklist do equipamento, não conformidade comum).
  * O responsável é quem abriu. Parada: começa na falha informada (ou no início); com a chave `impedimentId`, adota
  * esse impedimento (nulo quando já foi liberado, e aí vem o fim da parada); sem a chave, impede o equipamento até o
@@ -284,6 +293,7 @@ export async function openCorrective(tx:Executor,a:Member,o:{equipmentId:string,
   o.origin,o.checklistInstanceId??null,o.checklistQuestionId??null,downtimeStart,downtimeEnd,o.operationKey,t,a.id,a.name);
  await audit(tx,a,o.trigger?OPENED_BY[o.trigger]:'Manutenção: corretiva iniciada',rid,
   {tag:e.tag,origin:o.origin,startedAt,stopped:o.stopped,downtimeStart,downtimeEnd,impediment,checklist:o.checklistInstanceId||undefined});
+ if(o.trigger!=='nc_critica')await correctiveAlert(tx,a,rid,e.tag,e.id,o.failure,o.origin,o.stopped);
  return rid;
 }
 
@@ -344,6 +354,7 @@ async function createCorrective(a:Actor,b:Row){
     origin,downtimeStart,downtimeEnd,parts,labor,loss?.hours??null,loss?.cents??null);
    if(reading&&endedAt)await insertReading(tx,a,equipment.id,reading.kind,reading.value,endedAt,'manutencao',rid,'Leitura na manutenção corretiva');
    const released=endedAt?await releaseOthers(tx,a,equipment.id,b,rid):0;
+   if(!endedAt)await correctiveAlert(tx,a,rid,equipment.tag,equipment.id,failure,origin,stopped);
    await audit(tx,a,endedAt?'Manutenção: corretiva registrada':'Manutenção: corretiva iniciada',rid,{tag:equipment.tag,origin,startedAt,endedAt,points:points.length,stopped,downtimeStart,downtimeEnd,
     lostHours:loss?.hours,lostCents:loss?.cents,parts,labor,released});
    return {id:rid,message:endedAt?`Corretiva de ${equipment.tag} registrada${released?' e equipamento liberado':''}.`:`Corretiva de ${equipment.tag} aberta${impediment?'; equipamento bloqueado para reservas até o fim':''}.`};

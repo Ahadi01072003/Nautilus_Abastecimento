@@ -30,6 +30,15 @@ export async function emitAlert(tx:Executor,input:AlertInput):Promise<string|nul
  return id;
 }
 
+/** Liberação de um impedimento: avisa "equipamento liberado" só quando, nesta transação, não sobra impedimento aberto (liberação em lote avisa uma vez, na última). */
+export async function equipmentReleased(tx:Executor,a:Member,equipmentId:string,impedimentId:string,reason:string):Promise<void>{
+ const open=await tx.first<{n:number}>('SELECT count(*)::int n FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL',equipmentId);
+ if(open!.n)return;
+ const e=await tx.first<{tag:string}>('SELECT tag FROM equipment WHERE id=?',equipmentId);
+ if(!e)return;
+ await emitAlert(tx,{type:'equipamento_liberado',dedupeKey:'equipamento_liberado:'+impedimentId,title:`${e.tag} liberado`,detail:`Liberado por ${a.name}: ${reason}`,refs:{equipment:equipmentId,impediment:impedimentId},actorId:a.id});
+}
+
 /** Avisos que a pessoa ainda pode ver hoje (acesso e escopo atuais), do mais novo ao mais antigo. Só colunas leves: texto e refs vêm depois, só da página (`build`). */
 async function visible(member:Member){
  const me=await loadAccess(member) as Member&{org_scope:string[]};
