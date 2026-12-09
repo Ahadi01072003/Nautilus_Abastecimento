@@ -45,15 +45,21 @@ export function kpisOf(t:Totals):Kpis{
     utilization:avail>0?t.validOpH/avail:null,
     valueCents:t.partsCents+t.laborCents+t.lostCents,
     failures:t.failures,
-    smallSample:t.failures<SMALL_SAMPLE,
+    smallSample:t.validFailures<SMALL_SAMPLE,
   };
 }
 
-/** Variação percentual inteira contra o período anterior. Nula sem base (anterior nulo ou 0) ou sem valor atual. Variação 0 sai como 'melhor'. */
-export function variation(cur:number|null,prev:number|null,better:'up'|'down'):{pct:number,word:'melhor'|'pior'}|null{
+/** Amostra pequena (spec 9): menos de SMALL_SAMPLE falhas válidas no período atual ou no anterior. Anterior nulo: vale só o atual. */
+export function smallSampleOf(cur:Totals,prev:Totals|null):boolean{
+  return cur.validFailures<SMALL_SAMPLE||(prev!=null&&prev.validFailures<SMALL_SAMPLE);
+}
+
+/** Variação percentual inteira contra o período anterior. Nula sem base (anterior nulo ou 0) ou sem valor atual. A palavra sai do pct arredondado; pct 0 é 'igual'. */
+export function variation(cur:number|null,prev:number|null,better:'up'|'down'):{pct:number,word:'melhor'|'pior'|'igual'}|null{
   if(cur==null||prev==null||prev===0)return null;
-  const delta=cur-prev,pct=Math.round(delta/prev*100)+0;// +0 troca -0 por 0
-  return {pct,word:(better==='up'?delta>=0:delta<=0)?'melhor':'pior'};
+  const pct=Math.round((cur-prev)/prev*100)+0;// +0 troca -0 por 0
+  if(pct===0)return {pct,word:'igual'};
+  return {pct,word:(better==='up'?pct>0:pct<0)?'melhor':'pior'};
 }
 
 const DAY=86400000,MONTHS=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
@@ -71,5 +77,6 @@ export function bucketsOf(fromDay:string,toDay:string):{unit:'dia'|'semana'|'mes
   }
   const f=new Date(from);const y=f.getUTCFullYear();let m=f.getUTCMonth();
   for(let t=Date.UTC(y,m,1);t<=to;t=Date.UTC(y,++m,1))starts.push(iso(t));
-  return {unit:'mes',starts,labels:starts.map(s=>MONTHS[Number(s.slice(5,7))-1])};
+  const multiYear=starts[0].slice(0,4)!==starts[starts.length-1].slice(0,4);
+  return {unit:'mes',starts,labels:starts.map(s=>MONTHS[Number(s.slice(5,7))-1]+(multiYear?`/${s.slice(2,4)}`:''))};
 }
