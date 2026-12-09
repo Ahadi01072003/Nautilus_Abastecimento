@@ -4,7 +4,7 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase,addMember,seedOperation,key} from './helpers';
 import {registryMutate} from '../lib/registry';
-import {maintenanceMutate,jornadaSetting} from '../lib/maintenance';
+import {maintenanceMutate,maintenanceRecord,maintenanceRecords,jornadaSetting} from '../lib/maintenance';
 import {DEFAULT_JORNADA} from '../lib/maintenance-jornada';
 import type {Member} from '../lib/permissions';
 import {maintenanceKpis,maintenanceKpisEquipment,periodOf} from '../lib/maintenance-kpis';
@@ -472,6 +472,40 @@ test('manutenções: lista também o que começou antes do período e toca o per
  // as horas dessas linhas estão no Block e no gráfico, o valor e a falha da corretiva que veio de antes não
  assert.equal(r.cur.downCorrH,14);assert.equal(r.cur.failures,0);assert.equal(r.cur.partsCents,100);
  assert.equal(r.hours.down.reduce((s,x)=>s+x,0),14);
+});
+
+test('tela Corretivas: horas da parada na jornada e lucro cessante em curso com a mesma regra dos indicadores',async()=>{
+ const e=await newEq();
+ // concluída: sexta 18h a segunda 10h (64 h corridas, 28 h na jornada 08h–20h), congelou as 28 h
+ const done=await rec({eq:e,start:'2026-11-06T21:00:00Z',end:'2026-11-09T13:00:00Z',ds:'2026-11-06T21:00:00Z',de:'2026-11-09T13:00:00Z',lostH:28,lostC:504000});
+ // concluída com parte coberta por outra corretiva: 28 h na jornada, 26 h congeladas
+ const e2=await newEq();
+ await rec({eq:e2,start:'2026-11-06T21:00:00Z',end:'2026-11-09T13:00:00Z',ds:'2026-11-06T21:00:00Z',de:'2026-11-09T13:00:00Z',lostH:2,lostC:36000});
+ const partial=await rec({eq:e2,start:'2026-11-06T21:00:00Z',end:'2026-11-09T13:00:00Z',ds:'2026-11-06T21:00:00Z',de:'2026-11-09T13:00:00Z',lostH:26,lostC:468000});
+ // aberta com a parada já encerrada na liberação técnica: o valor em curso é o das 28 h na jornada, não das 64 h corridas
+ const e3=await newEq();
+ const open=await rec({eq:e3,start:'2026-11-06T21:00:00Z',ds:'2026-11-06T21:00:00Z',de:'2026-11-09T13:00:00Z'});
+ // aberta, em curso, sem valor/hora
+ const bare=await newEq(null);
+ const noHourly=await rec({eq:bare,start:'2026-11-06T21:00:00Z',ds:'2026-11-06T21:00:00Z',de:'2026-11-09T13:00:00Z'});
+ const noStop=await rec({eq:e3,start:'2026-11-06T21:00:00Z',end:'2026-11-06T23:00:00Z'});
+ const url=(id:string)=>new URL('http://x/?periodo=todos&equipment='+id);
+ const one=async(id:string,rid:string)=>(await maintenanceRecords(tech,url(id))).records.find((r:Row)=>r.id===rid) as Row;
+ const d=await one(e,done);
+ assert.equal(d.downtimeHours,64);assert.equal(d.downtimeJornadaH,28);assert.equal(d.lostEstimateCents,null);
+ assert.equal((await one(e2,partial)).downtimeJornadaH,28);
+ const o=await one(e3,open);
+ assert.equal(o.downtimeJornadaH,28);assert.equal(o.lostEstimateHours,28);assert.equal(o.lostEstimateCents,504000);
+ assert.equal((await one(bare,noHourly)).lostEstimateCents,null);
+ const n=await one(e3,noStop);
+ assert.equal(n.downtimeJornadaH,null);assert.equal(n.lostEstimateCents,null);
+ // o detalhe devolve os mesmos números e a jornada para o texto
+ const full=await maintenanceRecord(tech,open);
+ assert.equal(full.record.downtimeJornadaH,28);assert.equal(full.record.lostEstimateCents,504000);assert.deepEqual(full.jornada,DEFAULT_JORNADA);
+ assert.equal((await maintenanceRecord(tech,done)).record.downtimeJornadaH,28);
+ // e é a mesma conta do valor em curso dos indicadores
+ const k=await kpis(tech,'from=2026-11-01&to=2026-11-14');
+ assert.equal(cur(k,e3).lostCents,504000);
 });
 
 test('jornadaSetting recusa linha corrompida em vez de tratar como 00:00',async()=>{

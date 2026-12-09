@@ -40,3 +40,19 @@ export function exclusiveHours(own:Span,frozen:Span[],nowIso:string,jornada?:Jor
 export function lostCents(hours:number,hourlyCents:number|null):number|null{
  return hourlyCents==null?null:Math.round(hours*hourlyCents);
 }
+
+/** Campos de uma corretiva que o valor e as horas do lucro cessante usam (linha do banco). */
+export type LostRow={id:string,kind:string,status:string,downtime_start:string|null,downtime_end:string|null,lost_hours:number|null,lost_cents:number|null};
+
+/** Paradas já congeladas (corretivas com `lost_hours`) entre as linhas dadas: o que uma parada aberta desconta de si. */
+export const frozenOf=(rows:LostRow[]):Span[]=>rows.filter(r=>r.kind==='corretiva'&&r.lost_hours!=null&&r.downtime_start).map(r=>({id:r.id,start:r.downtime_start!,end:r.downtime_end}));
+
+/** Lucro cessante de uma corretiva: o congelado quando concluída; em curso, a parada até o fim dela (liberação técnica) ou até agora,
+ * dentro da jornada e descontando o já congelado, pelo valor/hora atual. `blank`: valor/hora ou lucro cessante em branco.
+ * `hours`: horas do lucro em curso (null quando concluída ou sem parada). Mesma regra dos indicadores e da tela Corretivas. */
+export function lostOf(r:LostRow,hourlyCents:number|null,frozen:Span[],nowMs:number,j:Jornada,stop:boolean):{lost:number,blank:boolean,hours:number|null}{
+ if(r.status==='concluida')return {lost:r.lost_cents??0,blank:stop&&r.lost_cents==null,hours:null};
+ if(!stop)return {lost:0,blank:false,hours:null};
+ const hours=exclusiveHours({id:r.id,start:r.downtime_start!,end:r.downtime_end},frozen.filter(o=>o.id!==r.id),new Date(nowMs).toISOString(),j),c=lostCents(hours,hourlyCents);
+ return c==null?{lost:0,blank:true,hours}:{lost:c,blank:false,hours};
+}

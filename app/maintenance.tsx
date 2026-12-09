@@ -17,6 +17,7 @@ import {Textarea} from '@/components/ui/textarea';
 import {Choice,Badge,Empty,Field,Toggle,fmt,post,load,toLocalInput,fromLocalInput,type R} from './kit';
 import {ORIGIN_LABEL,MACRO_TYPES,MACRO_LABEL,fmtHours,type Origin} from '@/lib/maintenance-macro';
 import {ChecklistDetail,shortWhen} from './equipment-checklist';
+import {hh} from './maintenance-kpis-parts';
 
 /* ───────────── utilitários ───────────── */
 
@@ -216,32 +217,41 @@ function MarkDialog({row:r,mark:m,operators,canEdit,onClose,onRecord,onChanged}:
 const stopText=(r:R)=>!r.downtime_start?'Sem parada':`${shortWhen(r.downtime_start)} → ${r.downtime_end?`${shortWhen(r.downtime_end)} · ${fmtHours(r.downtimeHours??0)}\u00a0h`:'em curso'}`;
 /** Horas da estimativa com até 2 casas (a mesma conta do valor estimado). */
 const hours2=(h:number)=>h.toLocaleString('pt-BR',{maximumFractionDigits:2});
-/** Lucro cessante que entra no valor total: o congelado na conclusão ou, na corretiva aberta com parada, a estimativa
- * pelas horas paradas até agora × valor/hora atual do tipo. Nulo sem valor/hora, sem parada ou no registro anulado. */
+/** Lucro cessante que entra no valor total: o congelado na conclusão ou, na corretiva aberta com parada, o "em curso" que o
+ * servidor calcula com a mesma regra dos indicadores (só a jornada, sem o que já foi congelado em outra corretiva). Nulo sem
+ * valor/hora, sem parada ou no registro anulado. */
 function lostValue(r:R):{cents:number|null,estimated:boolean,noHourly:boolean}{
  if(r.status==='anulada')return {cents:null,estimated:false,noHourly:false};
  if(r.lost_hours!=null)return {cents:r.lost_cents??null,estimated:false,noHourly:r.lost_cents==null};
  if(r.status==='em_andamento'&&r.downtime_start)return r.hourly_cents==null?{cents:null,estimated:true,noHourly:true}
-  :{cents:Math.round((r.downtimeHours??0)*r.hourly_cents),estimated:true,noHourly:false};
+  :{cents:r.lostEstimateCents??null,estimated:true,noHourly:false};
  return {cents:null,estimated:false,noHourly:false};
 }
-/** Lucro cessante: o congelado na conclusão; na corretiva aberta com parada, a estimativa pelas horas paradas × valor/hora
- * atual do tipo ("em curso" enquanto o equipamento está parado; parada já encerrada na liberação técnica conta até o
- * fim dela); sem valor/hora no tipo, "sem valor/hora". */
-function lostText(r:R):{value:string,note?:string}{
+/** "08h–20h" da jornada da frota que o servidor devolve junto. */
+const jornadaText=(j?:{start:string,end:string})=>j?`${hh(j.start)}–${hh(j.end)}`:'da jornada';
+/** Lucro cessante: o congelado na conclusão; na corretiva aberta com parada, o valor em curso (horas dentro da jornada × valor/hora
+ * atual do tipo; parada já encerrada na liberação técnica conta até o fim dela); sem valor/hora no tipo, "sem valor/hora".
+ * As horas fora da jornada não geram lucro cessante, e só a sobreposição real com outra corretiva vira "já conta em outra". */
+function lostText(r:R,jornada?:{start:string,end:string}):{value:string,note?:string}{
  if(r.status==='anulada')return {value:'Não conta (registro anulado)'};
+ const clock=r.downtimeHours??0,inJ=r.downtimeJornadaH??clock,where=jornadaText(jornada);
+ // Parte da parada fora da jornada: não conta no lucro cessante (nem como "outra corretiva").
+ const outside=clock-inJ>=0.01?`${hours2(inJ)} h na jornada ${where} de ${hours2(clock)} h paradas`:null;
  if(r.lost_hours!=null){
-  if(r.lost_cents==null)return {value:'sem valor/hora',note:`${fmtHours(r.lost_hours)} h paradas. Cadastre o valor/hora do tipo para as próximas.`};
-  const all=r.downtimeHours??r.lost_hours;
+  if(r.lost_cents==null)return {value:'sem valor/hora',note:`${outside??`${fmtHours(r.lost_hours)} h paradas`}. Cadastre o valor/hora do tipo para as próximas.`};
   // Parte da parada já congelada em outra corretiva do mesmo equipamento (sobreposição conta uma vez só).
-  return {value:money(r.lost_cents),note:all-r.lost_hours>=0.01?`${hours2(r.lost_hours)} h de ${hours2(all)} h paradas: o resto já conta em outra corretiva deste equipamento.`:`${fmtHours(r.lost_hours)} h paradas · congelado na conclusão`};
+  const shared=inJ-r.lost_hours>=0.01;
+  const base=shared?`${hours2(r.lost_hours)} h de ${hours2(inJ)} h na jornada ${where}${outside?` (${hours2(clock)} h paradas)`:''}: o resto já conta em outra corretiva deste equipamento.`
+   :`${outside??`${fmtHours(r.lost_hours)} h paradas`} · congelado na conclusão`;
+  return {value:money(r.lost_cents),note:base};
  }
  if(!r.downtime_start)return {value:'Sem parada'};
  if(r.status!=='em_andamento')return {value:'—'};
  const ended=!!r.downtime_end,prefix=ended?'':'em curso · ';
  if(r.hourly_cents==null)return {value:`${prefix}sem valor/hora`};
+ const h=r.lostEstimateHours??0,what=outside&&Math.abs(h-inJ)<0.01?outside:`${hours2(h)} h`,share=inJ-h>=0.01?` (${hours2(inJ-h)} h já contam em outra corretiva deste equipamento)`:'';
  return {value:`${prefix}${money(lostValue(r).cents)} estimado`,
-  note:`${hours2(r.downtimeHours??0)} h × ${money(r.hourly_cents)}/h ${ended?'(parada encerrada na liberação técnica)':'até agora'}. Congela na conclusão.`};
+  note:`${what}${share} × ${money(r.hourly_cents)}/h ${ended?'(parada encerrada na liberação técnica)':'até agora'}. Congela na conclusão.`};
 }
 /** Valor total da corretiva (spec 7.5): custos + lucro cessante (congelado ou estimado). Sem valor/hora, só os custos. */
 function totalValue(r:R){
@@ -256,8 +266,8 @@ const stoppedNow=(r:R)=>!!r.stopped&&r.status==='em_andamento'&&!r.downtime_end;
 
 /** Corretiva no registro: origem (com o checklist que a abriu), parada, lucro cessante, custos e o valor total
  * (custos + lucro cessante, spec 7.5): estimado na corretiva aberta com parada; sem valor/hora, só os custos. */
-function CorrectiveFacts({r,onChecklist,onCosts}:{r:R,onChecklist?:()=>void,onCosts?:()=>void}){
- const lost=lostText(r),v=totalValue(r);
+function CorrectiveFacts({r,jornada,onChecklist,onCosts}:{r:R,jornada?:{start:string,end:string},onChecklist?:()=>void,onCosts?:()=>void}){
+ const lost=lostText(r,jornada),v=totalValue(r);
  const valueNotes=[valueNote(v),r.status==='anulada'&&'registro anulado: o lucro cessante não conta'].filter(Boolean);
  return <div className="mtc-facts">
   <div className="review-grid">
@@ -313,7 +323,7 @@ export function RecordDialog({id,onClose,onChanged}:{id:string,onClose:()=>void,
   <div className="review">
    <div className="badge-group"><Badge tone={RECORD[r.status][1]}>{RECORD[r.status][0]}</Badge>{r.late?<Badge tone="warning">Registro tardio</Badge>:null}{r.stopped?stoppedNow(r)?<Badge tone="danger"><Lock size={11}/> Equipamento parado</Badge>:<Badge><Lock size={11}/> Ficou parado</Badge>:null}</div>
    <div className="review-grid"><div><small>Início</small><b>{fmt(r.started_at)}</b></div><div><small>Fim</small><b>{r.ended_at?fmt(r.ended_at):'Em andamento'}</b></div><div><small>Horas dedicadas</small><b>{hours(r.hours)}{r.manHours!=null&&r.manHours!==r.hours?` · ${hours(r.manHours)} homem-hora`:''}</b></div><div><small>Responsável</small><b>{r.responsible_name}</b>{d.team.length>0&&<small>Equipe: {(d.team as R[]).map(t=>t.name).join(', ')}</small>}</div></div>
-   {r.kind==='corretiva'&&<CorrectiveFacts r={r} onChecklist={()=>setChecklist(true)} onCosts={d.canEdit&&r.status==='concluida'?()=>setCosts(true):undefined}/>}
+   {r.kind==='corretiva'&&<CorrectiveFacts r={r} jornada={d.jornada} onChecklist={()=>setChecklist(true)} onCosts={d.canEdit&&r.status==='concluida'?()=>setCosts(true):undefined}/>}
    {r.reading!=null&&<p className="flow-description">{r.kind==='corretiva'&&!r.reading_at_end?'Horímetro da falha':'Leitura no fim'}: {num(r.reading)} {r.reading_kind==='horimetro'?'h':'km'}</p>}
    {r.status==='anulada'&&<div className="notice warn"><Ban size={17}/><span>Anulado por {r.voided_by_name} em {fmt(r.voided_at)}: {r.void_reason}</span></div>}
    {r.kind==='preventiva'?<>
@@ -432,7 +442,7 @@ export function Correctives({refreshKey}:{refreshKey:number}){
    {label:'Corretivas',value:c.total,hint:filters.periodo==='todos'?'todo o histórico':`últimos ${PERIODS.find(p=>p[0]===filters.periodo)?.[1]}`,color:'var(--ink)',active:!filters.status&&!filters.equipment,onClick:()=>setFilters(x=>({...x,status:'',equipment:''}))},
    {label:'Em andamento',value:c.open,hint:c.stopped?`${c.stopped} com equipamento parado`:'nenhum equipamento parado',color:'var(--evt)',active:filters.status==='em_andamento',onClick:()=>f('status',filters.status==='em_andamento'?'':'em_andamento')},
    {label:'Horas de manutenção',value:hours(c.hours),hint:'corretivas concluídas',color:'var(--brand)'},
-   {label:'Tempo médio de reparo',value:hours(c.mttr),hint:'MTTR das concluídas',color:'var(--imp)'},
+   {label:'Tempo médio de reparo',value:hours(c.mttr),hint:'média em horas corridas das concluídas (o MTTR dos Indicadores conta só a jornada)',color:'var(--imp)'},
    {label:'Mais corretivas',value:c.top?c.top.tag:'—',hint:c.top?`${c.top.n} no período`:'sem registros',color:'var(--occ)',active:!!topId&&filters.equipment===topId,onClick:topId?()=>f('equipment',filters.equipment===topId?'':topId):undefined},
   ]}/>
   <section className="n-panel">

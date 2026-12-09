@@ -9,8 +9,8 @@ import {type Member,isManager,requireAny} from './permissions';
 import {audit,hourlyCents} from './registry';
 import {reaisToCents} from './finance-requests';
 import {macroOf,type Origin} from './maintenance-macro';
-import {exclusiveHours,lostCents,type Span} from './maintenance-cost';
-import {DEFAULT_JORNADA,jornadaOf,type Jornada} from './maintenance-jornada';
+import {exclusiveHours,frozenOf,lostCents,lostOf,type LostRow,type Span} from './maintenance-cost';
+import {DEFAULT_JORNADA,hoursInJornada,jornadaOf,type Jornada} from './maintenance-jornada';
 import {computeCycle,usageRate,localDay,dateOf,markLabel,unitOf,previewMarks,type CyclePlan,type CycleRecord,type CycleStatus,type Method} from './maintenance-cycle';
 
 const id=()=>crypto.randomUUID();
@@ -568,6 +568,19 @@ const durationH=(r:Row)=>r.ended_at?Math.round((Date.parse(r.ended_at)-Date.pars
 /** Horas da parada própria do registro (aberta conta até agora); sem parada, null. */
 const downtimeH=(r:Row)=>r.downtime_start?Math.max(0,Math.round(((r.downtime_end?Date.parse(r.downtime_end):Date.now())-Date.parse(r.downtime_start))/36000)/100):null;
 
+/** Horas da parada dentro da jornada e, na corretiva aberta com parada, o lucro cessante "em curso" (mesma regra dos indicadores:
+ * só a jornada e sem a parte já congelada em outra corretiva do equipamento). Os registros precisam de `hourly_cents`. */
+async function jornadaFacts(ex:Executor,rows:Row[],j:Jornada){
+ const nowMs=Date.now(),open=rows.filter(r=>r.kind==='corretiva'&&r.status==='em_andamento'&&r.downtime_start);
+ const frozenRows=open.length?await ex.all("SELECT equipment_id,id,kind,status,downtime_start,downtime_end,lost_hours::float8 lost_hours,lost_cents FROM maintenance_records WHERE equipment_id=ANY(?::text[]) AND status<>'anulada' AND lost_hours IS NOT NULL AND downtime_start IS NOT NULL",[...new Set(open.map(r=>r.equipment_id as string))]):[];
+ return new Map(rows.map(r=>{
+  const stop=r.kind==='corretiva'&&!!r.downtime_start,end=r.downtime_end?Date.parse(r.downtime_end):nowMs;
+  const downtimeJornadaH=stop?hoursInJornada([[Date.parse(r.downtime_start),end]],Date.parse(r.downtime_start),end,j):null;
+  const est=stop&&r.status==='em_andamento'?lostOf(r as LostRow,r.hourly_cents??null,frozenOf(frozenRows.filter(f=>f.equipment_id===r.equipment_id) as LostRow[]),nowMs,j,true):null;
+  return [r.id as string,{downtimeJornadaH,lostEstimateHours:est?.hours??null,lostEstimateCents:est&&!est.blank?est.lost:null}];
+ }));
+}
+
 export async function maintenanceRecord(member:Member,recordId:string){
  const a=await requireAny(member,[...VIEW]) as Actor;
  // reading_at_end: a leitura do registro foi dada na conclusão (vira leitura "manutencao" ligada ao registro); sem ela,
@@ -581,7 +594,8 @@ export async function maintenanceRecord(member:Member,recordId:string){
   r.team_ids.length?all('SELECT id,name FROM operators WHERE id = ANY(?::text[])',r.team_ids):[],
   all('SELECT id,kind,reason,opened_at FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL AND id IS DISTINCT FROM ?',r.equipment_id,r.impediment_id),
  ]);
- return {record:{...r,hours:durationH(r),manHours:r.ended_at?Math.round(durationH(r)!*(1+r.team_ids.length)*100)/100:null,downtimeHours:downtimeH(r)},notes,team,impediments,canEdit:canMaintain(a),canVoid:isManager(a)};
+ const j=await jornadaSetting(db()),facts=(await jornadaFacts(db(),[r],j)).get(r.id)!;
+ return {record:{...r,hours:durationH(r),manHours:r.ended_at?Math.round(durationH(r)!*(1+r.team_ids.length)*100)/100:null,downtimeHours:downtimeH(r),...facts},jornada:j,notes,team,impediments,canEdit:canMaintain(a),canVoid:isManager(a)};
 }
 
 export async function maintenanceRecords(member:Member,url:URL){
@@ -597,14 +611,15 @@ export async function maintenanceRecords(member:Member,url:URL){
   e.tag,e.type_id,t.name type_name,t.hourly_cents,p.name plan_name,(SELECT count(*)::int FROM maintenance_notes n WHERE n.record_id=r.id) notes_count
   FROM maintenance_records r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN equipment_types t ON t.id=e.type_id LEFT JOIN maintenance_plans p ON p.id=r.plan_id
   WHERE ${where.join(' AND ')} ORDER BY r.started_at DESC LIMIT 500`,...values);
- const list:Row[]=rows.map(r=>({...r,hours:durationH(r),downtimeHours:downtimeH(r)}));
+ const j=await jornadaSetting(db()),facts=await jornadaFacts(db(),rows,j);
+ const list:Row[]=rows.map(r=>({...r,hours:durationH(r),downtimeHours:downtimeH(r),...facts.get(r.id)}));
  const done=list.filter(r=>r.status==='concluida');
  const byEquipment=new Map<string,{tag:string,n:number}>();for(const r of list.filter(x=>x.status!=='anulada')){const v=byEquipment.get(r.equipment_id)||{tag:r.tag,n:0};v.n++;byEquipment.set(r.equipment_id,v);}
  const top=[...byEquipment.values()].sort((x,y)=>y.n-x.n)[0]||null;
  const hours=Math.round(done.reduce((s,r)=>s+(r.hours||0),0)*100)/100;
  // Tipos com tipo macro e valor/hora (editáveis pela Manutenção em maint/equipment-type).
  const [equipment,types,operators]=await Promise.all([all('SELECT id,tag,description,type_id,active FROM equipment ORDER BY tag'),all('SELECT id,name,macro_type,hourly_cents,updated_at FROM equipment_types ORDER BY name'),all('SELECT id,name,active FROM operators ORDER BY name')]);
- return {records:list,equipment,types,operators,period:days,
+ return {records:list,jornada:j,equipment,types,operators,period:days,
   cards:{total:list.filter(r=>r.status!=='anulada').length,open:list.filter(r=>r.status==='em_andamento').length,hours,mttr:done.length?Math.round(hours/done.length*100)/100:null,top,stopped:list.filter(r=>r.status==='em_andamento'&&r.stopped&&!r.downtime_end).length},
   canEdit:canMaintain(a),canVoid:isManager(a),generatedAt:now()};
 }
