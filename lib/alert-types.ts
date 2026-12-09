@@ -10,17 +10,18 @@ export type AlertModule='manutencao'|'os'|'abastecimento';
 export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string;occurrence?:string;appointment?:string;request?:string};
 export type AlertLink={view:string;os?:string;registro?:string};
 
-export const ALERT_TYPES:Record<AlertType,{label:string;module:AlertModule;severity:AlertSeverity}>={
- nc_critica:{label:'NC crítica',module:'manutencao',severity:'critico'},
- corretiva_aberta:{label:'Corretiva aberta',module:'manutencao',severity:'atencao'},
- equipamento_liberado:{label:'Equipamento liberado',module:'manutencao',severity:'ok'},
- preventiva_atrasada:{label:'Preventiva atrasada',module:'manutencao',severity:'atencao'},
- os_lancada:{label:'OS lançada',module:'os',severity:'info'},
- os_cancelada:{label:'OS cancelada',module:'os',severity:'atencao'},
- os_impacto:{label:'Impacto que pausa a OS',module:'os',severity:'critico'},
- abast_solicitacao:{label:'Nova solicitação de abastecimento',module:'abastecimento',severity:'info'},
- abast_agendado:{label:'Abastecimento agendado',module:'abastecimento',severity:'info'},
- estoque_minimo:{label:'Estoque mínimo',module:'abastecimento',severity:'atencao'}
+/** `repeats`: o aviso volta de hora em hora até a causa ser resolvida, só para quem resolve (`canResolve`, desenho 7.9). */
+export const ALERT_TYPES:Record<AlertType,{label:string;module:AlertModule;severity:AlertSeverity;repeats:boolean}>={
+ nc_critica:{label:'NC crítica',module:'manutencao',severity:'critico',repeats:true},
+ corretiva_aberta:{label:'Corretiva aberta',module:'manutencao',severity:'atencao',repeats:true},
+ equipamento_liberado:{label:'Equipamento liberado',module:'manutencao',severity:'ok',repeats:false},
+ preventiva_atrasada:{label:'Preventiva atrasada',module:'manutencao',severity:'atencao',repeats:true},
+ os_lancada:{label:'OS lançada',module:'os',severity:'info',repeats:false},
+ os_cancelada:{label:'OS cancelada',module:'os',severity:'atencao',repeats:false},
+ os_impacto:{label:'Impacto que pausa a OS',module:'os',severity:'critico',repeats:true},
+ abast_solicitacao:{label:'Nova solicitação de abastecimento',module:'abastecimento',severity:'info',repeats:true},
+ abast_agendado:{label:'Abastecimento agendado',module:'abastecimento',severity:'info',repeats:false},
+ estoque_minimo:{label:'Estoque mínimo',module:'abastecimento',severity:'atencao',repeats:true}
 };
 /** Ordem da tabela de tipos (desenho 7.1): é a ordem da tela e das listas gravadas. */
 export const ALERT_ORDER:AlertType[]=['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','os_lancada','os_cancelada','os_impacto','abast_solicitacao','abast_agendado','estoque_minimo'];
@@ -61,6 +62,13 @@ export function targetFor(type:AlertType,a:Member,refs:AlertRefs):AlertLink|null
  if(view==='op-os'&&refs.os)link.os=refs.os;
  return link;
 }
+
+/** Quem resolve a causa (e por isso é lembrado). Tabela simples por tipo: o que não repete não tem quem resolva. A Gestão passa por `has`. */
+const RESOLVERS:Partial<Record<AlertType,(a:Member)=>boolean>>={
+ nc_critica:a=>has(a,'manutencao'),corretiva_aberta:a=>has(a,'manutencao'),preventiva_atrasada:a=>has(a,'manutencao'),
+ os_impacto:a=>has(a,'planejamento'),abast_solicitacao:canPlan,estoque_minimo:isManager
+};
+export const canResolve=(type:AlertType,a:Member):boolean=>ALERT_TYPES[type].repeats&&!!RESOLVERS[type]?.(a);
 
 /** Tipos de uma pessoa: a lista personalizada (mesmo vazia) vence; nula segue o padrão do perfil. */
 export function effectiveTypes(custom:string[]|null|undefined,profileDefaults:string[]):AlertType[]{

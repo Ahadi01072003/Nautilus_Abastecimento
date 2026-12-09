@@ -31,7 +31,9 @@ CREATE TABLE IF NOT EXISTS alerts (
   org_id text,
   dedupe_key text NOT NULL UNIQUE,
   actor_id text,
-  created_at text NOT NULL
+  created_at text NOT NULL,
+  -- Lembretes (7.9): só avisos que repetem. Preenchido quando a causa deixa de estar aberta; nulo = ainda repete.
+  resolved_at text
 );
 CREATE INDEX IF NOT EXISTS alerts_created_idx ON alerts (created_at);
 
@@ -40,6 +42,8 @@ CREATE TABLE IF NOT EXISTS alert_receipts (
   member_id text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   created_at text NOT NULL,
   read_at text,
+  -- Última vez que o pop-up foi mostrado à pessoa: o lembrete volta 1 h depois.
+  shown_at text,
   PRIMARY KEY (alert_id, member_id)
 );
 CREATE INDEX IF NOT EXISTS alert_receipts_member_idx ON alert_receipts (member_id, created_at DESC);

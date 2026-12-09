@@ -122,7 +122,8 @@ test('corretiva aberta pela tela avisa a Manutenção, não quem abriu',async()=
  assert.equal(a.refs.registro,r.id);
  const who=await receipts(a.id);
  assert.ok(who.includes(tech2.id)&&who.includes(manager.id));
- assert.ok(!who.includes(tech.id),'quem abriu não recebe');
+ // O autor que resolve ganha só o recibo já lido e já mostrado (volta como lembrete em 1 h): nada de pop-up nem item no sino.
+ assert.ok(!(await listAlerts(tech)).items.some(i=>i.id===a.id),'quem abriu não vê o aviso');
  // Sem falha descrita e sem parada.
  const eq2=await equipment();
  await maintenanceMutate('maint/corrective',{operationKey:key(),equipmentId:eq2,origin:'inspecao',responsibleName:'Oficina',startedAt:new Date(Date.now()-3600000).toISOString(),stopped:false},tech);

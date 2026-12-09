@@ -27,8 +27,18 @@ test('emitAlert: só quem tem o tipo e pode abrir a tela recebe',async()=>{
  for(const m of [oper,plan,almox])assert.equal(await count(m),0);
 });
 test('emitAlert: quem fez a ação não recebe',async()=>{
- await clean();await emit('corretiva_aberta',{actorId:mant.id});
- assert.equal(await count(mant),0);assert.equal(await count(gestao),1);
+ await clean();await emit('os_cancelada',{actorId:oper.id});
+ assert.equal(await count(oper),0);assert.equal(await count(gestao),1);
+});
+test('emitAlert: o autor que resolve a causa só ganha o recibo já lido e mostrado, sem pop-up nem item no sino',async()=>{
+ await clean();const id=await emit('corretiva_aberta',{actorId:mant.id});
+ const r=(await db.first<{created_at:string;read_at:string;shown_at:string}>('SELECT created_at,read_at,shown_at FROM alert_receipts WHERE alert_id=? AND member_id=?',id,mant.id))!;
+ assert.equal(r.read_at,r.created_at);assert.equal(r.shown_at,r.created_at);
+ assert.equal((await pollAlerts(mant,'')).items.length,0);
+ const feed=await listAlerts(mant);assert.equal(feed.items.length,0);assert.equal(feed.unread,0);
+ assert.equal((await pollAlerts(gestao,'')).items.length,1);
+ // Quem resolve outro tipo, não: o Operador que cancela a OS não tem recibo.
+ await clean();await emit('os_cancelada',{actorId:oper.id});assert.equal(await count(oper),0);
 });
 test('emitAlert: escopo de organizações',async()=>{
  await clean();await emit('os_cancelada',{orgId:orgB});
