@@ -28,7 +28,7 @@
 .al-card{position:relative;pointer-events:auto;background:var(--surface,#f6f8f7);border:1px solid #d3dbd9;border-left:5px solid var(--al);border-radius:10px;box-shadow:0 10px 28px #0b2a3b29,0 1px 3px #0b2a3b1a;overflow:hidden;animation:al-in 220ms ease-out both}
 .al-out{animation:al-leave 180ms ease-in both}
 .al-head{display:flex;align-items:center;gap:8px;padding:0 4px 0 14px}
-.al-meta{flex:1;min-width:0;padding:6px 0;font-size:.66rem;line-height:1.3;font-weight:700;letter-spacing:.05em;color:var(--al);overflow-wrap:anywhere}
+.al-meta{flex:1;min-width:0;padding:6px 0;font-size:.75rem;line-height:1.3;font-weight:700;letter-spacing:.03em;color:var(--al);overflow-wrap:anywhere}
 .al-count{flex:none;font-size:.74rem;color:#375a6c;font-weight:600}
 .al-x{flex:none;width:44px;height:44px;display:flex;align-items:center;justify-content:center;background:none;border:0;color:#375a6c;border-radius:8px}
 .al-x:hover,.al-skip:hover{background:#e3e9e8}

@@ -11,11 +11,22 @@ import {emptyQueue,enqueue,advance,skipAll,ageLabel,sinceLabel,badgeLabel,type Q
 import type {AlertItem} from '@/lib/alerts';
 
 type Feed={unread:number;items:AlertItem[];cursor:string;remind?:AlertItem[]};
-const POLL_MS=30000,SHOW_MS=5000,LEAVE_MS=180;
+const POLL_MS=30000,SHOW_MS=5000,LEAVE_MS=180,LOAD_MS=15000;
 const ICON:Record<AlertModule,typeof Wrench>={manutencao:Wrench,os:ClipboardList,abastecimento:Fuel};
 const SEEN_KEY='al-resumo';
-/** Esc não fecha o cartão se um diálogo da tela está aberto (ele é quem recebe o Esc). */
+/** Diálogo da tela (ou a gaveta do menu no celular) aberto: ele recebe o Esc e cobre o cartão, que fica sob ele. */
 const dialogOpen=()=>!!document.querySelector('[role=dialog][data-state=open]');
+/** `dialogOpen` que reage à abertura e ao fechamento: observa só `data-state` e a entrada e saída de nós, sem polling. */
+function subscribeDialogs(notify:()=>void){
+ const o=new MutationObserver(notify);o.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-state']});
+ return()=>o.disconnect();
+}
+const useDialogOpen=()=>useSyncExternalStore(subscribeDialogs,dialogOpen,()=>false);
+/** Consulta com tempo limite folgado: um `fetch` pendurado não pode travar a tela (abortar não é erro para a pessoa). */
+async function loadLimited<T>(path:string):Promise<T>{
+ const c=new AbortController(),t=window.setTimeout(()=>c.abort(),LOAD_MS);
+ try{return await load<T>(path,c.signal)}finally{window.clearTimeout(t)}
+}
 
 /** Um cartão da fila: sai sozinho em 5 s; o tempo pausa com mouse, foco ou dedo em cima (e com o sino aberto ou a aba escondida). */
 function Popup({card,count,hold,leaving,onOpen,onClose,onSkip,onExpire}:{card:QCard;count:string;hold:boolean;leaving:boolean;onOpen:()=>void;onClose:()=>void;onSkip?:()=>void;onExpire:()=>void}){
@@ -47,14 +58,14 @@ export default function Alerts({onGo}:{onGo:(link:AlertLink)=>void}){
  const [open,setOpen]=useState(false),[items,setItems]=useState<AlertItem[]|null>(null),[listError,setListError]=useState(false);
  const cursor=useRef<string|null>(null),busy=useRef(false),alive=useRef(true),openRef=useRef(false),leavingRef=useRef(false);
  const mounted=useSyncExternalStore(()=>()=>{},()=>true,()=>false);// painel e fila saem da barra do topo (o desfoque dela prende o `position:fixed`)
- const bell=useRef<HTMLButtonElement>(null),panel=useRef<HTMLElement>(null);
+ const bell=useRef<HTMLButtonElement>(null),panel=useRef<HTMLElement>(null),dialog=useDialogOpen();
 
- const loadList=useCallback(async()=>{try{const f=await load<Feed>('alerts');if(!alive.current)return;setItems(f.items);setUnread(f.unread);setListError(false)}catch{if(alive.current)setListError(true)}},[]);
+ const loadList=useCallback(async()=>{try{const f=await loadLimited<Feed>('alerts');if(!alive.current)return;setItems(f.items);setUnread(f.unread);setListError(false)}catch{if(alive.current)setListError(true)}},[]);
  const poll=useCallback(async()=>{
   if(busy.current)return;busy.current=true;
   try{
    const first=cursor.current===null;
-   const f=await load<Feed>('alerts/poll'+(first?'':'?after='+encodeURIComponent(cursor.current!)));
+   const f=await loadLimited<Feed>('alerts/poll'+(first?'':'?after='+encodeURIComponent(cursor.current!)));
    if(!alive.current)return;
    cursor.current=f.cursor;setUnread(f.unread);
    const remind=f.remind||[];let rest=0;
@@ -93,18 +104,18 @@ export default function Alerts({onGo}:{onGo:(link:AlertLink)=>void}){
   document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);
  },[queue,closePanel,dismiss]);
 
- /** Marca como lido e leva ao item. Se marcar falhar, a pessoa chega ao item do mesmo jeito. */
- async function go(id:string,link:AlertLink){
-  try{const r=await post('alerts/read',{ids:[id]});if(typeof r.unread==='number')setUnread(r.unread)}catch{/* o aviso segue não lido no sino */}
+ /** Leva ao item na hora e marca como lido em segundo plano: com sinal ruim a navegação não espera; se marcar falhar, o aviso segue não lido no sino. */
+ function go(id:string,link:AlertLink){
   onGo(link);
+  post('alerts/read',{ids:[id]}).then(r=>{if(alive.current&&typeof r.unread==='number')setUnread(r.unread)},()=>{});
  }
  function openCard(c:QCard){
   if(c.kind==='summary'){dismiss();if(!openRef.current)togglePanel();return}
-  dismiss();void go(c.id,c.item!.link);
+  dismiss();go(c.id,c.item!.link);
  }
  function openRow(it:AlertItem){
   setItems(l=>l&&l.map(x=>x.id===it.id?{...x,read:true}:x));
-  closePanel(false);void go(it.id,it.link);
+  closePanel(false);go(it.id,it.link);
  }
  async function readAll(){
   try{await post('alerts/read',{all:true});setItems(l=>l&&l.map(x=>({...x,read:true})));setUnread(0)}catch{void loadList()}
@@ -146,7 +157,7 @@ export default function Alerts({onGo}:{onGo:(link:AlertLink)=>void}){
     </section>
    </>}
   <div className="al-stack" aria-live="polite" aria-label="Avisos novos">
-   {cur&&<Popup key={cur.id+'|'+queue.shown} card={cur} count={counter} hold={open||hiddenTab} leaving={leaving} onOpen={()=>openCard(cur)} onClose={dismiss} onSkip={queue.waiting.length?skip:undefined} onExpire={dismiss}/>}
+   {cur&&<Popup key={cur.id+'|'+queue.shown} card={cur} count={counter} hold={open||hiddenTab||dialog} leaving={leaving} onOpen={()=>openCard(cur)} onClose={dismiss} onSkip={queue.waiting.length?skip:undefined} onExpire={dismiss}/>}
   </div>
  </>,document.body)}
  </>;

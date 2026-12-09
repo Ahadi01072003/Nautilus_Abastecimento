@@ -77,6 +77,41 @@ const text=p=>p.$eval('.al-card',e=>e.innerText.replace(/\s+/g,' ')).catch(()=>n
   await p.waitForTimeout(600);await p.screenshot({path:path.join(out,'clique-corretiva-1280.png')});
   await ctx.close();
  }
+ // Revisão 1: o relógio do cartão para sob um diálogo aberto e o clique navega mesmo com `alerts/read` lento.
+ {
+  const {ctx,p}=await open(1280);
+  while(await p.$('.al-card')){await p.keyboard.press('Escape');await p.waitForTimeout(500);}
+  emit(1);await poll(p);await p.waitForSelector('.al-card');
+  await p.evaluate(()=>{const d=document.createElement('div');d.id='fake-dialog';d.setAttribute('role','dialog');d.setAttribute('data-state','open');document.body.appendChild(d)});
+  await p.waitForTimeout(6500);
+  ok('com um diálogo aberto o cartão não some depois de 5 s',!!(await p.$('.al-card')));
+  await p.evaluate(()=>document.getElementById('fake-dialog')?.remove());
+  await p.waitForTimeout(1500);
+  ok('fechado o diálogo, o cartão ainda não sumiu 1,5 s depois (o tempo corre só o que faltava)',!!(await p.$('.al-card')));
+  const gone=await p.waitForFunction(()=>!document.querySelector('.al-card'),null,{timeout:8000}).then(()=>true,()=>false);
+  ok('fechado o diálogo, o cartão some em até 5 s',gone);
+  await ctx.close();
+ }
+ {
+  const {ctx,p}=await open(390);
+  while(await p.$('.al-card')){await p.keyboard.press('Escape');await p.waitForTimeout(500);}
+  emit(1);await poll(p);await p.waitForSelector('.al-card');
+  await p.click('.mobile-menu');await p.waitForSelector('[role=dialog][data-state=open]',{timeout:5000});
+  await p.waitForTimeout(6500);
+  ok('com a gaveta do menu aberta o cartão não some depois de 5 s',!!(await p.$('.al-card')));
+  await ctx.close();
+ }
+ {
+  const {ctx,p}=await open(1280);
+  while(await p.$('.al-card')){await p.keyboard.press('Escape');await p.waitForTimeout(500);}
+  await p.route('**/api/alerts/read',async r=>{await new Promise(f=>setTimeout(f,12000));await r.continue()});
+  emit(1);await poll(p);await p.waitForSelector('.al-card');
+  const t0=Date.now();await p.click('.al-body');
+  const went=await p.waitForFunction(()=>location.search.includes('modulo=op-os')&&location.search.includes('os='),null,{timeout:3000}).then(()=>true,()=>false);
+  ok('clicar no cartão navega mesmo com alerts/read lento (12 s)',went,`${Date.now()-t0} ms; ${p.url()}`);
+  await p.waitForTimeout(600);ok('o cartão some ao clicar, sem esperar a rota',!(await p.$('.al-card')),String(await text(p)));
+  await p.unroute('**/api/alerts/read');await ctx.close();
+ }
  // Menos movimento: só o fade, sem deslocamento.
  {
   const {ctx,p}=await open(1280,{reducedMotion:'reduce'});
