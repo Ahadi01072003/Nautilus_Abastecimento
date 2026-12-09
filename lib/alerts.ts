@@ -10,6 +10,9 @@ export type AlertItem={id:string;type:AlertType;severity:AlertSeverity;module:Al
 export type AlertFeed={unread:number;items:AlertItem[];cursor:string};
 const KEEP_DAYS=90,POLL_MAX=10,LIST_MAX=50,READ_MAX=200;
 
+const SHORT=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+/** Data e hora curtas (dd/mm HH:mm) no horário de Brasília, para o detalhe dos avisos. */
+export function brShort(iso:string){const p=Object.fromEntries(SHORT.formatToParts(new Date(iso)).map(x=>[x.type,x.value]));return `${p.day}/${p.month} ${p.hour}:${p.minute}`;}
 const cut=(s:string,max:number)=>s.length>max?s.slice(0,max-1)+'…':s;
 /** Escopo de organizações: aviso sem organização, ou pessoa sem escopo, vale para todos. */
 const inScope=(orgId:string|null,scope:string[]|null|undefined)=>!orgId||!scope?.length||scope.includes(orgId);

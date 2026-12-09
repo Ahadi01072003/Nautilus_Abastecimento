@@ -346,6 +346,7 @@ export async function operationMutate(path:string,b:Row,member:Member){
     await closeInterval(tx,r.id,ev,from);await openInterval(tx,r.id,'interrompido',ev,from);
     await tx.run("UPDATE os_steps SET status='pausada' WHERE id=?",r.id);
    }
+   if(pausesOs)await emitAlert(tx,{type:'os_impacto',dedupeKey:'os_impacto:'+oid,title:`${osNumber(wo.number)} pausada por impacto`,detail:`${category!.name}: ${description}`,refs:{os:wo.id,occurrence:oid},orgId:wo.org_id,actorId:a.id});
    await audit(tx,a,`Operação: ${kind==='bloqueio'?'bloqueio registrado':pausesOs?'impacto que pausa a OS registrado':kind==='impacto'?'impacto registrado':'ocorrência registrada'}`,wo.id,{number:wo.number,step:s.step_key,occurrence:oid,late:!!late,...(kind==='impacto'?{impactEnd}:{}),...(pausesOs?{paused:running.map(r=>r.step_key)}:{})});
    return {ok:true,id:oid,message:blocking?`${label} bloqueada. O tempo efetivo parou; o prazo continua correndo.`:pausesOs?(running.length?`OS pausada por impacto: ${running.length} etapa(s) pausada(s).`:'Impacto registrado. A OS continua pausada.'):kind==='impacto'&&!impactEnd?'Impacto registrado em aberto. Registre a solução quando ele terminar.':'Apontamento registrado.'};
   }

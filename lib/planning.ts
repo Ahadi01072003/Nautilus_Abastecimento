@@ -6,6 +6,7 @@ import {db,type Executor,type Row} from './db';
 import {AppError,required,text} from './domain';
 import {type Member,isManager,has,requireAny,canSeeOrders,canCancelOrders} from './permissions';
 import {audit,idList} from './registry';
+import {emitAlert,brShort} from './alerts';
 import {preventiveRows} from './maintenance';
 import {filterSectors} from './board';
 import {onPlanLaunched,onPlanReplaced} from './recovery-link';
@@ -515,6 +516,8 @@ export async function launchDraft(tx:Executor,a:Member,planId:string,key:string,
  const required=await createRequirements(tx,wid,plan);
  // Rascunho ligado a uma solicitação de recobrável autorizada: a solicitação passa a "Em execução".
  await onPlanLaunched(tx,a,plan.id,wid);
+ const org=await tx.first('SELECT acronym FROM requester_orgs WHERE id=?',plan.org_id);
+ await emitAlert(tx,{type:'os_lancada',dedupeKey:'os_lancada:'+wid,title:`${osNumber(w!.number)} lançada`,detail:`${plan.activity_name} · ${org?.acronym??'—'} · início ${brShort(plan.planned_start)}`,refs:{os:wid},orgId:plan.org_id,actorId:a.id});
  await audit(tx,a,'Planejamento: OS lançada',wid,{number:w!.number,planId:plan.id,steps:plan.steps.filter(x=>x.included).length,reservations:plan.steps.flatMap(s=>s.equipment_ids).length,checklists:required});
  return {workOrderId:wid,number:w!.number as number};
 }

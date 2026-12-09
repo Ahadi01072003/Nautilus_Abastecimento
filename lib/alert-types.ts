@@ -6,8 +6,8 @@ import {canPlan,canRecord,canSeeOrders,has,isManager,modules,type Member,type Pr
 export type AlertType='nc_critica'|'corretiva_aberta'|'equipamento_liberado'|'preventiva_atrasada'|'os_lancada'|'os_cancelada'|'os_impacto'|'abast_solicitacao'|'abast_agendado'|'estoque_minimo';
 export type AlertSeverity='critico'|'atencao'|'info'|'ok';
 export type AlertModule='manutencao'|'os'|'abastecimento';
-/** Ids de que o link precisa; gravados no aviso quando ele nasce. */
-export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string};
+/** Ids de que o link precisa e ids do item cuja situação define a causa do aviso (a checagem de causa aberta usa `occurrence`, `appointment` e `request`). */
+export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string;occurrence?:string;appointment?:string;request?:string};
 export type AlertLink={view:string;os?:string;registro?:string};
 
 export const ALERT_TYPES:Record<AlertType,{label:string;module:AlertModule;severity:AlertSeverity}>={

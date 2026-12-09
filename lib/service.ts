@@ -1,6 +1,7 @@
 import {scheduledDate,appointmentVersion} from './scheduling';
 import {Member,Profile,isManager,canPlan,canRecord,canRequest,has,requireProfile,modules,profiles,PROFILE_MODULE,capabilities as allCapabilities} from './permissions';
 import {enqueue,enqueueMinimum} from './notifications';
+import {emitAlert,brShort} from './alerts';
 import {emailSetup,sendResendEmail} from './resend';
 import {db,type Executor,type Row} from './db';
 import {defaultPassword,hashPassword,normalizeUsername,checkTemporaryPassword} from './auth';
@@ -18,11 +19,17 @@ const LOCAL_DAY="to_char((occurred_at::timestamptz) AT TIME ZONE 'America/Sao_Pa
 export async function requireFresh(a:Member){const current=await first('SELECT profile,active FROM members WHERE id=?',a.id);if(!current?.active||current.profile!==a.profile)throw new AppError('Seu acesso mudou. Atualize a tela.',403);}
 function audit(tx:Executor,a:Row,action:string,entityId:string,detail:unknown){return tx.run('INSERT INTO audits(id,action,entity_id,author_id,author_name,created_at,detail) VALUES(?,?,?,?,?,?,?)',id(),action,entityId,a.id,a.name,now(),JSON.stringify(detail));}
 /** Abre a solicitação de reposição quando o saldo atinge o mínimo (uma ativa por combustível). */
-async function openReplenishment(tx:Executor,fuelId:string,leadDays?:number){
+async function openReplenishment(tx:Executor,a:Member,fuelId:string,leadDays?:number){
  const fuel=await tx.first('SELECT lead_days FROM fuels WHERE id=?',fuelId);const lead=leadDays??fuel?.lead_days;if(lead===undefined)return;
  const hs=await tx.all('SELECT date FROM holidays');const opened=now();const deadline=businessDeadline(opened,lead,hs.map(h=>h.date));
- await tx.run("INSERT INTO requests(id,fuel_id,requested_milli,stock_reference_milli,opened_at,deadline,status) SELECT ?::text,id,capacity_milli-stock_milli,stock_milli,?::text,?::text,'open' FROM fuels WHERE id=? AND active=1 AND stock_milli<=minimum_milli AND NOT EXISTS(SELECT 1 FROM requests WHERE fuel_id=? AND status IN ('open','purchasing','partial')) ON CONFLICT DO NOTHING",id(),opened,deadline,fuelId,fuelId);
+ const rid=id();
+ const created=await tx.run("INSERT INTO requests(id,fuel_id,requested_milli,stock_reference_milli,opened_at,deadline,status) SELECT ?::text,id,capacity_milli-stock_milli,stock_milli,?::text,?::text,'open' FROM fuels WHERE id=? AND active=1 AND stock_milli<=minimum_milli AND NOT EXISTS(SELECT 1 FROM requests WHERE fuel_id=? AND status IN ('open','purchasing','partial')) ON CONFLICT DO NOTHING",rid,opened,deadline,fuelId,fuelId);
  await enqueueMinimum(tx,fuelId,opened);
+ if(created){
+  const f=await tx.first('SELECT name,unit,stock_milli,minimum_milli FROM fuels WHERE id=?',fuelId);
+  const qty=(m:number)=>`${(m/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})} ${f!.unit}`;
+  await emitAlert(tx,{type:'estoque_minimo',dedupeKey:'estoque_minimo:'+rid,title:`${f!.name} no estoque mínimo`,detail:`Saldo ${qty(f!.stock_milli)} · mínimo ${qty(f!.minimum_milli)}`,refs:{request:rid},actorId:a.id});
+ }
 }
 /** Horímetro informado no abastecimento entra nas leituras do equipamento (Manutenção): segue as mesmas regras
  * da leitura digitada. Na solicitação, evita um valor que depois nenhum abastecimento conseguiria atender. */
@@ -91,6 +98,7 @@ export async function mutate(path:string,b:Row,a:Member){
    await tx.run('INSERT INTO appointments(id,operation_key,equipment_id,equipment_tag,equipment_name,fuel_id,fuel_name,hourmeter_milli,requester_id,requester_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',created,key,e.id,e.tag,e.description,f.id,f.name,hour,a.id,a.name,t,t);
    await audit(tx,a,'Abastecimento solicitado',created,{equipment:e.tag,fuel:f.name,hourmeter:hour/1000});
    await enqueue(tx,'requested',created,t);
+   await emitAlert(tx,{type:'abast_solicitacao',dedupeKey:'abast_solicitacao:'+created,title:'Nova solicitação de abastecimento',detail:`${e.tag} · ${f.name} · por ${a.name}`,refs:{appointment:created},actorId:a.id});
   });
   return {id:created};
  }
@@ -105,6 +113,7 @@ export async function mutate(path:string,b:Row,a:Member){
    if(!changed)throw new AppError('A solicitação mudou. Atualize a tela antes de agendar.',409);
    await audit(tx,a,previous.status==='scheduled'?'Abastecimento reagendado':'Abastecimento agendado',aid,{before:{scheduledAt:previous.scheduled_at,assignedId:previous.assigned_member_id},after:{scheduledAt:date,assignedId:assigned?.id||null,assignedName:assigned?.name||null}});
    await enqueue(tx,'scheduled',aid,t,version+1);
+   await emitAlert(tx,{type:'abast_agendado',dedupeKey:`abast_agendado:${aid}:${version+1}`,title:'Abastecimento agendado',detail:`${previous.equipment_tag} · ${previous.fuel_name} · ${brShort(date)}`,refs:{appointment:aid},actorId:a.id});
   });
   return {ok:true};
  }
@@ -148,7 +157,7 @@ export async function mutate(path:string,b:Row,a:Member){
    await tx.run('INSERT INTO supplies(id,operation_key,fuel_id,equipment_id,operator_id,quantity_milli,occurred_at,created_at,author_id,author_name,equipment_tag,equipment_name,operator_name,fuel_name,unit,hourmeter_milli,hourmeter_end_milli,notes,appointment_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',created,key,f.id,e.id,o.id,quantity,date,t,a.id,a.name,e.tag,e.description,o.name,f.name,f.unit,hour,end,notes,appointment?.id||null);
    await audit(tx,a,'Abastecimento registrado',created,{quantity:quantity/1000,equipment:e.tag,fuel:f.name,appointmentId:appointment?.id||null});
    await enqueue(tx,'completed',created,t,0,'supplies');
-   await openReplenishment(tx,f.id);
+   await openReplenishment(tx,a,f.id);
   });
   return {id:created};
  }
@@ -178,7 +187,7 @@ export async function mutate(path:string,b:Row,a:Member){
    await tx.run('INSERT INTO movements(id,operation_key,fuel_id,delta_milli,kind,request_id,expected_version,occurred_at,author_id,author_name,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)',id(),key,f.id,delta,adjustment?'adjustment':'receipt',requestId,adjustment?b.version:null,t,a.id,a.name,reason);
    if(adjustment)await tx.run('UPDATE fuels SET provisional=0 WHERE id=?',f.id);
    await audit(tx,a,adjustment?'Estoque conferido':'Reposição recebida',f.id,{delta:delta/1000,reason,requestId});
-   await openReplenishment(tx,f.id);
+   await openReplenishment(tx,a,f.id);
   });
   return {ok:true};
  }
@@ -259,7 +268,7 @@ export async function mutate(path:string,b:Row,a:Member){
     await tx.run("INSERT INTO movements(id,operation_key,fuel_id,delta_milli,kind,occurred_at,author_id,author_name,reason) VALUES(?,?,?,?,'initial',?,?,?,'Saldo inicial provisório')",id(),'initial:'+fid,fid,balance,t,a.id,a.name);
    }
    await audit(tx,a,old?'Parâmetros atualizados':'Combustível cadastrado',fid,{before:old,after:{name,unit,capacity:capacity/1000,minimum:minimum/1000,lead,active:b.active!==false}});
-   await openReplenishment(tx,fid,lead);
+   await openReplenishment(tx,a,fid,lead);
   });
   return {id:fid};
  }
