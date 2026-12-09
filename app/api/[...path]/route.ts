@@ -9,6 +9,7 @@ import {realizeActivity,validateRealized,recoverableEquipment} from '@/lib/reali
 import {financeConfig,financeRequestsMutate,requestDetail,requestList} from '@/lib/finance-requests';
 import {uploadAttachment,downloadAttachment,readAttachmentBody} from '@/lib/finance-files';
 import {centralState} from '@/lib/central';
+import {pollAlerts,listAlerts,markAlertsRead} from '@/lib/alerts';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
 import {maintenanceKpis,maintenanceKpisEquipment} from '@/lib/maintenance-kpis';
 import {equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '@/lib/equipment-checklist';
@@ -71,6 +72,8 @@ export async function GET(req:Request){try{
  if(path==='registry/checklist-versions'){await rateLimit(member.id,'read');return json(await checklistVersions(member,url.searchParams.get('id')||''));}
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
+ if(path==='alerts/poll'){await rateLimit(member.id,'alerts');return json(await pollAlerts(member,url.searchParams.get('after')||null));}
+ if(path==='alerts'){await rateLimit(member.id,'read');return json(await listAlerts(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}
  if(path==='maint/kpis'){await rateLimit(member.id,'read');return json(await maintenanceKpis(member,url));}
  if(path==='maint/kpis/equipment'){await rateLimit(member.id,'read');return json(await maintenanceKpisEquipment(member,url));}
@@ -142,6 +145,7 @@ export async function POST(req:Request){try{
  // Fluxos e checklists levam várias etapas/perguntas por envio.
  // Empréstimo, assinatura e devolução levam as duas assinaturas feitas na tela (até 400 KB cada).
  const body=await boundedJSON(req,path==='flows/save'||path==='registry/checklists'||path==='planning/save'||path==='maint/plan'?262144:path==='tools/loans/issue'||path==='tools/loans/sign'||path==='tools/loans/return'?900000:undefined);
+ if(path==='alerts/read')return json(await markAlertsRead(member,body));
  // Links do portal só com APP_URL (sem ele, usuários e links são recusados). E-mails ao cliente saem por after().
  if(path.startsWith('commercial/'))return json(await commercialMutate(path,body,member));
  if(path.startsWith('registry/'))return json(await registryMutate(path,body,member));

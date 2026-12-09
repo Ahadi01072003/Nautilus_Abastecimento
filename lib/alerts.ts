@@ -1,0 +1,78 @@
+// Notificações: grava o aviso e os destinatários na mesma transação da ação (`emitAlert`) e serve o sino
+// (lista, consulta de novos, marcar como lido). O acesso é reconferido a cada leitura (cadastro atual), nunca só na emissão.
+import {AppError} from './domain';
+import {db,type Executor,type Row} from './db';
+import {loadAccess,effectiveCaps,type Member} from './permissions';
+import {ALERT_TYPES,targetFor,effectiveTypes,type AlertType,type AlertSeverity,type AlertModule,type AlertRefs,type AlertLink} from './alert-types';
+
+export type AlertInput={type:AlertType;dedupeKey:string;title:string;detail?:string;refs?:AlertRefs;orgId?:string|null;actorId?:string|null;at?:string};
+export type AlertItem={id:string;type:AlertType;severity:AlertSeverity;module:AlertModule;title:string;detail:string;createdAt:string;read:boolean;link:AlertLink};
+export type AlertFeed={unread:number;items:AlertItem[];cursor:string};
+const KEEP_DAYS=90,POLL_MAX=10,LIST_MAX=50,READ_MAX=200;
+
+const cut=(s:string,max:number)=>s.length>max?s.slice(0,max-1)+'…':s;
+/** Escopo de organizações: aviso sem organização, ou pessoa sem escopo, vale para todos. */
+const inScope=(orgId:string|null,scope:string[]|null|undefined)=>!orgId||!scope?.length||scope.includes(orgId);
+
+/** Grava o aviso e um recibo por destinatário. Devolve o id, ou `null` se a `dedupeKey` já existia. */
+export async function emitAlert(tx:Executor,input:AlertInput):Promise<string|null>{
+ const id=crypto.randomUUID(),at=input.at||new Date().toISOString(),refs=input.refs||{};
+ const row=await tx.first<{id:string}>('INSERT INTO alerts(id,type,severity,title,detail,refs,org_id,dedupe_key,actor_id,created_at) VALUES(?,?,?,?,?,?::text::jsonb,?,?,?,?) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id',
+  id,input.type,ALERT_TYPES[input.type].severity,cut(input.title,160),cut(input.detail||'',240),JSON.stringify(refs),input.orgId??null,input.dedupeKey,input.actorId??null,at);
+ if(!row)return null;
+ const members=await tx.all<Row>('SELECT id,profile,capabilities,org_scope,alert_types FROM members WHERE active=1');
+ const defaults=new Map((await tx.all<{profile:string;types:string[]}>('SELECT profile,types FROM alert_profile_defaults')).map(d=>[d.profile,d.types]));
+ const to=members.filter(m=>m.id!==input.actorId
+  &&effectiveTypes(m.alert_types,defaults.get(m.profile)||[]).includes(input.type)
+  &&inScope(input.orgId??null,m.org_scope)
+  &&targetFor(input.type,{id:m.id,profile:m.profile,name:'',capabilities:effectiveCaps(m.profile,m.capabilities),org_scope:m.org_scope||[]} as Member,refs)!==null).map(m=>m.id);
+ if(to.length)await tx.run('INSERT INTO alert_receipts(alert_id,member_id,created_at) SELECT ?,unnest(?::text[]),?',id,to,at);
+ return id;
+}
+
+/** Avisos que a pessoa ainda pode ver hoje (acesso e escopo atuais), do mais novo ao mais antigo. */
+async function visible(member:Member){
+ const me=await loadAccess(member) as Member&{org_scope:string[]};
+ const since=new Date(Date.now()-KEEP_DAYS*86400000).toISOString();
+ const rows=await db().all<Row>('SELECT a.id,a.type,a.severity,a.title,a.detail,a.refs,a.org_id,r.created_at,r.read_at FROM alert_receipts r JOIN alerts a ON a.id=r.alert_id WHERE r.member_id=? AND r.created_at>=?',me.id,since);
+ // Ordem em JS (mesma comparação do cursor), não na collation do banco.
+ return {me,rows:rows.sort((x,y)=>cursorOf(y)<cursorOf(x)?-1:1).filter(r=>r.type in ALERT_TYPES&&inScope(r.org_id,me.org_scope)&&targetFor(r.type,me,r.refs||{})!==null)};
+}
+const cursorOf=(r:Row)=>r.created_at+'|'+r.id;
+const after=(r:Row,cursor:string)=>cursorOf(r)>cursor;
+
+/** Monta os itens da página; NC crítica e equipamento liberado sem registro apontam a corretiva do impedimento (uma consulta). */
+async function build(me:Member,rows:Row[]):Promise<AlertItem[]>{
+ const imps=[...new Set(rows.filter(r=>!r.refs?.registro&&r.refs?.impediment&&['nc_critica','equipamento_liberado'].includes(r.type)).map(r=>r.refs.impediment as string))];
+ const byImp=new Map<string,string>();
+ if(imps.length)for(const x of await db().all<{id:string;impediment_id:string}>("SELECT id,impediment_id FROM maintenance_records WHERE kind='corretiva' AND impediment_id=ANY(?::text[]) ORDER BY created_at DESC",imps))if(!byImp.has(x.impediment_id))byImp.set(x.impediment_id,x.id);
+ return rows.map(r=>{
+  const refs:AlertRefs={...r.refs};if(!refs.registro&&refs.impediment&&byImp.has(refs.impediment))refs.registro=byImp.get(refs.impediment);
+  const t=ALERT_TYPES[r.type as AlertType];
+  return {id:r.id,type:r.type,severity:r.severity,module:t.module,title:r.title,detail:r.detail,createdAt:r.created_at,read:!!r.read_at,link:targetFor(r.type,me,refs)!};
+ });
+}
+
+/** Sem cursor: só o contador e o cursor do aviso mais novo. Com cursor: até 10 itens mais novos, do mais antigo ao mais novo. */
+export async function pollAlerts(member:Member,afterCursor:string|null):Promise<AlertFeed>{
+ const {me,rows}=await visible(member),unread=rows.filter(r=>!r.read_at).length;
+ if(!afterCursor)return {unread,items:[],cursor:rows[0]?cursorOf(rows[0]):''};
+ const news=rows.filter(r=>after(r,afterCursor)).reverse().slice(0,POLL_MAX);
+ return {unread,items:await build(me,news),cursor:news.length?cursorOf(news[news.length-1]):afterCursor};
+}
+/** Os 50 mais recentes, do mais novo ao mais antigo. */
+export async function listAlerts(member:Member):Promise<AlertFeed>{
+ const {me,rows}=await visible(member);
+ return {unread:rows.filter(r=>!r.read_at).length,items:await build(me,rows.slice(0,LIST_MAX)),cursor:rows[0]?cursorOf(rows[0]):''};
+}
+/** Marca como lidos só os recibos da própria pessoa; ids de outras pessoas ou inexistentes são ignorados. */
+export async function markAlertsRead(member:Member,body:Row):Promise<{ok:true;unread:number}>{
+ const now=new Date().toISOString();
+ if(body.all===true)await db().run('UPDATE alert_receipts SET read_at=? WHERE member_id=? AND read_at IS NULL',now,member.id);
+ else{
+  const ids=body.ids;
+  if(!Array.isArray(ids)||ids.length>READ_MAX||!ids.every(i=>typeof i==='string'))throw new AppError('Lista de avisos inválida.');
+  if(ids.length)await db().run('UPDATE alert_receipts SET read_at=? WHERE member_id=? AND read_at IS NULL AND alert_id=ANY(?::text[])',now,member.id,ids);
+ }
+ return {ok:true,unread:(await visible(member)).rows.filter(r=>!r.read_at).length};
+}
