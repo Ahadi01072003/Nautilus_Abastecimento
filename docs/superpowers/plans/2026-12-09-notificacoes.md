@@ -4,7 +4,7 @@
 
 **Objetivo:** avisos por perfil (10 tipos em Manutenção, OS e Abastecimento), com pop-up no canto superior direito, sino com histórico, padrão por perfil e ajuste por pessoa no cadastro.
 
-**Arquitetura:** cada ação grava o aviso e os destinatários na mesma transação (`emitAlert`). A tela consulta `alerts/poll` a cada 30 s com a aba visível. O servidor confere o acesso atual a cada leitura e devolve o link já resolvido para a pessoa. Uma rotina diária (cron das 08h, ou a primeira consulta depois das 08h no teste) gera o aviso das preventivas atrasadas e limpa os avisos com mais de 90 dias.
+**Arquitetura:** cada ação grava o aviso e os destinatários na mesma transação (`emitAlert`). A tela consulta `alerts/poll` a cada 30 s com a aba visível. O servidor confere o acesso atual a cada leitura e devolve o link já resolvido para a pessoa. Uma rotina diária (cron das 08h, ou a primeira consulta depois das 08h no teste) gera o aviso das preventivas atrasadas e limpa os avisos com mais de 90 dias. Avisos com causa aberta voltam de hora em hora para quem resolve, até a causa ser resolvida (desenho 7.9, mudança de 09/12).
 
 **Tecnologia:** Next.js 16.3 / React 19 (TypeScript), postgres.js (`lib/db.ts`, placeholders `?`), testes `node --test` com banco Postgres descartável (`tests/helpers.ts`).
 
@@ -17,7 +17,7 @@
 - Datas como texto ISO-8601 UTC; "hoje" e "08h" no fuso `America/Sao_Paulo`.
 - Migração nova: `db/migrations/0041_notificacoes.sql`, idempotente (`IF NOT EXISTS`), sem mexer em dados existentes além das sementes.
 - Gravidades: crítico `#bc424a`, atenção `#946113`, informação `#17627f`, ok `#277562`.
-- Pop-up: some em 8 s (crítico só fecha à mão), no máximo 3 cartões e um "+N avisos no sino"; entrada 220 ms (opacidade 0→1, translateY −12 px→0), saída 180 ms (opacidade →0, translateY −8 px); `prefers-reduced-motion`: só fade.
+- Pop-up (mudou em 09/12, desenho 7.4): todos aparecem, um cartão por vez, 5 s cada (crítico também), contador "2 de 7", "Pular" esvazia a fila; entrada 220 ms (opacidade 0→1, translateY −12 px→0), saída 180 ms (opacidade →0, translateY −8 px); `prefers-reduced-motion`: só fade.
 - Sino: 50 avisos mais recentes; selo "9+" acima de 9; guarda de 90 dias.
 - Testes: `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres npm test` (hoje 597), `npm run typecheck`, `npm run lint` (já existem 1 erro em `app/planning.tsx:151` e 4 avisos em `lib/portal-auth.ts`; não criar novos). Durante uma tarefa, rodar só os arquivos de teste dela: `node --import tsx --test --test-concurrency=1 tests/<arquivo>.test.ts`.
 - Commits pequenos, terminando com as linhas de atribuição desta sessão. Nada de push para `teste`.
@@ -28,7 +28,8 @@
 2. **Acesso revogado depois do aviso:** o aviso some do sino e do contador na próxima consulta, e a contagem de não lidos bate com a lista → teste em Tarefa 2.
 3. **Dois cliques, retry de rede ou duas abas:** um aviso e um recibo por pessoa; duas rotinas simultâneas rodam uma vez → testes em Tarefas 2 e 6.
 4. **Liberação em lote** (concluir corretiva com vários impedimentos): um único "equipamento liberado", só quando não sobra impedimento → teste em Tarefa 4.
-5. **Celular 320 px:** a pilha de pop-ups e o painel do sino não cobrem a barra do topo nem rolam para o lado; o "X" tem 44 px → conferência de tela na Tarefa 7.
+5. **Celular 320 px:** o cartão da fila e o painel do sino não cobrem a barra do topo nem rolam para o lado; o "X" e o "Pular" têm 44 px → conferência de tela na Tarefa 8.
+6. **Lembrete repetido ou eterno:** duas abas não mostram o mesmo lembrete na mesma hora; a causa resolvida para o lembrete na consulta seguinte; item apagado ou inativo conta como resolvido → testes na Tarefa 7.
 
 ---
 
@@ -255,14 +256,15 @@
 ### Task 6 (Tarefa 6): Rotina diária (preventivas atrasadas e limpeza)
 
 **Arquivos:**
-- Modificar: `lib/alerts.ts`
+- Criar: `lib/alert-jobs.ts` (rotina e, na Tarefa 7, os lembretes). Fica no topo do grafo de imports: importa `lib/alerts.ts` e `lib/maintenance.ts` e só as rotas o importam. `lib/alerts.ts` não pode importar `lib/maintenance.ts` (ciclo: maintenance já importa alerts).
+- Modificar: `db/migrations/0041_notificacoes.sql` (`alert_preventive_seen.alert_id text`, nulo)
 - Modificar: `app/api/[...path]/route.ts` (`cron/notifications` chama a rotina; `alerts/poll` chama `sweepIfDue` antes de ler)
 - Teste: `tests/alerts-sweep.test.ts`
 
 **Interfaces:**
 - `async function runDailySweep(now?:Date):Promise<{ran:boolean;overdue:number}>`:
   - reserva o dia de Brasília em `alert_sweeps` (`INSERT … ON CONFLICT DO NOTHING RETURNING`). Se não reservou, devolve `{ran:false,overdue:0}`.
-  - `preventiveRows()` de `lib/maintenance.ts`: as linhas com `status==='atrasada'` cujo `(planId, target)` não está em `alert_preventive_seen` são as novas. Grava todas como vistas.
+  - `preventiveRows()` de `lib/maintenance.ts`: as linhas com `status==='atrasada'` cujo `(planId, target)` não está em `alert_preventive_seen` são as novas. Grava todas como vistas, com o `alert_id` do aviso emitido (a Tarefa 7 usa isso para saber se a causa continua aberta).
   - Com pelo menos uma nova, emite um único `preventiva_atrasada`:
     - chave `preventiva_atrasada:<dia>`;
     - título `"1 preventiva atrasada"` ou `"<n> preventivas atrasadas"`;
@@ -284,7 +286,56 @@
 
 ---
 
-### Task 7 (Tarefa 7): Sino e pop-up
+### Task 7 (Tarefa 7): Lembretes até resolver a causa
+
+**Arquivos:**
+- Modificar: `db/migrations/0041_notificacoes.sql` (`alerts.resolved_at text` e `alert_receipts.shown_at text`, ambos nulos)
+- Modificar: `lib/alert-types.ts` (catálogo ganha `repeats`; nova `canResolve`)
+- Modificar: `lib/alerts.ts` (`emitAlert` com o recibo do autor que resolve; `pollAlerts` grava `shown_at` dos novos que devolve)
+- Modificar: `lib/alert-jobs.ts` (causas, lembretes; a rotina confere as causas e a limpeza poupa causa aberta)
+- Modificar: `app/api/[...path]/route.ts` (`alerts/poll` devolve também `remind`)
+- Teste: `tests/alerts-remind.test.ts`
+
+**Interfaces:**
+- `ALERT_TYPES[t].repeats`: `true` para `nc_critica`, `corretiva_aberta`, `preventiva_atrasada`, `os_impacto`, `abast_solicitacao`, `estoque_minimo`; `false` para os outros quatro.
+- `function canResolve(type:AlertType,a:Member):boolean` (desenho 7.9): Manutenção (`has(a,'manutencao')`) para os três da Manutenção; `has(a,'planejamento')` para `os_impacto`; `canPlan(a)` para `abast_solicitacao`; `isManager(a)` para `estoque_minimo`; `false` para quem não repete. A Gestão passa em todos pelo `has`.
+- `AlertItem` ganha `reminder?:boolean` (já foi mostrado antes; o cartão diz "lembrete").
+- `emitAlert`: se o tipo repete e o autor passa em `targetFor`, `canResolve` e no tipo marcado, grava também o recibo dele com `read_at` e `shown_at` = `created_at` (não aparece na hora; volta em 1 h se a causa seguir aberta).
+- `pollAlerts`: os itens novos devolvidos com cursor gravam `shown_at = agora` no recibo da pessoa.
+- `async function dueReminders(member:Member,now?:Date):Promise<AlertItem[]>` em `lib/alert-jobs.ts`:
+  - candidatos: recibos da pessoa de tipo que repete, aviso com `resolved_at` nulo, `shown_at` nulo ou ≤ agora − 1 h, visíveis pela mesma regra do sino (acesso, escopo, tipo marcado) e com `canResolve`;
+  - confere a causa dos candidatos; resolvida → `UPDATE alerts SET resolved_at` e sai da lista;
+  - para cada aberto, `UPDATE alert_receipts SET shown_at=? WHERE alert_id=? AND member_id=? AND (shown_at IS NULL OR shown_at<=?) RETURNING alert_id`: só entra quem a atualização devolveu (duas abas, um lembrete);
+  - `reminder` = `shown_at` anterior não nulo; ordem: crítico primeiro, depois do mais antigo ao mais novo; no máximo 20.
+- `async function openCauses(ex:Executor,alerts:{id:string;type:AlertType;refs:AlertRefs}[]):Promise<Set<string>>`: os ids cuja causa continua aberta, uma consulta por tipo (`id IN`):
+  - `nc_critica`: `equipment_impediments` de `refs.impediment` com `released_at IS NULL`;
+  - `corretiva_aberta`: `maintenance_records` de `refs.registro` com `status='em_andamento'`;
+  - `preventiva_atrasada`: alguma linha de `alert_preventive_seen` com esse `alert_id` cujo `(plan_id, cycle)` ainda está em `preventiveRows()` com `status==='atrasada'` e o mesmo marco;
+  - `os_impacto`: `occurrences` de `refs.occurrence` com `pauses_os=1 AND status='aberto'`;
+  - `abast_solicitacao`: `appointments` de `refs.appointment` com `status='requested'`;
+  - `estoque_minimo`: `requests` de `refs.request` com `status IN ('open','purchasing','partial')`;
+  - sem ref ou sem linha = resolvida.
+- `async function checkOpenCauses(now?:Date):Promise<number>`: confere todos os avisos que repetem com `resolved_at` nulo e grava `resolved_at` nos resolvidos. `runDailySweep` chama antes da limpeza, e a limpeza de 90 dias passa a poupar aviso que repete com `resolved_at` nulo.
+- Rota `GET alerts/poll`: `{...await pollAlerts(m,after), remind: await dueReminders(m)}`, nessa ordem (os novos já marcados não voltam como lembrete na mesma resposta).
+
+- [ ] **Passo 1: Escrever os testes que falham** em `tests/alerts-remind.test.ts`:
+  - `'lembrete: corretiva aberta volta ao Mantenedor depois de 1 h, não antes, e com reminder:true'`;
+  - `'lembrete: só quem resolve — o Operador vê a NC crítica uma vez e não é lembrado; o Mantenedor é lembrado'`;
+  - `'lembrete: concluir a corretiva para o lembrete e grava resolved_at'`;
+  - `'causa: impacto finalizado, solicitação agendada, reposição recebida e impedimento liberado encerram cada um o seu tipo'`;
+  - `'causa: preventiva feita encerra o aviso das atrasadas só quando todas as do aviso saem de atrasada'`;
+  - `'lembrete: duas consultas simultâneas da mesma pessoa entregam o lembrete uma vez'` (`Promise.all`);
+  - `'lembrete: o gestor que causou o estoque mínimo não recebe na hora e é lembrado depois de 1 h'`;
+  - `'lembrete: OS lançada e equipamento liberado nunca voltam'`;
+  - `'rotina: confere as causas e a limpeza de 90 dias poupa aviso com causa aberta'`.
+- [ ] **Passo 2: Rodar e ver falhar.**
+- [ ] **Passo 3: Implementar.**
+- [ ] **Passo 4: Rodar e ver passar.** Rodar também `tests/alerts.test.ts`, `tests/alerts-maint.test.ts`, `tests/alerts-os.test.ts` e `tests/alerts-sweep.test.ts`.
+- [ ] **Passo 5: Commit** `feat(notificações): lembrete de hora em hora até resolver a causa`.
+
+---
+
+### Task 8 (Tarefa 8): Sino e pop-up em fila
 
 **Arquivos:**
 - Criar: `app/alerts.tsx`, `app/alerts.css` (classes com prefixo `al-`)
@@ -297,18 +348,22 @@
 - Modificar: `scripts/ui/check-telas.cjs` (`--alerts`: depois de carregar, espera o sino e grava também a tela com o painel do sino aberto)
 
 **Interfaces:**
-- Consome: rotas da Tarefa 2; `ALERT_TYPES` e `MODULE_LABEL` (Tarefa 1).
-- Produz: `export default function Alerts({onGo}:{onGo:(link:AlertLink)=>void})`. Desenha o botão do sino (na `topbar-right`) e a pilha de pop-ups (`position:fixed`).
+- Consome: rotas da Tarefa 2 e o `remind` do poll (Tarefa 7); `ALERT_TYPES` e `MODULE_LABEL` (Tarefa 1).
+- Produz: `export default function Alerts({onGo}:{onGo:(link:AlertLink)=>void})`. Desenha o botão do sino (na `topbar-right`) e a fila de pop-ups (`position:fixed`, um cartão por vez).
 
 **Comportamento** (desenho 7.4, 7.5 e 7.8):
 - **Consultas:**
   - ao montar: `alerts/poll` sem cursor;
   - depois, a cada 30 s com `!document.hidden`, e no `visibilitychange`;
   - erro de rede ou 429: tenta na próxima volta, sem toast de erro.
-- **Primeira carga com `unread>0`:** um cartão "Você tem N avisos não lidos", que abre o sino. Aparece uma vez por sessão (`sessionStorage`, chave `al-resumo`).
-- **Itens novos:** viram cartões, o mais novo em cima. O 4º em diante vira o cartão compacto "+N avisos no sino".
-  - Some em 8 s, com uma barra de tempo; pausa com mouse ou foco; o crítico não some.
-  - "X" (44 px) fecha sem marcar como lido; Esc fecha o cartão de cima.
+- **Fila (desenho 7.4, mudança de 09/12):** itens novos e `remind` entram numa fila e aparecem um por vez.
+  - Cada cartão fica 5 s, com uma barra de tempo; pausa com mouse, foco ou dedo em cima; o crítico também sai em 5 s.
+  - O crítico passa à frente dos que esperam, sem interromper o cartão da vez; o resto segue a ordem de chegada.
+  - Contador "k de n" quando a rodada tem mais de um (n = enfileirados desde que a fila ficou vazia).
+  - "X" (44 px) fecha o cartão da vez sem marcar como lido, e o próximo entra; Esc faz o mesmo. "Pular" (44 px) esvazia a fila; os avisos continuam no sino.
+  - Itens novos são deduplicados por id (o poll repete até 60 s); lembretes só contra o que já está na fila.
+  - Cartão de lembrete (`reminder:true`): "MÓDULO · lembrete · desde HH:mm" (ou "desde dd/mm HH:mm" se não for de hoje).
+- **Primeira carga:** os `remind` entram na fila; se sobrarem não lidos fora deles, um cartão "Você tem N avisos não lidos" no fim da fila, que abre o sino. Aparece uma vez por sessão (`sessionStorage`, chave `al-resumo`).
 - **Tocar no cartão ou na linha do sino:** `alerts/read {ids:[id]}` e depois `onGo(link)`.
 - **Painel do sino:**
   - `alerts` ao abrir; "Marcar todas como lidas" (`{all:true}`); vazio com o texto do desenho;
@@ -322,20 +377,20 @@
 - [ ] **Passo 2: Typecheck e lint:** `npm run typecheck && npm run lint`. Esperado: nada novo além do que já existia.
 - [ ] **Passo 3: Conferir as telas.** No banco local de telas `nautilus_ui` (ver `.claude/memoria/projetos/manutencao.md`, "Banco local de telas"):
   1. aplique a 0041;
-  2. emita alguns avisos para o `uiteste` (um de cada gravidade, mais de 3 para o "+N");
+  2. emita alguns avisos para o `uiteste` (um de cada gravidade, 7 para o contador da fila, e um lembrete vencido);
   3. `npm run build && npx next start -p 3137`;
   4. `node scripts/ui/check-telas.cjs --base http://localhost:3137 --user uiteste --pass Primeiro@2026 --modules painel,man-corretivas,op-os --widths 320,390,820,1280 --alerts --out /tmp/telas-alerts`.
 
-  Esperado: report sem falhas. O revisor abre os PNG do painel aberto e da pilha de pop-ups nas 4 larguras.
+  Esperado: report sem falhas. O revisor abre os PNG do painel aberto e do cartão da fila (com contador e "Pular") nas 4 larguras.
 - [ ] **Passo 4: Conferir à mão com Playwright:**
   - clicar num pop-up de corretiva abre a corretiva;
   - um de OS abre os Apontamentos da OS;
   - com `prefers-reduced-motion` o pop-up não se desloca.
-- [ ] **Passo 5: Commit** `feat(notificações): sino com histórico e pop-ups no canto superior direito`.
+- [ ] **Passo 5: Commit** `feat(notificações): sino com histórico e pop-ups em fila no canto superior direito`.
 
 ---
 
-### Task 8 (Tarefa 8): Cadastro (seção da pessoa e diálogo dos padrões)
+### Task 9 (Tarefa 9): Cadastro (seção da pessoa e diálogo dos padrões)
 
 **Arquivos:**
 - Modificar: `app/registry.tsx`:
@@ -360,7 +415,7 @@
 - O botão "Notificações por perfil" fica no cabeçalho do painel de Usuários e acessos, só para a Gestão.
 
 - [ ] **Passo 1: Implementar** os componentes e a integração.
-- [ ] **Passo 2: Typecheck e lint** (como na Tarefa 7).
+- [ ] **Passo 2: Typecheck e lint** (como na Tarefa 8).
 - [ ] **Passo 3: Conferir as telas:** `node scripts/ui/check-telas.cjs … --modules cad-colaboradores --widths 320,390,820,1280 --dialogs "cad-colaboradores:Notificações por perfil" --out /tmp/telas-cadastro`. Abra também o diálogo de um usuário com Playwright em 390 e 1280 e confira o selo, a lista filtrada e o "Voltar ao padrão do perfil".
 - [ ] **Passo 4: Rodar a suíte inteira uma vez:** `npm test`. Esperado: tudo passa, exceto a flake conhecida de `tests/finance.test.ts`.
 - [ ] **Passo 5: Commit** `feat(notificações): tipos de notificação no cadastro do usuário e padrões por perfil`.

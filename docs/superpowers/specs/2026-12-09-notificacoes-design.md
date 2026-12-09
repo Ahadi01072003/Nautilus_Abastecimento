@@ -38,7 +38,8 @@ Status: aprovado pelo usuário em 09/12/2026. Passou pela revisão do construtor
 
 1. **Vínculo:** cada perfil já vem com seus tipos marcados e, no cadastro da pessoa, o gestor marca ou desmarca. Cobre quem tem acesso adicional.
 2. **Alcance:** Manutenção, OS e Abastecimento, com os 10 tipos da seção 7.1.
-3. **Sem objeção às propostas da conversa:** sino com a lista e os não lidos; no máximo 3 pop-ups na tela e o resto como "+N"; o pop-up some em 8 s e o crítico fica até fechar; só recebe quem pode abrir a tela de destino; aviso só no sistema.
+3. **Sem objeção às propostas da conversa:** sino com a lista e os não lidos; no máximo 3 pop-ups na tela e o resto como "+N"; o pop-up some em 8 s e o crítico fica até fechar; só recebe quem pode abrir a tela de destino; aviso só no sistema. *(A fila e o tempo do pop-up foram trocados pela decisão 4.)*
+4. **Mudança de 09/12, 19h13:** todos os pop-ups aparecem, em sequência, de 4 a 5 s cada; a lista do sino continua; os avisos de alerta reaparecem a cada hora até a causa ser resolvida (7.4 e 7.9). Nos cartões seguintes: o lembrete vai **só para quem resolve a causa**, e a corretiva aberta repete **sempre, até concluir**, com o equipamento parado ou não.
 
 ## 6. Abordagens consideradas
 
@@ -151,26 +152,23 @@ OS
   - detalhe (até 2 linhas);
   - botão de fechar com área de toque de 44 px.
 - **Ação:** tocar no cartão leva à tela (e ao item) e marca o aviso como lido. O "X" só fecha, e o aviso continua não lido no sino.
-- **Tempo:** some em 8 s, com uma linha fina mostrando o tempo restante. O tempo pausa com o mouse ou o foco em cima. Crítico fica até a pessoa fechar ou tocar.
-- **Fila:**
-  - no máximo 3 cartões, o mais novo em cima;
-  - chegando mais, aparece um quarto cartão compacto, "+N avisos no sino", que abre o sino.
-- **Abrir o sistema:** os avisos antigos não viram uma rajada de pop-ups. Se houver não lidos, aparece um único cartão, "Você tem N avisos não lidos", que abre o sino. Ele aparece uma vez por sessão do navegador.
+- **Tempo (decisão 4):** cada cartão fica 5 s, com uma linha fina mostrando o tempo restante. O tempo pausa com o mouse, o foco ou o dedo em cima. O crítico também passa em 5 s e volta como lembrete (7.9).
+- **Fila (decisão 4):**
+  - todos os avisos aparecem, um cartão por vez, na ordem de chegada; o crítico passa à frente dos que ainda esperam;
+  - com mais de um na fila, o cartão mostra o contador "2 de 7";
+  - "Pular" dispensa o resto da fila, e os avisos continuam no sino; o "X" fecha só o cartão da vez;
+  - o aviso que chega com a fila andando entra no fim dela.
+- **Abrir o sistema:** os lembretes vencidos (7.9) entram na fila. Os outros não lidos, que não repetem, viram um único cartão no fim da fila, "Você tem N avisos não lidos", que abre o sino. Esse cartão aparece uma vez por sessão do navegador.
 - **Acessibilidade:**
   - a região é anunciada ao leitor de tela (educado; o crítico, com prioridade);
   - fechar pelo teclado com Esc.
 
 ```
                                    ┌──────────────────────────────────────┐
-                                   ▌ MANUTENÇÃO · agora                ✕ │
+                                   ▌ MANUTENÇÃO · agora          2 de 7 ✕ │
                                    ▌ ED-16-02 impedido por NC crítica     │
                                    ▌ “Freio de estacionamento” · checklist│
-                                   ▌ de Ana Souza                         │
-                                   └──────────────────────────────────────┘
-                                   ┌──────────────────────────────────────┐
-                                   ▌ OS · há 1 min                     ✕ │
-                                   ▌ OS-0123 cancelada                    │
-                                   ▌ Içamento de módulo · Equinor         │
+                                   ▌ de Ana Souza                 Pular › │
                                    ▌▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          │
                                    └──────────────────────────────────────┘
 ```
@@ -228,6 +226,7 @@ OS
   - `alert_id`, `member_id` (chave composta), `created_at`, `read_at`;
   - índice `(member_id, created_at DESC)`.
 - O registro do que a rotina já avisou (plano + marco) e de quando ela rodou.
+- **Lembretes (7.9):** `alerts.resolved_at` (nulo enquanto a causa não foi vista resolvida), `alert_receipts.shown_at` (último pop-up mostrado à pessoa; nulo = nunca) e `alert_preventive_seen.alert_id` (o aviso que cobriu a preventiva).
 
 **Código:**
 
@@ -239,7 +238,7 @@ OS
 
 **Rotas** (no `app/api/[...path]/route.ts`):
 
-- `GET alerts/poll?after=…`: não lidos e os avisos novos desde o cursor (no máximo 10). Já filtrado pelo acesso atual, e cada aviso volta com a tela e os parâmetros do link desta pessoa. Tem limite de consultas próprio, para não disputar o limite `read` com o estado, o Painel central e a Manutenção (decisão da revisão).
+- `GET alerts/poll?after=…`: não lidos, os avisos novos desde o cursor (no máximo 10) e os lembretes vencidos da pessoa (7.9). Já filtrado pelo acesso atual, e cada aviso volta com a tela e os parâmetros do link desta pessoa. Tem limite de consultas próprio, para não disputar o limite `read` com o estado, o Painel central e a Manutenção (decisão da revisão).
 - `GET alerts`: os 50 mais recentes e os não lidos.
 - `POST alerts/read`: `{ids}` ou `{all:true}`, só os avisos da própria pessoa.
 - `GET` e `POST alerts/profile-defaults`: só a Gestão.
@@ -260,9 +259,32 @@ OS
   - ok: `#277562`;
   - cartão claro (`--surface`) com sombra leve.
 - **Entrada:** opacidade de 0 a 1 e descida de 12 px, em 220 ms (ease-out).
-- **Saída:** opacidade a 0 e subida de 8 px, em 180 ms. Os cartões de baixo sobem suavemente para ocupar o lugar.
+- **Saída:** opacidade a 0 e subida de 8 px, em 180 ms. O próximo da fila entra logo depois.
 - **Menos movimento:** quem pediu menos movimento no sistema vê só o fade, sem deslocamento.
 - **Sem conflito com os avisos de hoje:** os toasts de "Salvo com sucesso" ficam no canto inferior direito, então o pop-up não briga com eles.
+
+### 7.9 Lembretes até resolver a causa (decisão 4)
+
+- **O que repete:** só o aviso cuja causa continua aberta. OS lançada, OS cancelada, abastecimento agendado e equipamento liberado aparecem uma vez.
+
+| Tipo | A causa fica aberta enquanto | Quem é lembrado (quem resolve) |
+|---|---|---|
+| NC crítica | o impedimento não foi liberado | quem tem Manutenção, e a Gestão |
+| Corretiva aberta | a corretiva está em andamento, com o equipamento parado ou não | quem tem Manutenção, e a Gestão |
+| Preventiva atrasada | alguma preventiva do aviso continua atrasada no mesmo marco | quem tem Manutenção, e a Gestão |
+| Impacto que pausa a OS | a ocorrência que pausou a OS continua aberta | quem tem Planejamento, e a Gestão |
+| Nova solicitação de abastecimento | a solicitação não foi agendada nem cancelada | quem agenda (Planejador com Abastecimento, ou Gestão) |
+| Estoque mínimo | a reposição está aberta, em compra ou parcial | a Gestão |
+
+- O item que sumiu, foi anulado ou ficou inativo (plano, equipamento) conta como causa resolvida.
+- **Quando:** de hora em hora, contando do último pop-up mostrado à pessoa. Ler, tocar ou fechar o aviso não para o lembrete. Só resolver a causa para.
+- **Quem:** dos destinatários do aviso, só quem resolve (coluna acima), conferido a cada consulta no cadastro atual e com o tipo ainda marcado. Os demais veem o aviso uma vez e na lista.
+- **O autor que resolve também é lembrado** (decisão minha): quem abre a corretiva não recebe o aviso na hora, mas recebe o lembrete uma hora depois se ela continuar aberta. Assim o gestor único que causou o estoque mínimo não fica sem lembrete.
+- **Só com o sistema aberto:** quem estava fora vê os lembretes vencidos ao entrar (7.4). Uma aba mostra o lembrete; as outras abas e aparelhos da mesma pessoa não o repetem na mesma hora.
+- **Cartão:** igual ao do aviso, com "lembrete" e a hora em que o aviso nasceu: "MANUTENÇÃO · lembrete · desde 14:20".
+- **Conferência da causa:** na consulta do sino, só para os lembretes vencidos da pessoa, e na rotina das 08h para todos os avisos em aberto. A causa resolvida grava `resolved_at`, e o aviso para de repetir.
+- **Guarda:** a limpeza de 90 dias não apaga aviso com causa ainda aberta.
+- **No impacto que pausa a OS,** quem finaliza o impacto no sistema é a Operação. O lembrete segue o cartão aprovado (Planejamento e Gestão).
 
 ## 8. O que fica para o construtor
 
