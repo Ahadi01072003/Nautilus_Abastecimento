@@ -405,6 +405,75 @@ test('Operação → 403',async()=>{
  assert.equal((await eqKpis(manager,e)).equipment.id,e);
 });
 
+test('problemas: corretiva ligada sem parada soma valor, mas não conta como falha',async()=>{
+ const e=await newEq();
+ const tid=(await registryMutate('registry/checklists',{code:'KPI-NS',title:'Modelo NS',moment:'pre_uso',generalUse:true,questions:[
+  {text:'Esteira NS',required:true,critical:false,target:'equipamento',allowNa:true}]},manager) as Row).id;
+ const v=(await db.first('SELECT id FROM checklist_versions WHERE template_id=?',tid))!.id as string;
+ const qid=(await db.first('SELECT id FROM checklist_questions WHERE version_id=?',v))!.id as string;
+ await raw(async tx=>{
+  const id=key(),rd=key(),at='2026-11-02T12:00:00Z';
+  await tx.run("INSERT INTO equipment_readings(id,equipment_id,kind,value,read_at,registered_at,source,author_id,author_name) VALUES(?,?,'odometro',?,?,?,'checklist',?,?)",rd,e,1,at,at,operator.id,operator.name);
+  await tx.run('INSERT INTO checklist_instances(id,version_id,equipment_id,hourmeter,status,created_at,created_by,created_by_name,completed_at,completed_by,completed_by_name,operation_key,reading_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,v,e,10,'concluido',at,operator.id,operator.name,at,operator.id,operator.name,key(),rd);
+  await tx.run('INSERT INTO checklist_answers(instance_id,version_id,question_id,answer,answered_at,answered_by,answered_by_name) VALUES(?,?,?,?,?,?,?)',id,v,qid,'NC',at,operator.id,operator.name);
+ });
+ await rec({eq:e,start:'2026-11-03T12:00:00Z',end:'2026-11-03T14:00:00Z',ds:'2026-11-03T12:00:00Z',de:'2026-11-03T14:00:00Z',parts:10000,lostH:2,lostC:36000,q:qid});
+ await rec({eq:e,start:'2026-11-04T12:00:00Z',end:'2026-11-04T14:00:00Z',parts:700,q:qid});// sem parada: reparo, não falha
+ const r=await eqKpis(tech,e);
+ assert.deepEqual(r.problems,[{itemText:'Esteira NS',critical:false,nc:1,answered:1,failures:1,downH:2,valueCents:46700}]);
+ assert.equal(r.cur.failures,1);assert.equal(r.cur.noStop,1);
+ // a frota continua dizendo "corretivas abertas a partir do item": as duas
+ const f=(await kpis(tech)).ncs.find(n=>n.equipmentId===e)!;
+ assert.equal(f.correctives,2);assert.equal(f.valueCents,46700);
+});
+
+test('página × frota: cur, prev e comparable iguais aos da frota para o mesmo equipamento e período',async()=>{
+ const e=await newEq();
+ await reading(e,100,'2026-10-31T15:00:00Z');await reading(e,130,'2026-11-06T15:00:00Z');
+ await rec({eq:e,start:'2026-11-03T12:00:00Z',end:'2026-11-03T18:00:00Z',ds:'2026-11-03T12:00:00Z',de:'2026-11-03T18:00:00Z',parts:1000,lostH:6,lostC:108000});
+ await rec({eq:e,start:'2026-11-04T12:00:00Z',end:'2026-11-04T14:00:00Z',labor:300});
+ await rec({eq:e,start:'2026-10-25T12:00:00Z',end:'2026-10-25T16:00:00Z',ds:'2026-10-25T12:00:00Z',de:'2026-10-25T16:00:00Z',parts:50,lostH:4,lostC:72000});
+ await rec({eq:e,kind:'preventiva',start:'2026-11-09T11:00:00Z',end:'2026-11-09T15:00:00Z'});
+ const f=(await kpis(tech)).equipment.find(x=>x.id===e)!,p=await eqKpis(tech,e);
+ assert.deepEqual(p.cur,f.cur);assert.deepEqual(p.prev,f.prev);assert.equal(p.comparable,(await kpis(tech)).comparable);
+ assert.ok(p.cur.failures>0&&p.prev.failures>0);
+});
+
+test('página: soma das horas paradas por intervalo = downCorrH + downPrevH, com preventiva sobre a parada da corretiva',async()=>{
+ const e=await newEq();
+ await rec({eq:e,start:'2026-11-10T11:00:00Z',end:'2026-11-10T15:00:00Z',ds:'2026-11-10T11:00:00Z',de:'2026-11-10T15:00:00Z',lostH:4,lostC:72000});// 08h–12h SP
+ await rec({eq:e,kind:'preventiva',start:'2026-11-10T13:00:00Z',end:'2026-11-10T17:00:00Z'});// 10h–14h: 2 h sobrepostas
+ await rec({eq:e,kind:'preventiva',start:'2026-11-12T11:00:00Z',end:'2026-11-12T13:00:00Z'});// 08h–10h sozinha
+ const r=await eqKpis(tech,e),sum=r.hours.down.reduce((s,x)=>s+x,0);
+ assert.equal(r.cur.downCorrH,4);assert.equal(r.cur.downPrevH,4);
+ assert.ok(Math.abs(sum-(r.cur.downCorrH+r.cur.downPrevH))<1e-6,`${sum}`);
+});
+
+test('página: soma do custo por mês = peças + mão de obra + lucro cessante do Block',async()=>{
+ const e=await newEq();
+ await rec({eq:e,start:'2026-10-10T12:00:00Z',end:'2026-10-10T16:00:00Z',ds:'2026-10-10T12:00:00Z',de:'2026-10-10T16:00:00Z',parts:2500,labor:100,lostH:4,lostC:72000});
+ await rec({eq:e,start:'2026-11-10T12:00:00Z',end:'2026-11-10T14:00:00Z',parts:700,labor:300});
+ await rec({eq:e,start:'2026-11-11T12:00:00Z',end:'2026-11-11T14:00:00Z',ds:'2026-11-11T12:00:00Z',de:'2026-11-11T14:00:00Z',parts:50,lostH:2,lostC:36000});
+ const r=await eqKpis(tech,e,'from=2026-10-01&to=2026-11-14');
+ assert.equal(r.monthly.cents.reduce((s,x)=>s+x,0),r.cur.partsCents+r.cur.laborCents+r.cur.lostCents);
+ assert.equal(r.monthly.cents.length,2);assert.ok(r.monthly.cents.every(c=>c>0));
+});
+
+test('manutenções: lista também o que começou antes do período e toca o período, marcado com startedBefore',async()=>{
+ const e=await newEq();
+ const prev=await rec({eq:e,kind:'preventiva',start:'2026-10-30T20:00:00Z',end:'2026-11-01T13:00:00Z'});// termina em 01/11 às 10h SP: 2 h dentro
+ const corr=await rec({eq:e,start:'2026-10-31T20:00:00Z',end:'2026-11-02T13:00:00Z',ds:'2026-10-31T20:00:00Z',de:'2026-11-02T13:00:00Z',parts:300,lostH:14,lostC:36000});
+ const inside=await rec({eq:e,start:'2026-11-05T12:00:00Z',end:'2026-11-05T14:00:00Z',parts:100});
+ await rec({eq:e,start:'2026-10-20T12:00:00Z',end:'2026-10-21T14:00:00Z',ds:'2026-10-20T12:00:00Z',de:'2026-10-21T14:00:00Z',parts:9,lostH:1,lostC:1});// terminou antes
+ await rec({eq:e,start:'2026-11-20T12:00:00Z',end:'2026-11-20T14:00:00Z',parts:9});// depois do período
+ const r=await eqKpis(tech,e);
+ assert.deepEqual(r.maintenance.map(m=>[m.id,m.kind,m.startedBefore,m.downH,m.valueCents]),[
+  [prev,'preventiva',true,2,null],[corr,'corretiva',true,14,36300],[inside,'corretiva',false,0,100]]);
+ // as horas dessas linhas estão no Block e no gráfico, o valor e a falha da corretiva que veio de antes não
+ assert.equal(r.cur.downCorrH,14);assert.equal(r.cur.failures,0);assert.equal(r.cur.partsCents,100);
+ assert.equal(r.hours.down.reduce((s,x)=>s+x,0),14);
+});
+
 test('jornadaSetting recusa linha corrompida em vez de tratar como 00:00',async()=>{
  await db.run("ALTER TABLE maintenance_settings DROP CONSTRAINT maintenance_settings_format_check, DROP CONSTRAINT maintenance_settings_order_check");
  await db.run("UPDATE maintenance_settings SET jornada_start='abc' WHERE id='frota'");

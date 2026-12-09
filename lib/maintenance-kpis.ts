@@ -38,7 +38,7 @@ export function periodOf(url:URL,nowMs:number):Period{
 }
 
 export type Eq={id:string,hourlyCents:number|null};
-export type Corrective={id:string,equipmentId:string,failureMs:number,cents:number,questionId:string|null,downH:number};
+export type Corrective={id:string,equipmentId:string,failureMs:number,cents:number,questionId:string|null,downH:number,stopped:boolean};
 export type Computed={blocks:Map<string,Block>,correctives:Corrective[],records:Row[]};
 
 /** Corretivas e preventivas não anuladas cujo trecho (parada, ou início e fim) toca o período, e tudo o que começou até
@@ -62,6 +62,16 @@ function spanOf(r:Row):{s:number,e:number|null}{
  return {s,e:end?Date.parse(end):null};
 }
 
+/** Lucro cessante de uma corretiva: o congelado quando concluída; em curso, a parada até o fim dela (liberação técnica) ou até agora,
+ * descontando o já congelado, pelo valor/hora atual. `blank`: valor/hora ou lucro cessante em branco. */
+function lostOf(r:Row,eq:Eq,frozen:Span[],now:number,j:Jornada,stop:boolean):{lost:number,blank:boolean}{
+ if(r.status==='concluida')return {lost:r.lost_cents??0,blank:stop&&r.lost_cents==null};
+ if(!stop)return {lost:0,blank:false};
+ const c=lostCents(exclusiveHours({id:r.id,start:r.downtime_start,end:r.downtime_end},frozen.filter(o=>o.id!==r.id),iso(now),j),eq.hourlyCents);
+ return c==null?{lost:0,blank:true}:{lost:c,blank:false};
+}
+const frozenOf=(rows:Row[]):Span[]=>rows.filter(r=>r.kind==='corretiva'&&r.lost_hours!=null&&r.downtime_start).map(r=>({id:r.id,start:r.downtime_start,end:r.downtime_end}));
+
 /** Block de um equipamento no período [S,E). `rows` são os registros dele que tocam o período. */
 function blockOf(eq:Eq,read:Row|undefined,rows:Row[],S:number,E:number,now:number,j:Jornada){
  const b=emptyBlock(),corr:Corrective[]=[];
@@ -76,7 +86,7 @@ function blockOf(eq:Eq,read:Row|undefined,rows:Row[],S:number,E:number,now:numbe
   b.lastReadingAt=iso(Date.parse(read.last_at));
  }
  const corrIv:Interval[]=[],prevIv:Interval[]=[];
- const frozen:Span[]=rows.filter(r=>r.kind==='corretiva'&&r.lost_hours!=null&&r.downtime_start).map(r=>({id:r.id,start:r.downtime_start,end:r.downtime_end}));
+ const frozen=frozenOf(rows);
  let stopCounted=0,lostBlank=false;
  for(const r of rows){
   const {s,e}=spanOf(r),stop=r.kind==='corretiva'&&!!r.downtime_start;
@@ -91,22 +101,14 @@ function blockOf(eq:Eq,read:Row|undefined,rows:Row[],S:number,E:number,now:numbe
   const failure=stop?s:Date.parse(r.started_at);
   if(failure<S||failure>=E)continue;
   if(stop){b.failures++;stopCounted++;}else b.noStop++;
-  const done=r.status==='concluida';
-  let lost=0;
-  if(done){
-   lost=r.lost_cents??0;
-   if(stop&&r.lost_cents==null)lostBlank=true;
-  }else if(stop){
-   // Em curso: parada até o fim dela (liberação técnica) ou até agora, descontando o já congelado, pelo valor/hora atual.
-   b.inCourse++;
-   const c=lostCents(exclusiveHours({id:r.id,start:r.downtime_start,end:r.downtime_end},frozen.filter(o=>o.id!==r.id),iso(now),j),eq.hourlyCents);
-   if(c==null)lostBlank=true;else lost=c;
-  }else b.inCourse++;
+  const done=r.status==='concluida',{lost,blank}=lostOf(r,eq,frozen,now,j,stop);
+  if(blank)lostBlank=true;
+  if(!done)b.inCourse++;
   if(done&&r.parts_cents==null&&r.labor_cents==null)b.noCost++;
   const parts=r.parts_cents??0,labor=r.labor_cents??0;
   b.partsCents+=parts;b.laborCents+=labor;b.lostCents+=lost;
   // Horas paradas da corretiva dentro do período e da jornada (a parada pode seguir além do fim do período).
-  corr.push({id:r.id,equipmentId:eq.id,failureMs:failure,cents:parts+labor+lost,questionId:r.checklist_question_id??null,downH:stop?hoursInJornada([[s,e??now]],S,E,j):0});
+  corr.push({id:r.id,equipmentId:eq.id,failureMs:failure,cents:parts+labor+lost,questionId:r.checklist_question_id??null,downH:stop?hoursInJornada([[s,e??now]],S,E,j):0,stopped:stop});
  }
  b.noHourly=lostBlank||(eq.hourlyCents==null&&stopCounted>0);
  b.repairH=round2(b.repairH);
@@ -156,7 +158,7 @@ const NCS=`SELECT i.equipment_id,lower(btrim(q.text)) item_key,(array_agg(q.text
 const IMPEDIMENTS=`SELECT i.equipment_id,i.reason,i.opened_at FROM equipment_impediments i
  WHERE i.released_at IS NULL AND i.equipment_id=ANY(?::text[]) AND NOT EXISTS (SELECT 1 FROM maintenance_records r WHERE r.impediment_id=i.id AND r.status='em_andamento')`;
 
-export type NcRow={equipmentId:string,itemKey:string,itemText:string,critical:boolean,nc:number,answered:number,correctives:number,valueCents:number,downH:number};
+export type NcRow={equipmentId:string,itemKey:string,itemText:string,critical:boolean,nc:number,answered:number,correctives:number,failures:number,valueCents:number,downH:number};
 export type NowRow={equipmentId:string,tag:string,kind:'corretiva'|'impedimento'|'preventiva',text:string,since:string,staleDays:number|null};
 
 /** Não conformidades por item (texto normalizado), com as corretivas ligadas à pergunta, o valor e as horas paradas delas. */
@@ -167,14 +169,14 @@ async function ncGroups(ex:Executor,ncRows:Row[],correctives:Corrective[]):Promi
  const ncs=new Map<string,NcRow>();
  const rowOf=(equipmentId:string,key:string,text:string,critical:boolean)=>{
   const k=`${equipmentId}\u0000${key}`;let n=ncs.get(k);
-  if(!n){n={equipmentId,itemKey:key,itemText:text,critical,nc:0,answered:0,correctives:0,valueCents:0,downH:0};ncs.set(k,n);}
+  if(!n){n={equipmentId,itemKey:key,itemText:text,critical,nc:0,answered:0,correctives:0,failures:0,valueCents:0,downH:0};ncs.set(k,n);}
   return n;
  };
  for(const r of ncRows){const n=rowOf(r.equipment_id,r.item_key,r.item_text,!!r.critical);n.nc=r.nc;n.answered=r.answered;}
  for(const c of correctives){
   const q=c.questionId?qOf.get(c.questionId):null;
   if(!q)continue;
-  const n=rowOf(c.equipmentId,q.item_key,q.text,q.critical===1);n.correctives++;n.valueCents+=c.cents;n.downH=round2(n.downH+c.downH);
+  const n=rowOf(c.equipmentId,q.item_key,q.text,q.critical===1);n.correctives++;if(c.stopped)n.failures++;n.valueCents+=c.cents;n.downH=round2(n.downH+c.downH);
  }
  return [...ncs.values()];
 }
@@ -284,21 +286,23 @@ export async function maintenanceKpisEquipment(member:Member,url:URL,nowMs:numbe
 
  const problems=(await ncGroups(ex,ncRows,cur.correctives)).filter(n=>n.nc>0)
   .sort((a,b)=>b.nc-a.nc||b.valueCents-a.valueCents||a.itemText.localeCompare(b.itemText,'pt-BR'))
-  .map(n=>({itemText:n.itemText,critical:n.critical,nc:n.nc,answered:n.answered,failures:n.correctives,downH:n.downH,valueCents:n.valueCents}));
+  .map(n=>({itemText:n.itemText,critical:n.critical,nc:n.nc,answered:n.answered,failures:n.failures,downH:n.downH,valueCents:n.valueCents}));
 
- // Manutenções do período: corretiva pelo dia da falha, preventiva pelo início, em ordem de data.
- const corrOf=new Map(cur.correctives.map(c=>[c.id,c]));
+  // Manutenções que tocam o período: corretiva cuja falha caiu nele ou cuja parada o atravessa; preventiva cujo trecho o atravessa.
+ // `startedBefore`: começou antes do início (as horas dela contam no período, a falha e o valor não, porque seguem a data da falha).
+ const corrOf=new Map(cur.correctives.map(c=>[c.id,c])),frozen=frozenOf(records);
  const maintenance=records.map(r=>{
-  const corrective=r.kind==='corretiva',c=corrOf.get(r.id),at=Date.parse(corrective&&r.downtime_start?r.downtime_start:r.started_at);
-  if(at<S||at>=E)return null;
-  if(corrective&&!c)return null;
-  const {s,e:end}=spanOf(r);
-  return {id:r.id as string,kind:r.kind as 'corretiva'|'preventiva',at:iso(at),title:(corrective?r.failure:r.plan_name||'Preventiva') as string,
-   stopped:corrective?!!r.downtime_start:r.stopped===1,downH:corrective?c!.downH:round2(hoursInJornada([[s,end??nowMs]],S,E,j)),
-   valueCents:corrective?c!.cents:null,status:r.status as string};
+  const corrective=r.kind==='corretiva',stop=corrective&&!!r.downtime_start,c=corrOf.get(r.id),{s,e:end}=spanOf(r);
+  const at=stop?s:Date.parse(r.started_at),touches=corrective?(!!c||(stop&&s<E&&(end??nowMs)>S)):(s<E&&(end??nowMs)>S);
+  if(!touches||at>=E)return null;
+  const downH=corrective&&!stop?0:round2(hoursInJornada([[s,end??nowMs]],S,E,j));
+  // Corretiva que veio de antes não está nos Blocks do período: o valor dela segue a mesma regra do Block.
+  const value=!corrective?null:c?c.cents:(r.parts_cents??0)+(r.labor_cents??0)+lostOf(r,eq,frozen,nowMs,j,stop).lost;
+  return {id:r.id as string,kind:r.kind as 'corretiva'|'preventiva',at:iso(at),startedBefore:at<S,title:(corrective?r.failure:r.plan_name||'Preventiva') as string,
+   stopped:corrective?stop:r.stopped===1,downH,valueCents:value,status:r.status as string};
  }).filter(m=>m!=null).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
 
- // Situação agora, na ordem: corretiva com parada aberta, impedimento aberto, preventiva em andamento, operando.
+// Situação agora, na ordem: corretiva com parada aberta, impedimento aberto, preventiva em andamento, operando.
  const open=records.filter(r=>r.status==='em_andamento');
  const status:EqStatus=open.some(r=>r.kind==='corretiva'&&r.downtime_start&&!r.downtime_end)?'corretiva':impediments.length?'impedido':open.some(r=>r.kind==='preventiva')?'preventiva':'operando';
 
