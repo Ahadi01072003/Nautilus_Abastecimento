@@ -6,6 +6,7 @@ import {AppError,required,text,email} from './domain';
 import {type Member,isManager,requireCapability} from './permissions';
 import {defaultPassword,TEMPORARY_PASSWORD_DAYS} from './auth';
 import {reaisToCents} from './finance-requests';
+import {readProfileDefaults} from './alerts';
 import {macroOf} from './maintenance-macro';
 
 const id=()=>crypto.randomUUID();
@@ -84,7 +85,7 @@ export async function registryState(member:Member){
   all('SELECT q.* FROM checklist_questions q JOIN checklist_versions v ON v.id=q.version_id JOIN checklist_templates t ON t.id=v.template_id AND t.current_version=v.version ORDER BY q.position'),
   all('SELECT l.* FROM checklist_links l JOIN checklist_versions v ON v.id=l.version_id JOIN checklist_templates t ON t.id=v.template_id AND t.current_version=v.version'),
   all('SELECT id,code,name,active FROM activity_types ORDER BY name'),
-  manager?all('SELECT id,username,email,name,profile AS role,capabilities,org_scope,planning_bars,notify_requests,notify_schedule,active,created_at,must_change_password,password_changed_at,locked_until,last_login_at FROM members ORDER BY name'):none,
+  manager?all('SELECT id,username,email,name,profile AS role,capabilities,org_scope,planning_bars,alert_types,notify_requests,notify_schedule,active,created_at,must_change_password,password_changed_at,locked_until,last_login_at FROM members ORDER BY name'):none,
   manager?all('SELECT * FROM audits ORDER BY created_at DESC LIMIT 150'):none,
   all(`SELECT s.*,(SELECT count(*) FROM work_orders w WHERE w.code=s.code)::int orders FROM sectors s ORDER BY s.code`),
  ]);
@@ -98,7 +99,7 @@ export async function registryState(member:Member){
  return {
   actor:{id:a.id,manager},
   orgs,people,locations,equipmentTypes,equipment,fuels,functions,materials,operators,categories,checklists,activityTypes,sectors,
-  members,audits,...(manager?{access:{defaultPassword:standard,temporaryPasswordDays:TEMPORARY_PASSWORD_DAYS}}:{}),
+  members,audits,...(manager?{alertDefaults:(await readProfileDefaults()).defaults,access:{defaultPassword:standard,temporaryPasswordDays:TEMPORARY_PASSWORD_DAYS}}:{}),
   generatedAt:now(),
  };
 }

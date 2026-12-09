@@ -4,6 +4,7 @@ import {enqueue,enqueueMinimum} from './notifications';
 import {emailSetup,sendResendEmail} from './resend';
 import {db,type Executor,type Row} from './db';
 import {defaultPassword,hashPassword,normalizeUsername,checkTemporaryPassword} from './auth';
+import {cleanTypes} from './alert-types';
 import {AppError,businessDeadline,email,required,text,milli,dateISO,isoDay} from './domain';
 
 const id=()=>crypto.randomUUID();
@@ -203,20 +204,22 @@ export async function mutate(path:string,b:Row,a:Member){
   // Barras que o planejador planeja (OCP, Equinor ou as duas). Vazio = sem restrição.
   if(b.planningBars!=null&&(!Array.isArray(b.planningBars)||b.planningBars.some((x:unknown)=>x!=='ocp'&&x!=='equinor')))throw new AppError('Barras do planejador inválidas: OCP e/ou Equinor.');
   const planningBars=profile==='manager'?[]:b.planningBars!=null?[...new Set<string>(b.planningBars)].sort():(existing?.planning_bars||[]);
+  // Notificações no sistema: lista própria (mesmo vazia), `null` = seguir o perfil, ausente = manter.
+  const alertTypes=b.alertTypes!==undefined?cleanTypes(b.alertTypes):existing?(existing.alert_types??null):null;
   const notifyRequests=profile==='planner'?Number(b.notifyRequests!==false):1,notifySchedule=profile==='fueler'?Number(b.notifySchedule!==false):1,active=flag(b.active);
   if(!existing){
    const temporary=b.temporaryPassword?checkTemporaryPassword(b.temporaryPassword):defaultPassword();
    const hash=await hashPassword(temporary),mid=id();
    await db().tx(async tx=>{
-    await tx.run('INSERT INTO members(id,username,email,name,profile,capabilities,org_scope,notify_requests,notify_schedule,active,created_at,password_hash,must_change_password,password_changed_at,planning_bars) VALUES(?,?,?,?,?,?::text[],?::text[],?,?,?,?,?,1,?,?::text[])',mid,username,addr,name,profile,caps,scope,notifyRequests,notifySchedule,active,t,hash,t,planningBars);
-    await audit(tx,a,'Acesso criado',mid,{username,profile,capabilities:caps,active:!!active,customTemporaryPassword:!!b.temporaryPassword});
+    await tx.run('INSERT INTO members(id,username,email,name,profile,capabilities,org_scope,notify_requests,notify_schedule,active,created_at,password_hash,must_change_password,password_changed_at,planning_bars,alert_types) VALUES(?,?,?,?,?,?::text[],?::text[],?,?,?,?,?,1,?,?::text[],?::text[])',mid,username,addr,name,profile,caps,scope,notifyRequests,notifySchedule,active,t,hash,t,planningBars,alertTypes);
+    await audit(tx,a,'Acesso criado',mid,{username,profile,capabilities:caps,active:!!active,customTemporaryPassword:!!b.temporaryPassword,alertTypes});
    });
    return {id:mid,username,message:`Usuário ${username} criado. No primeiro acesso a pessoa usa a senha ${b.temporaryPassword?'provisória informada':'padrão'} e define a senha definitiva.`};
   }
   await db().tx(async tx=>{
-   await tx.run('UPDATE members SET username=?,email=?,name=?,profile=?,capabilities=?::text[],org_scope=?::text[],notify_requests=?,notify_schedule=?,active=?,planning_bars=?::text[] WHERE id=?',username,addr,name,profile,caps,scope,notifyRequests,notifySchedule,active,planningBars,existing.id);
+   await tx.run('UPDATE members SET username=?,email=?,name=?,profile=?,capabilities=?::text[],org_scope=?::text[],notify_requests=?,notify_schedule=?,active=?,planning_bars=?::text[],alert_types=?::text[] WHERE id=?',username,addr,name,profile,caps,scope,notifyRequests,notifySchedule,active,planningBars,alertTypes,existing.id);
    if(!active||existing.profile!==profile)await tx.run('DELETE FROM sessions WHERE member_id=?',existing.id);
-   await audit(tx,a,'Acesso atualizado',existing.id,{before:{username:existing.username,email:existing.email,profile:existing.profile,capabilities:existing.capabilities,orgScope:existing.org_scope,active:existing.active},after:{username,email:addr,profile,capabilities:caps,orgScope:scope,active,notifyRequests,notifySchedule}});
+   await audit(tx,a,'Acesso atualizado',existing.id,{before:{username:existing.username,email:existing.email,profile:existing.profile,capabilities:existing.capabilities,orgScope:existing.org_scope,active:existing.active,alertTypes:existing.alert_types??null},after:{username,email:addr,profile,capabilities:caps,orgScope:scope,active,notifyRequests,notifySchedule,alertTypes}});
   });
   return {id:existing.id,username};
  }

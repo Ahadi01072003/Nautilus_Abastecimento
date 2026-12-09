@@ -2,8 +2,9 @@
 // (lista, consulta de novos, marcar como lido). O acesso é reconferido a cada leitura (cadastro atual), nunca só na emissão.
 import {AppError} from './domain';
 import {db,type Executor,type Row} from './db';
-import {loadAccess,effectiveCaps,type Member} from './permissions';
-import {ALERT_TYPES,targetFor,effectiveTypes,type AlertType,type AlertSeverity,type AlertModule,type AlertRefs,type AlertLink} from './alert-types';
+import {loadAccess,effectiveCaps,requireProfile,profiles,type Member,type Profile} from './permissions';
+import {audit} from './registry';
+import {ALERT_TYPES,cleanTypes,targetFor,effectiveTypes,type AlertType,type AlertSeverity,type AlertModule,type AlertRefs,type AlertLink} from './alert-types';
 
 export type AlertInput={type:AlertType;dedupeKey:string;title:string;detail?:string;refs?:AlertRefs;orgId?:string|null;actorId?:string|null;at?:string};
 export type AlertItem={id:string;type:AlertType;severity:AlertSeverity;module:AlertModule;title:string;detail:string;createdAt:string;read:boolean;link:AlertLink};
@@ -84,4 +85,28 @@ export async function markAlertsRead(member:Member,body:Row):Promise<{ok:true;un
   if(ids.length)await db().run('UPDATE alert_receipts SET read_at=? WHERE member_id=? AND read_at IS NULL AND alert_id=ANY(?::text[])',now,member.id,ids);
  }
  return {ok:true,unread:(await visible(member)).rows.filter(r=>!r.read_at).length};
+}
+
+/** Padrão de tipos de cada perfil (sem perfil gravado = nada) e quantos ativos o seguem (`alert_types` nulo). Sem checagem de acesso: quem chama decide. */
+export async function readProfileDefaults(){
+ const defaults=Object.fromEntries(profiles.map(p=>[p,[] as AlertType[]])) as Record<Profile,AlertType[]>;
+ const followers=Object.fromEntries(profiles.map(p=>[p,0])) as Record<Profile,number>;
+ for(const d of await db().all<{profile:Profile;types:string[]}>('SELECT profile,types FROM alert_profile_defaults'))if(d.profile in defaults)defaults[d.profile]=effectiveTypes(d.types,[]);
+ for(const f of await db().all<{profile:Profile;n:number}>('SELECT profile,count(*)::int n FROM members WHERE active=1 AND alert_types IS NULL GROUP BY profile'))if(f.profile in followers)followers[f.profile]=f.n;
+ return {defaults,followers};
+}
+/** Só a Gestão. */
+export async function profileDefaults(a:Member){requireProfile(a,['manager']);return readProfileDefaults();}
+/** Só a Gestão: grava o padrão do perfil; quem não foi personalizado acompanha na próxima emissão. */
+export async function saveProfileDefaults(a:Member,body:Row):Promise<{ok:true}>{
+ requireProfile(a,['manager']);
+ if(!profiles.includes(body.profile))throw new AppError('Perfil inválido.');
+ const profile=body.profile as Profile,types=cleanTypes(body.types);
+ if(!types)throw new AppError('Tipo de notificação inválido.');
+ await db().tx(async tx=>{
+  const old=await tx.first<{types:string[]}>('SELECT types FROM alert_profile_defaults WHERE profile=? FOR UPDATE',profile);
+  await tx.run('INSERT INTO alert_profile_defaults(profile,types,updated_at,updated_by) VALUES(?,?::text[],?,?) ON CONFLICT (profile) DO UPDATE SET types=EXCLUDED.types,updated_at=EXCLUDED.updated_at,updated_by=EXCLUDED.updated_by',profile,types,new Date().toISOString(),a.id);
+  await audit(tx,a,'Notificações do perfil atualizadas',profile,{profile,before:old?.types??[],after:types});
+ });
+ return {ok:true};
 }
