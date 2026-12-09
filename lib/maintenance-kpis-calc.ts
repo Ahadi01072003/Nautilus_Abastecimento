@@ -75,8 +75,14 @@ export function bucketsOf(fromDay:string,toDay:string):{unit:'dia'|'semana'|'mes
     for(let t=from;t<=to;t+=step*DAY)starts.push(iso(t));
     return {unit:step===1?'dia':'semana',starts,labels:starts.map(dm)};
   }
-  const f=new Date(from);const y=f.getUTCFullYear();let m=f.getUTCMonth();
+  return {unit:'mes',...monthsOf(fromDay,toDay)};
+}
+
+/** Meses do calendário tocados pelo período, do dia 1 do mês de `fromDay` ao mês de `toDay`; o ano entra no rótulo se o período cruza anos. */
+export function monthsOf(fromDay:string,toDay:string):{starts:string[],labels:string[]}{
+  const from=ms(fromDay),to=ms(toDay),f=new Date(from),starts:string[]=[];
+  const y=f.getUTCFullYear();let m=f.getUTCMonth();
   for(let t=Date.UTC(y,m,1);t<=to;t=Date.UTC(y,++m,1))starts.push(iso(t));
   const multiYear=starts[0].slice(0,4)!==starts[starts.length-1].slice(0,4);
-  return {unit:'mes',starts,labels:starts.map(s=>MONTHS[Number(s.slice(5,7))-1]+(multiYear?`/${s.slice(2,4)}`:''))};
+  return {starts,labels:starts.map(s=>MONTHS[Number(s.slice(5,7))-1]+(multiYear?`/${s.slice(2,4)}`:''))};
 }

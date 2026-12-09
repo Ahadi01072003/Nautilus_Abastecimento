@@ -4,11 +4,11 @@
 import {type Executor,type Row,db} from './db';
 import {AppError} from './domain';
 import {requireAny,type Member} from './permissions';
-import {canMaintain,jornadaSetting} from './maintenance';
+import {canMaintain,jornadaSetting,preventiveRows} from './maintenance';
 import {MACRO_TYPES,type MacroType} from './maintenance-macro';
 import {hoursInJornada,jornadaHours,type Interval,type Jornada} from './maintenance-jornada';
 import {exclusiveHours,lostCents,type Span} from './maintenance-cost';
-import {bucketsOf,emptyBlock,MAX_DAYS,type Block} from './maintenance-kpis-calc';
+import {bucketsOf,emptyBlock,MAX_DAYS,monthsOf,type Block} from './maintenance-kpis-calc';
 import {SP_OFFSET_HOURS,saoPauloDate} from './sp-date';
 
 const HOUR=3600000,DAY=24*HOUR,OFF=SP_OFFSET_HOURS*HOUR;
@@ -37,14 +37,14 @@ export function periodOf(url:URL,nowMs:number):Period{
  return {from,to,days,startMs,endMs,prevFrom:dayIso(dayMs(from)-days*DAY),prevTo:dayIso(dayMs(from)-DAY),prevStartMs:startMs-days*DAY,prevEndMs:startMs};
 }
 
-type Eq={id:string,hourlyCents:number|null};
-type Corrective={id:string,equipmentId:string,failureMs:number,cents:number,questionId:string|null};
-type Computed={blocks:Map<string,Block>,correctives:Corrective[],records:Row[]};
+export type Eq={id:string,hourlyCents:number|null};
+export type Corrective={id:string,equipmentId:string,failureMs:number,cents:number,questionId:string|null,downH:number};
+export type Computed={blocks:Map<string,Block>,correctives:Corrective[],records:Row[]};
 
 /** Corretivas e preventivas não anuladas cujo trecho (parada, ou início e fim) toca o período, e tudo o que começou até
  * agora: o valor "em curso" de uma corretiva aberta precisa das paradas já congeladas até agora. */
 const RECORDS=`SELECT r.id,r.kind,r.equipment_id,r.status,r.started_at,r.ended_at,r.downtime_start,r.downtime_end,r.parts_cents,r.labor_cents,r.lost_hours::float8 lost_hours,r.lost_cents,
-  r.checklist_question_id,r.failure,p.name plan_name
+  r.checklist_question_id,r.failure,r.stopped,p.name plan_name
  FROM maintenance_records r LEFT JOIN maintenance_plans p ON p.id=r.plan_id
  WHERE r.equipment_id=ANY(?::text[]) AND r.status<>'anulada'
   AND coalesce(r.downtime_start,r.started_at)::timestamptz < ?::timestamptz
@@ -105,7 +105,8 @@ function blockOf(eq:Eq,read:Row|undefined,rows:Row[],S:number,E:number,now:numbe
   if(done&&r.parts_cents==null&&r.labor_cents==null)b.noCost++;
   const parts=r.parts_cents??0,labor=r.labor_cents??0;
   b.partsCents+=parts;b.laborCents+=labor;b.lostCents+=lost;
-  corr.push({id:r.id,equipmentId:eq.id,failureMs:failure,cents:parts+labor+lost,questionId:r.checklist_question_id??null});
+  // Horas paradas da corretiva dentro do período e da jornada (a parada pode seguir além do fim do período).
+  corr.push({id:r.id,equipmentId:eq.id,failureMs:failure,cents:parts+labor+lost,questionId:r.checklist_question_id??null,downH:stop?hoursInJornada([[s,e??now]],S,E,j):0});
  }
  b.noHourly=lostBlank||(eq.hourlyCents==null&&stopCounted>0);
  b.repairH=round2(b.repairH);
@@ -116,7 +117,7 @@ function blockOf(eq:Eq,read:Row|undefined,rows:Row[],S:number,E:number,now:numbe
 }
 
 /** Blocks de todos os equipamentos para um período: duas consultas em lote (leituras e registros). */
-async function computeBlocks(ex:Executor,eqs:Eq[],S:number,E:number,now:number,j:Jornada):Promise<Computed>{
+export async function computeBlocks(ex:Executor,eqs:Eq[],S:number,E:number,now:number,j:Jornada):Promise<Computed>{
  const ids=eqs.map(e=>e.id);
  const [reads,records]=await Promise.all([
   ex.all(READINGS,iso(S),iso(S),iso(S),iso(S),ids,iso(E)),
@@ -155,8 +156,28 @@ const NCS=`SELECT i.equipment_id,lower(btrim(q.text)) item_key,(array_agg(q.text
 const IMPEDIMENTS=`SELECT i.equipment_id,i.reason,i.opened_at FROM equipment_impediments i
  WHERE i.released_at IS NULL AND i.equipment_id=ANY(?::text[]) AND NOT EXISTS (SELECT 1 FROM maintenance_records r WHERE r.impediment_id=i.id AND r.status='em_andamento')`;
 
-export type NcRow={equipmentId:string,itemKey:string,itemText:string,critical:boolean,nc:number,answered:number,correctives:number,valueCents:number};
+export type NcRow={equipmentId:string,itemKey:string,itemText:string,critical:boolean,nc:number,answered:number,correctives:number,valueCents:number,downH:number};
 export type NowRow={equipmentId:string,tag:string,kind:'corretiva'|'impedimento'|'preventiva',text:string,since:string,staleDays:number|null};
+
+/** Não conformidades por item (texto normalizado), com as corretivas ligadas à pergunta, o valor e as horas paradas delas. */
+async function ncGroups(ex:Executor,ncRows:Row[],correctives:Corrective[]):Promise<NcRow[]>{
+ const linked=[...new Set(correctives.map(c=>c.questionId).filter((q):q is string=>!!q))];
+ const questions=linked.length?await ex.all('SELECT id,lower(btrim(text)) item_key,text,critical FROM checklist_questions WHERE id=ANY(?::text[])',linked):[];
+ const qOf=new Map(questions.map(q=>[q.id as string,q]));
+ const ncs=new Map<string,NcRow>();
+ const rowOf=(equipmentId:string,key:string,text:string,critical:boolean)=>{
+  const k=`${equipmentId}\u0000${key}`;let n=ncs.get(k);
+  if(!n){n={equipmentId,itemKey:key,itemText:text,critical,nc:0,answered:0,correctives:0,valueCents:0,downH:0};ncs.set(k,n);}
+  return n;
+ };
+ for(const r of ncRows){const n=rowOf(r.equipment_id,r.item_key,r.item_text,!!r.critical);n.nc=r.nc;n.answered=r.answered;}
+ for(const c of correctives){
+  const q=c.questionId?qOf.get(c.questionId):null;
+  if(!q)continue;
+  const n=rowOf(c.equipmentId,q.item_key,q.text,q.critical===1);n.correctives++;n.valueCents+=c.cents;n.downH=round2(n.downH+c.downH);
+ }
+ return [...ncs.values()];
+}
 
 /** Tela da frota: Blocks do período e do anterior por equipamento ativo, NC por item, valor por intervalo e situação agora. */
 export async function maintenanceKpis(member:Member,url:URL,nowMs:number=Date.now()){
@@ -176,22 +197,7 @@ export async function maintenanceKpis(member:Member,url:URL,nowMs:number=Date.no
   ex.all(IMPEDIMENTS,ids),
  ]);
 
- // Não conformidades por item (texto normalizado), com as corretivas ligadas à pergunta e o valor delas.
- const linked=[...new Set(cur.correctives.map(c=>c.questionId).filter((q):q is string=>!!q))];
- const questions=linked.length?await ex.all('SELECT id,lower(btrim(text)) item_key,text,critical FROM checklist_questions WHERE id=ANY(?::text[])',linked):[];
- const qOf=new Map(questions.map(q=>[q.id as string,q]));
- const ncs=new Map<string,NcRow>();
- const rowOf=(equipmentId:string,key:string,text:string,critical:boolean)=>{
-  const k=`${equipmentId}\u0000${key}`;let n=ncs.get(k);
-  if(!n){n={equipmentId,itemKey:key,itemText:text,critical,nc:0,answered:0,correctives:0,valueCents:0};ncs.set(k,n);}
-  return n;
- };
- for(const r of ncRows){const n=rowOf(r.equipment_id,r.item_key,r.item_text,!!r.critical);n.nc=r.nc;n.answered=r.answered;}
- for(const c of cur.correctives){
-  const q=c.questionId?qOf.get(c.questionId):null;
-  if(!q)continue;
-  const n=rowOf(c.equipmentId,q.item_key,q.text,q.critical===1);n.correctives++;n.valueCents+=c.cents;
- }
+ const ncs=await ncGroups(ex,ncRows,cur.correctives);
 
  // Valor das corretivas por intervalo do gráfico (o primeiro mês pode começar antes do período: o dia da falha decide).
  const buckets=bucketsOf(period.from,period.to);
@@ -217,6 +223,99 @@ export async function maintenanceKpis(member:Member,url:URL,nowMs:number=Date.no
   period,jornada:j,jornadaUpdatedAt:(setting?.updated_at??null) as string|null,canEdit:canMaintain(a as Parameters<typeof canMaintain>[0]),
   comparable:first?.first_ms!=null&&period.prevStartMs>=Number(first.first_ms),
   equipment:equipment.map(e=>({id:e.id as string,tag:e.tag as string,description:e.description as string,macro:macroOf(e.macro_type),typeName:(e.type_name??'') as string,cur:cur.blocks.get(e.id)!,prev:prev.blocks.get(e.id)!})),
-  ncs:[...ncs.values()],buckets,valueByBucket:eqs.map(e=>({equipmentId:e.id,cents:valueByEq.get(e.id)!})),now,generatedAt:iso(nowMs),
+  ncs,buckets,valueByBucket:eqs.map(e=>({equipmentId:e.id,cents:valueByEq.get(e.id)!})),now,generatedAt:iso(nowMs),
  };
+}
+
+/* ───────────── página do equipamento (seção 7.4) ───────────── */
+
+const CHECKLISTS_DONE=`SELECT count(*)::int n FROM checklist_instances WHERE equipment_id=? AND status='concluido' AND completed_at::timestamptz >= ?::timestamptz AND completed_at::timestamptz < ?::timestamptz`;
+const METER=`SELECT value::float8 value,read_at FROM equipment_meter WHERE equipment_id=? AND kind='horimetro'`;
+
+/** Horas de operação por intervalo do gráfico: última leitura (maior até o fim dele) menos a maior anterior, no intervalo da leitura. Sem leitura: null. */
+function opByBucket(bounds:[number,number][],before:number|null,reads:{v:number,t:number}[]):(number|null)[]{
+ let run=before;
+ return bounds.map(([bs,be])=>{
+  const inside=reads.filter(r=>r.t>=bs&&r.t<be);
+  if(!inside.length)return null;
+  const last=Math.max(...inside.map(r=>r.v)),base=run??inside[0].v;
+  run=Math.max(run??last,last);
+  return round2(Math.max(0,last-base));
+ });
+}
+
+type EqStatus='operando'|'corretiva'|'impedido'|'preventiva';
+
+/** Página do equipamento: os mesmos indicadores da frota para um equipamento, horas por intervalo, custo por mês, problemas do checklist, manutenções e próxima preventiva. */
+export async function maintenanceKpisEquipment(member:Member,url:URL,nowMs:number=Date.now()){
+ await requireAny(member,['manutencao']);
+ const period=periodOf(url,nowMs),ex=db(),id=url.searchParams.get('id')||'';
+ const e=id?await ex.first('SELECT e.id,e.tag,e.description,coalesce(t.name,e.type) type_name,t.macro_type,t.hourly_cents FROM equipment e LEFT JOIN equipment_types t ON t.id=e.type_id WHERE e.id=? AND e.active=1',id):null;
+ if(!e)throw new AppError('Equipamento não encontrado.',404);
+ const {startMs:S,endMs:E}=period,eq:Eq={id,hourlyCents:e.hourly_cents as number|null},ids=[id];
+ const j=await jornadaSetting(ex);
+ const [first,cur,prev,ncRows,impediments,checklists,beforeRow,reads,lastRead,rows]=await Promise.all([
+  ex.first(FIRST_DATA),computeBlocks(ex,[eq],S,E,nowMs,j),computeBlocks(ex,[eq],period.prevStartMs,period.prevEndMs,nowMs,j),
+  ex.all(NCS,ids,iso(S),iso(E)),ex.all(IMPEDIMENTS,ids),ex.first(CHECKLISTS_DONE,id,iso(S),iso(E)),
+  ex.first(`SELECT max(value)::float8 v FROM equipment_meter WHERE equipment_id=? AND kind='horimetro' AND read_at::timestamptz < ?::timestamptz`,id,iso(S)),
+  ex.all(`${METER} AND read_at::timestamptz >= ?::timestamptz AND read_at::timestamptz < ?::timestamptz ORDER BY read_at::timestamptz,value`,id,iso(S),iso(E)),
+  ex.first(`${METER} AND read_at::timestamptz <= ?::timestamptz ORDER BY read_at::timestamptz DESC,value DESC LIMIT 1`,id,iso(nowMs)),
+  preventiveRows(ex),
+ ]);
+ const block=cur.blocks.get(id)!,records=cur.records;
+
+ // Intervalos do gráfico: o primeiro pode começar antes do período (mês) e o último termina no fim do período.
+ const buckets=bucketsOf(period.from,period.to);
+ const bounds=buckets.starts.map((d,i):[number,number]=>[Math.max(S,dayMs(d)+OFF),Math.min(E,i+1<buckets.starts.length?dayMs(buckets.starts[i+1])+OFF:E)]);
+ const stops:Interval[]=[];
+ for(const r of records){
+  if(r.kind==='corretiva'&&!r.downtime_start)continue;
+  const {s,e:end}=spanOf(r);stops.push([s,end??nowMs]);
+ }
+ const op=opByBucket(bounds,beforeRow?.v??null,reads.map(r=>({v:r.value as number,t:Date.parse(r.read_at)})));
+ const down=bounds.map(([bs,be])=>be>bs?round2(hoursInJornada(stops,bs,be,j)):0);
+
+ // Custo por mês: corretivas pelo mês (São Paulo) da falha, mesma regra de valor do Block.
+ const months=monthsOf(period.from,period.to),cents=months.starts.map(()=>0);
+ for(const c of cur.correctives){
+  const k=dayIso(c.failureMs-OFF).slice(0,7),i=months.starts.findIndex(m=>m.slice(0,7)===k);
+  if(i>=0)cents[i]+=c.cents;
+ }
+
+ const problems=(await ncGroups(ex,ncRows,cur.correctives)).filter(n=>n.nc>0)
+  .sort((a,b)=>b.nc-a.nc||b.valueCents-a.valueCents||a.itemText.localeCompare(b.itemText,'pt-BR'))
+  .map(n=>({itemText:n.itemText,critical:n.critical,nc:n.nc,answered:n.answered,failures:n.correctives,downH:n.downH,valueCents:n.valueCents}));
+
+ // Manutenções do período: corretiva pelo dia da falha, preventiva pelo início, em ordem de data.
+ const corrOf=new Map(cur.correctives.map(c=>[c.id,c]));
+ const maintenance=records.map(r=>{
+  const corrective=r.kind==='corretiva',c=corrOf.get(r.id),at=Date.parse(corrective&&r.downtime_start?r.downtime_start:r.started_at);
+  if(at<S||at>=E)return null;
+  if(corrective&&!c)return null;
+  const {s,e:end}=spanOf(r);
+  return {id:r.id as string,kind:r.kind as 'corretiva'|'preventiva',at:iso(at),title:(corrective?r.failure:r.plan_name||'Preventiva') as string,
+   stopped:corrective?!!r.downtime_start:r.stopped===1,downH:corrective?c!.downH:round2(hoursInJornada([[s,end??nowMs]],S,E,j)),
+   valueCents:corrective?c!.cents:null,status:r.status as string};
+ }).filter(m=>m!=null).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
+
+ // Situação agora, na ordem: corretiva com parada aberta, impedimento aberto, preventiva em andamento, operando.
+ const open=records.filter(r=>r.status==='em_andamento');
+ const status:EqStatus=open.some(r=>r.kind==='corretiva'&&r.downtime_start&&!r.downtime_end)?'corretiva':impediments.length?'impedido':open.some(r=>r.kind==='preventiva')?'preventiva':'operando';
+
+ // Próxima preventiva: critério ativo com menor folga (atrasado = folga negativa; sem leitura por último).
+ const next=nextPreventiveOf(rows,id);
+
+ return {
+  period,jornada:j,
+  equipment:{id,tag:e.tag as string,description:e.description as string,macro:macroOf(e.macro_type),typeName:(e.type_name??'') as string,hourlyCents:eq.hourlyCents,
+   lastReading:lastRead?{value:lastRead.value as number,readAt:iso(Date.parse(lastRead.read_at))}:null,checklists:(checklists?.n??0) as number,status},
+  cur:block,prev:prev.blocks.get(id)!,comparable:first?.first_ms!=null&&period.prevStartMs>=Number(first.first_ms),
+  nextPreventive:next,hours:{unit:buckets.unit,labels:buckets.labels,op,down},monthly:{labels:months.labels,cents},problems,maintenance,
+ };
+}
+
+function nextPreventiveOf(rows:Awaited<ReturnType<typeof preventiveRows>>,id:string){
+ const mine=rows.filter(r=>r.equipmentId===id).sort((a,b)=>(a.remaining??Infinity)-(b.remaining??Infinity));
+ const n=mine[0];
+ return n?{name:n.name as string,remaining:n.remaining as number|null,unit:n.unit as string,label:n.firstOpenLabel as string}:null;
 }

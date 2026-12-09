@@ -7,7 +7,7 @@ import {registryMutate} from '../lib/registry';
 import {maintenanceMutate,jornadaSetting} from '../lib/maintenance';
 import {DEFAULT_JORNADA} from '../lib/maintenance-jornada';
 import type {Member} from '../lib/permissions';
-import {maintenanceKpis,periodOf} from '../lib/maintenance-kpis';
+import {maintenanceKpis,maintenanceKpisEquipment,periodOf} from '../lib/maintenance-kpis';
 import {saoPauloDate} from '../lib/sp-date';
 import type {Database,Executor,Row} from '../lib/db';
 
@@ -300,6 +300,109 @@ test('kpis: período inválido → 400; 400 dias → 400; Operação e Planejame
  const planner=await addMember(db,'planner');
  await rejects(kpis(operator),403);await rejects(kpis(planner),403);
  assert.ok((await kpis(tech)).equipment.length>0);assert.ok((await kpis(manager)).equipment.length>0);
+});
+
+/* ───────────── página do equipamento (maint/kpis/equipment) ───────────── */
+
+const eqKpis=(m:Member,id:string,qs=FIXED)=>maintenanceKpisEquipment(m,new URL(`http://x/api/maint/kpis/equipment?id=${id}&${qs}`),NOW);
+
+test('horas por intervalo: leitura a cada 3 dias deixa os dias sem leitura como null',async()=>{
+ const e=await newEq();
+ await reading(e,100,'2026-10-31T15:00:00Z');await reading(e,110,'2026-11-03T15:00:00Z');await reading(e,125,'2026-11-06T15:00:00Z');
+ await rec({eq:e,start:'2026-11-04T11:00:00Z',end:'2026-11-04T15:00:00Z',ds:'2026-11-04T11:00:00Z',de:'2026-11-04T15:00:00Z',parts:100});
+ const r=await eqKpis(tech,e);
+ assert.equal(r.hours.unit,'dia');assert.equal(r.hours.labels.length,14);assert.equal(r.hours.labels[0],'01/11');
+ assert.deepEqual(r.hours.op,[null,null,10,null,null,15,null,null,null,null,null,null,null,null]);
+ assert.equal(r.hours.down[3],4);assert.equal(r.hours.down.reduce((s,x)=>s+x,0),4);assert.equal(r.hours.down.length,14);
+ assert.equal(r.cur.opH,25);assert.equal(r.cur.downCorrH,4);
+ assert.deepEqual(r.equipment.lastReading,{value:125,readAt:'2026-11-06T15:00:00.000Z'});
+ assert.equal(r.equipment.hourlyCents,18000);assert.equal(r.equipment.macro,'empilhadeira');assert.equal(r.equipment.typeName,'Empilhadeira KPI');
+ assert.equal(r.equipment.status,'operando');assert.deepEqual(r.jornada,DEFAULT_JORNADA);
+});
+
+test('problemas ordenados por NC com falhas, horas e valor do item',async()=>{
+ const e=await newEq();
+ const tid=(await registryMutate('registry/checklists',{code:'KPI-EQ',title:'Modelo EQ',moment:'pre_uso',generalUse:true,questions:[
+  {text:'Pneus EQ',required:true,critical:false,target:'equipamento',allowNa:true},
+  {text:'Freio EQ',required:true,critical:true,target:'equipamento',allowNa:true}]},manager) as Row).id;
+ const v=(await db.first('SELECT id FROM checklist_versions WHERE template_id=?',tid))!.id as string;
+ const q=Object.fromEntries((await db.all('SELECT id,text FROM checklist_questions WHERE version_id=?',v)).map(x=>[x.text,x.id as string]));
+ let n=0;
+ const done=(at:string,answers:[string,string][])=>raw(async tx=>{
+  const id=key(),rd=key();
+  await tx.run("INSERT INTO equipment_readings(id,equipment_id,kind,value,read_at,registered_at,source,author_id,author_name) VALUES(?,?,'odometro',?,?,?,'checklist',?,?)",rd,e,++n,at,at,operator.id,operator.name);
+  await tx.run('INSERT INTO checklist_instances(id,version_id,equipment_id,hourmeter,status,created_at,created_by,created_by_name,completed_at,completed_by,completed_by_name,operation_key,reading_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,v,e,10,'concluido',at,operator.id,operator.name,at,operator.id,operator.name,key(),rd);
+  for(const [qq,a] of answers)await tx.run('INSERT INTO checklist_answers(instance_id,version_id,question_id,answer,answered_at,answered_by,answered_by_name) VALUES(?,?,?,?,?,?,?)',id,v,qq,a,at,operator.id,operator.name);
+ });
+ await done('2026-11-02T12:00:00Z',[[q['Pneus EQ'],'NC'],[q['Freio EQ'],'C']]);
+ await done('2026-11-03T12:00:00Z',[[q['Pneus EQ'],'NC'],[q['Freio EQ'],'NC']]);
+ await done('2026-11-04T12:00:00Z',[[q['Pneus EQ'],'C'],[q['Freio EQ'],'NA']]);
+ await rec({eq:e,start:'2026-11-03T12:00:00Z',end:'2026-11-03T14:00:00Z',ds:'2026-11-03T12:00:00Z',de:'2026-11-03T14:00:00Z',parts:10000,labor:5000,lostH:2,lostC:36000,q:q['Pneus EQ']});
+ const r=await eqKpis(tech,e);
+ assert.equal(r.equipment.checklists,3);
+ assert.equal(r.problems.length,2);
+ const [p,f]=r.problems;
+ assert.deepEqual(p,{itemText:'Pneus EQ',critical:false,nc:2,answered:3,failures:1,downH:2,valueCents:51000});
+ assert.deepEqual(f,{itemText:'Freio EQ',critical:true,nc:1,answered:2,failures:0,downH:0,valueCents:0});
+});
+
+test('manutenções em ordem de data com preventiva e corretiva sem parada',async()=>{
+ const e=await newEq();
+ const c1=await rec({eq:e,start:'2026-11-02T12:00:00Z',end:'2026-11-02T14:00:00Z',parts:700,failure:'Vazou óleo'});
+ const p1=await rec({eq:e,kind:'preventiva',start:'2026-11-05T12:00:00Z',end:'2026-11-05T15:00:00Z'});
+ const c2=await rec({eq:e,start:'2026-11-08T11:00:00Z',end:'2026-11-08T13:00:00Z',ds:'2026-11-08T11:00:00Z',de:'2026-11-08T13:00:00Z',parts:1000,labor:500,lostH:2,lostC:36000});
+ await rec({eq:e,status:'anulada',start:'2026-11-09T12:00:00Z',end:null});
+ await rec({eq:e,start:'2026-10-02T12:00:00Z',end:'2026-10-02T14:00:00Z',parts:5});// fora do período
+ const r=await eqKpis(tech,e);
+ assert.deepEqual(r.maintenance.map(m=>[m.id,m.kind,m.stopped,m.downH,m.valueCents,m.status]),[
+  [c1,'corretiva',false,0,700,'concluida'],[p1,'preventiva',false,3,null,'concluida'],[c2,'corretiva',true,2,37500,'concluida']]);
+ assert.equal(r.maintenance[0].title,'Vazou óleo');assert.equal(r.maintenance[0].at,'2026-11-02T12:00:00.000Z');
+ assert.match(r.maintenance[1].title,/^Revisão geral/);
+ assert.equal(r.cur.noStop,1);assert.equal(r.cur.failures,1);
+});
+
+test('custo por mês cobre os meses do período, pelo dia da falha',async()=>{
+ const e=await newEq();
+ await rec({eq:e,start:'2026-10-10T12:00:00Z',end:'2026-10-10T14:00:00Z',parts:2500});
+ await rec({eq:e,start:'2026-11-10T12:00:00Z',end:'2026-11-10T14:00:00Z',parts:700,labor:300});
+ const r=await eqKpis(tech,e,'from=2026-09-20&to=2026-11-14');
+ assert.deepEqual(r.monthly.labels,['set','out','nov']);assert.deepEqual(r.monthly.cents,[0,2500,1000]);
+ assert.equal(r.hours.unit,'semana');
+});
+
+test('próxima preventiva vem do critério com menor folga',async()=>{
+ const e=await newEq();
+ const plan=(id:string,name:string,daysAgo:number)=>db.run("INSERT INTO maintenance_plans(id,equipment_id,name,method,interval_value,anchor_date,created_at,created_by,updated_at) VALUES(?,?,?,'dias',30,?,?,?,?)",id,e,name,saoPauloDate(new Date(NOW-daysAgo*DAY)),iso(NOW),manager.id,iso(NOW));
+ await plan('pn-a','Plano folgado',5);await plan('pn-b','Plano apertado',20);
+ const r=await eqKpis(tech,e);
+ assert.equal(r.nextPreventive?.name,'Plano apertado');assert.equal(r.nextPreventive?.remaining,10);assert.equal(r.nextPreventive?.unit,'dias');
+ assert.ok(r.nextPreventive?.label);
+ assert.equal((await eqKpis(tech,await newEq())).nextPreventive,null);
+});
+
+test('situação do equipamento: corretiva aberta vence impedimento e preventiva',async()=>{
+ const e=await newEq(),p=await newEq(),i=await newEq();
+ await rec({eq:e,start:iso(NOW-2*3600000),ds:iso(NOW-2*3600000)});
+ await rec({eq:e,kind:'preventiva',start:iso(NOW-3600000)});
+ await raw(tx=>tx.run("INSERT INTO equipment_impediments(id,equipment_id,kind,reason,source_ref,opened_at,opened_by,opened_by_name) VALUES(?,?,'manual','Sem freio','manual:2',?,?,?)",key(),e,iso(NOW-DAY),manager.id,manager.name));
+ await rec({eq:p,kind:'preventiva',start:iso(NOW-3600000)});
+ await raw(tx=>tx.run("INSERT INTO equipment_impediments(id,equipment_id,kind,reason,source_ref,opened_at,opened_by,opened_by_name) VALUES(?,?,'manual','Sem freio','manual:3',?,?,?)",key(),i,iso(NOW-DAY),manager.id,manager.name));
+ assert.equal((await eqKpis(tech,e)).equipment.status,'corretiva');
+ assert.equal((await eqKpis(tech,i)).equipment.status,'impedido');
+ assert.equal((await eqKpis(tech,p)).equipment.status,'preventiva');
+});
+
+test('id inexistente → 404',async()=>{
+ await rejects(eqKpis(tech,'nao-existe'),404);
+ await rejects(maintenanceKpisEquipment(tech,new URL('http://x/api/maint/kpis/equipment'),NOW),404);
+ const off=await newEq();await db.run('UPDATE equipment SET active=0 WHERE id=?',off);
+ await rejects(eqKpis(manager,off),404);
+});
+
+test('Operação → 403',async()=>{
+ const e=await newEq();
+ await rejects(eqKpis(operator,e),403);
+ assert.equal((await eqKpis(manager,e)).equipment.id,e);
 });
 
 test('jornadaSetting recusa linha corrompida em vez de tratar como 00:00',async()=>{
