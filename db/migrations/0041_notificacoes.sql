@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS alert_sweeps (
 CREATE TABLE IF NOT EXISTS alert_preventive_seen (
   plan_id text NOT NULL,
   cycle integer NOT NULL,
+  alert_id text,
   created_at text NOT NULL,
   PRIMARY KEY (plan_id, cycle)
 );

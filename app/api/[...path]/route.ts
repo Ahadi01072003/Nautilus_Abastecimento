@@ -10,6 +10,7 @@ import {financeConfig,financeRequestsMutate,requestDetail,requestList} from '@/l
 import {uploadAttachment,downloadAttachment,readAttachmentBody} from '@/lib/finance-files';
 import {centralState} from '@/lib/central';
 import {pollAlerts,listAlerts,markAlertsRead} from '@/lib/alerts';
+import {runDailySweep,sweepIfDue} from '@/lib/alert-jobs';
 import {profileDefaults,saveProfileDefaults} from '@/lib/alert-config';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
 import {maintenanceKpis,maintenanceKpisEquipment} from '@/lib/maintenance-kpis';
@@ -63,6 +64,7 @@ export async function GET(req:Request){try{
   await db().run('DELETE FROM sessions WHERE expires_at<?',new Date().toISOString());
   await db().run('DELETE FROM rate_limits WHERE window_start<?',Math.floor(Date.now()/60000)-10);
   await flushNotifications(env().APP_URL||url.origin);
+  await runDailySweep();
   return json({ok:true});
  }
  const {member}=await session();
@@ -73,7 +75,7 @@ export async function GET(req:Request){try{
  if(path==='registry/checklist-versions'){await rateLimit(member.id,'read');return json(await checklistVersions(member,url.searchParams.get('id')||''));}
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
- if(path==='alerts/poll'){await rateLimit(member.id,'alerts');return json(await pollAlerts(member,url.searchParams.get('after')));}
+ if(path==='alerts/poll'){await rateLimit(member.id,'alerts');await sweepIfDue();return json(await pollAlerts(member,url.searchParams.get('after')));}
  if(path==='alerts'){await rateLimit(member.id,'read');return json(await listAlerts(member));}
  if(path==='alerts/profile-defaults'){await rateLimit(member.id,'read');return json(await profileDefaults(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}
