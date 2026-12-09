@@ -90,7 +90,7 @@ export default function MaintenanceKpis({refreshKey}:{refreshKey:number}){
  const {k,kp,curT,cmp,small}=v,p=data.period,runKey=`${s.macro}|${p.from}|${p.to}`,at=Date.parse(data.generatedAt);
  const noDelta=!cmp||small;
  const mtbf=reading(curT,small);
- const util=k.utilization,issue=s.days==null?rangeIssue(draft.from,draft.to):'';
+ const util=k.utilization,noOp=util!=null&&curT.validOpH===0,issue=s.days==null?rangeIssue(draft.from,draft.to):'';
  const total=curT.partsCents+curT.laborCents+curT.lostCents,seg=(c:number)=>total>0?c/total*100:0;
  const bars:BarItem[]=data.buckets.labels.map((label,i)=>({label,value:v.cents[i],highlight:i===v.peak,top:money(v.cents[i],true)}));
  const unitText={dia:'por dia',semana:'por semana',mes:'por mês'}[data.buckets.unit];
@@ -156,8 +156,8 @@ export default function MaintenanceKpis({refreshKey}:{refreshKey:number}){
     <p className="kpi-sub">{mtbf.kind==='ok'?`de operação entre uma falha e outra · ${plural(curT.failures,'falha','falhas')}`:mtbf.why}</p>
     <hr className="kpi-hr"/>
     <div className="kpi-head"><h3 className="kpi-title">MTTR</h3>{!noDelta&&<Var v={variation(k.mttr,kp.mttr,'down')}/>}</div>
-    <div className="kpi-num">{k.mttr==null?'—':<Count v={k.mttr} k={runKey} fmt={x=>hoursText(x)}/>}</div>
-    <p className="kpi-sub">{k.mttr==null?'nenhuma parada concluída no período':small&&mtbf.kind!=='none'?`parado na jornada, em média, por falha · ${mtbf.big}`:'parado na jornada, em média, por falha'}</p>
+    {small&&k.mttr!=null&&mtbf.kind==='raw'?<div className="kpi-raw">{mtbf.big}</div>:<div className="kpi-num">{k.mttr==null?'—':<Count v={k.mttr} k={runKey} fmt={x=>hoursText(x)}/>}</div>}
+    <p className="kpi-sub">{k.mttr==null?'nenhuma parada concluída no período':small&&mtbf.kind==='raw'?'amostra pequena: sem média nem comparação':'parado na jornada, em média, por falha'}</p>
     {curT.openStops>0&&<p className="kpi-note">{curT.openStops===1?'1 parada aberta, fora da média':`${int(curT.openStops)} paradas abertas, fora da média`}</p>}
     <p className="kpi-note">Mais <b>{plural(curT.noStop,'reparo sem parada','reparos sem parada')}</b>, que não contam como falha.</p>
    </article>
@@ -168,9 +168,9 @@ export default function MaintenanceKpis({refreshKey}:{refreshKey:number}){
     <p className="kpi-sub">{mtbf.kind==='ok'?'chance de operar 12 h seguidas sem falhar':mtbf.kind==='raw'?`chance de operar 12 h seguidas sem falhar: ${mtbf.why}`:mtbf.why}</p>
     <hr className="kpi-hr"/>
     <div className="kpi-head"><h3 className="kpi-title">Utilização</h3><span className="kpi-eyebrow">{hoursText(curT.validOpH)} de operação</span></div>
-    <div className="kpi-num">{util==null?'—':<Count v={util*100} k={runKey} fmt={x=>`${int(x)}%`}/>}</div>
-    {util!=null&&<span className="kpi-track" aria-hidden="true"><span key={runKey} className="kpi-rk-fill is-orange" style={{width:`${Math.min(100,util*100)}%`}}/></span>}
-    <p className="kpi-sub">{util==null?(curT.validOpH>0?'parado a jornada toda no período':'sem horímetro no período'):util>1?'operou fora da jornada: acima de 100% das horas em que estava disponível':'das horas em que estava disponível na jornada'}</p>
+    <div className="kpi-num">{util==null||noOp?'—':<Count v={util*100} k={runKey} fmt={x=>`${int(x)}%`}/>}</div>
+    {util!=null&&!noOp&&<span className="kpi-track" aria-hidden="true"><span key={runKey} className="kpi-rk-fill is-orange" style={{width:`${Math.min(100,util*100)}%`}}/></span>}
+    <p className="kpi-sub">{util==null?(curT.validJornadaH>0?'parado o período todo':'sem horímetro no período'):noOp?'sem operação no período':util>1?'operou fora da jornada: acima de 100% das horas em que estava disponível':'das horas em que estava disponível na jornada'}</p>
     {curT.inconsistent>0&&<p className="kpi-note">{plural(curT.inconsistent,'equipamento','equipamentos')} com leitura inconsistente, fora destas somas</p>}
    </article>
 
@@ -205,7 +205,7 @@ export default function MaintenanceKpis({refreshKey}:{refreshKey:number}){
      <dt>Com parada (falhas)</dt><dd>{int(curT.failures)}</dd>
      <dt>Sem parada</dt><dd>{int(curT.noStop)}</dd>
      <dt>Em curso agora</dt><dd>{int(curT.inCourse)}</dd>
-     <dt>Valor médio por falha</dt><dd>{curT.failures>0?money(total/curT.failures):'—'}</dd>
+     {curT.failures+curT.noStop>0&&<><dt>Valor médio por corretiva</dt><dd>{money(total/(curT.failures+curT.noStop))}</dd></>}
      <dt>Horas paradas por falha</dt><dd>{k.mttr==null?'—':`${fmtHours(k.mttr)} h`}</dd>
     </dl>
     {curT.noCost>0&&<p className="kpi-note">{plural(curT.noCost,'corretiva','corretivas')} sem custo lançado</p>}

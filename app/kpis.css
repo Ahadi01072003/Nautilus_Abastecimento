@@ -103,6 +103,7 @@
 .kpi-btn:hover{background:var(--paper)}
 .kpi-bar-row{display:flex}
 .kpi-seg{display:inline-flex;flex-wrap:wrap;border-radius:999px;border:1px solid var(--line);padding:3px;gap:2px}
+@container kpicard (max-width:479px){.kpi-seg{display:flex;width:100%}.kpi-seg button{flex:1 1 0;padding:0 8px}}
 .kpi-seg button{min-height:44px;min-width:44px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:var(--ink);font-weight:600;font-size:13px;cursor:pointer}
 .kpi-seg button[aria-pressed=true]{background:var(--abyss);color:var(--on-abyss)}
 .kpi-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 12px;margin-top:10px}.kpi-foot .kpi-sub{margin:0}
