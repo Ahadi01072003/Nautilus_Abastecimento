@@ -128,6 +128,13 @@ test('kpis: sem leitura no período: opH nulo; leitura sem avanço: opNoAdvance'
  assert.equal(cur(r,flat).opH,0);assert.equal(cur(r,flat).opNoAdvance,true);
 });
 
+test('kpis: leitura anterior maior que todas as do período (digitação errada): opH=0 e opNoAdvance, nunca negativo',async()=>{
+ const e=await newEq();
+ await reading(e,1000,'2026-10-31T15:00:00Z');await reading(e,100,'2026-11-03T15:00:00Z');await reading(e,130,'2026-11-05T15:00:00Z');
+ const c=cur(await kpis(tech),e);
+ assert.equal(c.opH,0);assert.equal(c.opNoAdvance,true);assert.equal(c.opInconsistent,false);
+});
+
 test('kpis: horímetro maior que as horas corridas marca opInconsistent',async()=>{
  const e=await newEq();
  await reading(e,100,'2026-10-31T15:00:00Z');await reading(e,1100,'2026-11-10T15:00:00Z');
@@ -238,6 +245,24 @@ test('kpis: NC por texto normalizado entre versões: Pneus 2 NC em 4 checklists 
  assert.equal(r.buckets.unit,'dia');assert.equal(r.buckets.starts.length,14);
  const v=r.valueByBucket.find(x=>x.equipmentId===e)!.cents;
  assert.equal(v[2],51000);assert.equal(v[3],700);assert.equal(v.reduce((s,x)=>s+x,0),cur(r,e).partsCents+cur(r,e).laborCents+cur(r,e).lostCents);
+});
+
+test('kpis: NC de checklist de OS com equipamento: só perguntas do equipamento; critical vem junto',async()=>{
+ const e=await newEq();
+ const tid=(await registryMutate('registry/checklists',{code:'KPI-OS',title:'Modelo OS',moment:'pre_uso',generalUse:true,questions:[
+  {text:'Mangueiras OS',required:true,critical:true,target:'equipamento',allowNa:true},
+  {text:'Área isolada OS',required:true,critical:false,target:'atividade',allowNa:true}]},manager) as Row).id;
+ const v=(await db.first('SELECT id FROM checklist_versions WHERE template_id=?',tid))!.id as string;
+ const qs=Object.fromEntries((await db.all('SELECT id,text FROM checklist_questions WHERE version_id=?',v)).map(x=>[x.text,x.id as string]));
+ const at='2026-11-08T12:00:00Z',id=key();
+ await raw(async tx=>{
+  await tx.run('INSERT INTO checklist_instances(id,work_order_id,version_id,equipment_id,status,created_at,created_by,created_by_name,completed_at,completed_by,completed_by_name,operation_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+   id,'wo-kpi-os',v,e,'concluido',at,operator.id,operator.name,at,operator.id,operator.name,key());
+  for(const q of Object.values(qs))await tx.run('INSERT INTO checklist_answers(instance_id,version_id,question_id,answer,answered_at,answered_by,answered_by_name) VALUES(?,?,?,?,?,?,?)',id,v,q,'NC',at,operator.id,operator.name);
+ });
+ const r=await kpis(tech),mine=r.ncs.filter(x=>x.equipmentId===e);
+ assert.equal(mine.length,1);
+ assert.equal(mine[0].itemKey,'mangueiras os');assert.equal(mine[0].nc,1);assert.equal(mine[0].answered,1);assert.equal(mine[0].critical,true);
 });
 
 test('kpis: situação agora lista preventiva aberta há 4 dias com staleDays=4, parada aberta e impedimento',async()=>{

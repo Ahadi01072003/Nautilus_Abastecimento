@@ -68,8 +68,9 @@ function blockOf(eq:Eq,read:Row|undefined,rows:Row[],S:number,E:number,now:numbe
  b.jornadaH=jornadaHours(S,E,j);
  // Horas de operação (fórmula 2).
  if(read&&read.last_value!=null){
-  const base=read.before!=null?Number(read.before):Number(read.first_value);
-  b.opH=round2(Number(read.last_value)-base);
+  const last=Number(read.last_value),base=read.before!=null?Number(read.before):Number(read.first_value);
+  // Maior leitura até o fim menos a maior antes do início: leitura anterior maior que as do período não dá horas negativas.
+  b.opH=round2(Math.max(read.before!=null?Number(read.before):last,last)-base);
   b.opNoAdvance=b.opH===0;
   b.opInconsistent=b.opH>(E-S)/HOUR;
   b.lastReadingAt=iso(Date.parse(read.last_at));
@@ -143,11 +144,12 @@ const macroOf=(v:unknown):MacroType|null=>(MACRO_TYPES as readonly string[]).inc
 /** Menor instante com dado no sistema (manutenção, checklist ou leitura): antes dele não há com o que comparar. */
 const FIRST_DATA=`SELECT extract(epoch FROM least((SELECT min(started_at::timestamptz) FROM maintenance_records),(SELECT min(completed_at::timestamptz) FROM checklist_instances WHERE completed_at IS NOT NULL),
  (SELECT min(read_at::timestamptz) FROM equipment_meter)))::float8*1000 first_ms`;
-/** Respostas Conforme e Não conforme (Não se aplica fica fora) de checklists concluídos, por equipamento e item. */
+/** Respostas Conforme e Não conforme (Não se aplica fica fora) de checklists concluídos, por equipamento e item. Nos checklists de OS só
+ * entram perguntas sobre o equipamento (as da atividade não são dele); nos do equipamento (sem OS) entram todas. */
 const NCS=`SELECT i.equipment_id,lower(btrim(q.text)) item_key,(array_agg(q.text ORDER BY i.completed_at::timestamptz DESC))[1] item_text,bool_or(q.critical=1) critical,
   (count(*) FILTER (WHERE a.answer='NC'))::int nc,count(*)::int answered
  FROM checklist_answers a JOIN checklist_instances i ON i.id=a.instance_id AND i.status='concluido' JOIN checklist_questions q ON q.id=a.question_id
- WHERE i.equipment_id=ANY(?::text[]) AND a.answer IN ('C','NC') AND i.completed_at::timestamptz >= ?::timestamptz AND i.completed_at::timestamptz < ?::timestamptz
+ WHERE i.equipment_id=ANY(?::text[]) AND a.answer IN ('C','NC') AND (i.work_order_id IS NULL OR q.target='equipamento') AND i.completed_at::timestamptz >= ?::timestamptz AND i.completed_at::timestamptz < ?::timestamptz
  GROUP BY i.equipment_id,lower(btrim(q.text))`;
 /** Impedimentos abertos que não são de uma manutenção em andamento (essa já aparece como corretiva ou preventiva). */
 const IMPEDIMENTS=`SELECT i.equipment_id,i.reason,i.opened_at FROM equipment_impediments i
