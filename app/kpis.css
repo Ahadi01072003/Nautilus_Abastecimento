@@ -78,6 +78,7 @@
 .kpi-card.is-dark .kpi-note{background:var(--abyss-3);color:var(--on-abyss)}
 .kpi-head{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:6px}
 .kpi-head .kpi-title{margin:0}
+.kpi-head-r{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
 .kpi-center{display:flex;justify-content:center;padding:4px 0}
 .kpi-art{display:flex;justify-content:center;padding:4px 0}
 .kpi-art svg{max-width:100%;height:auto}

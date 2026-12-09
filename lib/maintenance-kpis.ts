@@ -4,7 +4,7 @@
 import {type Executor,type Row,db} from './db';
 import {AppError} from './domain';
 import {requireAny,type Member} from './permissions';
-import {canMaintain,jornadaSetting,preventiveRows} from './maintenance';
+import {canMaintain,jornadaRow,jornadaSetting,preventiveRows} from './maintenance';
 import {MACRO_TYPES,type MacroType} from './maintenance-macro';
 import {hoursInJornada,jornadaHours,type Interval,type Jornada} from './maintenance-jornada';
 import {frozenOf,lostOf,type LostRow} from './maintenance-cost';
@@ -17,24 +17,25 @@ const dayIso=(ms:number)=>new Date(ms).toISOString().slice(0,10);
 const iso=(ms:number)=>new Date(ms).toISOString();
 const round2=(v:number)=>Math.round(v*100)/100+0;// +0 troca -0 por 0
 
-export type Period={from:string,to:string,days:number,startMs:number,endMs:number,prevFrom:string,prevTo:string,prevStartMs:number,prevEndMs:number};
+export type Period={from:string,to:string,days:number,limited:boolean,startMs:number,endMs:number,prevFrom:string,prevTo:string,prevStartMs:number,prevEndMs:number};
 
 function dayParam(v:string|null,fallback:string):string{
  if(v==null||v==='')return fallback;
  if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||dayIso(dayMs(v))!==v)throw new AppError(`Período inválido: "${v.slice(0,20)}" não é uma data AAAA-MM-DD.`);
  return v;
 }
-/** Período da consulta em dias de São Paulo. Sem datas: os últimos 30 dias até hoje. O fim nunca passa de agora. */
+/** Período da consulta em dias de São Paulo. Sem datas: os últimos 30 dias até hoje. O fim nunca passa de agora: data de fim no futuro
+ * vira hoje (`limited`). O período anterior tem o mesmo tamanho do atual já limitado a agora e termina onde o atual começa. */
 export function periodOf(url:URL,nowMs:number):Period{
  const today=saoPauloDate(new Date(nowMs)),p=url.searchParams;
- const to=dayParam(p.get('to'),today);
+ const asked=dayParam(p.get('to'),today),limited=dayMs(asked)>dayMs(today),to=limited?today:asked;
  const from=dayParam(p.get('from'),dayIso(dayMs(to)-29*DAY));
- if(dayMs(to)<dayMs(from))throw new AppError('Período inválido: o fim é antes do início.');
+ if(dayMs(asked)<dayMs(from))throw new AppError('Período inválido: o fim é antes do início.');
  if(dayMs(from)>dayMs(today))throw new AppError('Período inválido: o início é depois de hoje.');
  const days=Math.round((dayMs(to)-dayMs(from))/DAY)+1;
  if(days>MAX_DAYS)throw new AppError(`Período inválido: no máximo ${MAX_DAYS} dias (pediu ${days}).`);
- const startMs=dayMs(from)+OFF,endMs=Math.min(nowMs,dayMs(to)+DAY+OFF);
- return {from,to,days,startMs,endMs,prevFrom:dayIso(dayMs(from)-days*DAY),prevTo:dayIso(dayMs(from)-DAY),prevStartMs:startMs-days*DAY,prevEndMs:startMs};
+ const startMs=dayMs(from)+OFF,endMs=Math.min(nowMs,dayMs(to)+DAY+OFF),prevStartMs=startMs-(endMs-startMs);
+ return {from,to,days,limited,startMs,endMs,prevFrom:saoPauloDate(new Date(prevStartMs)),prevTo:saoPauloDate(new Date(startMs-1)),prevStartMs,prevEndMs:startMs};
 }
 
 export type Eq={id:string,hourlyCents:number|null};
@@ -49,9 +50,9 @@ const RECORDS=`SELECT r.id,r.kind,r.equipment_id,r.status,r.started_at,r.ended_a
  WHERE r.equipment_id=ANY(?::text[]) AND r.status<>'anulada'
   AND coalesce(r.downtime_start,r.started_at)::timestamptz < ?::timestamptz
   AND coalesce(r.downtime_end,r.ended_at,'9999-12-31T00:00:00Z')::timestamptz >= ?::timestamptz`;
-/** Por equipamento: maior leitura antes do início, primeira e maior do período, e a hora da última. */
+/** Por equipamento: maior leitura antes do início, primeira, última (em ordem de tempo) e maior do período, e a hora da última. */
 const READINGS=`SELECT equipment_id,max(value) FILTER (WHERE ts<?::timestamptz) before,max(value) FILTER (WHERE ts>=?::timestamptz) last_value,
-  (array_agg(value ORDER BY ts,value) FILTER (WHERE ts>=?::timestamptz))[1] first_value,(array_agg(read_at ORDER BY ts DESC,value DESC) FILTER (WHERE ts>=?::timestamptz))[1] last_at
+  (array_agg(value ORDER BY ts,value) FILTER (WHERE ts>=?::timestamptz))[1] first_value,(array_agg(value ORDER BY ts DESC,value DESC) FILTER (WHERE ts>=?::timestamptz))[1] last_time_value,(array_agg(read_at ORDER BY ts DESC,value DESC) FILTER (WHERE ts>=?::timestamptz))[1] last_at
  FROM (SELECT equipment_id,value::float8 value,read_at,read_at::timestamptz ts FROM equipment_meter WHERE kind='horimetro' AND equipment_id=ANY(?::text[]) AND read_at::timestamptz < ?::timestamptz) m
  GROUP BY equipment_id`;
 
@@ -72,7 +73,8 @@ function blockOf(eq:Eq,read:Row|undefined,rows:Row[],S:number,E:number,now:numbe
   // Maior leitura até o fim menos a maior antes do início: leitura anterior maior que as do período não dá horas negativas.
   b.opH=round2(Math.max(read.before!=null?Number(read.before):last,last)-base);
   b.opNoAdvance=b.opH===0;
-  b.opInconsistent=b.opH>(E-S)/HOUR;
+  // Leitura inconsistente: mais horas que o tempo corrido, ou leitura que volta (a anterior maior que todas do período, ou a primeira do período maior que a última).
+  b.opInconsistent=b.opH>(E-S)/HOUR||(read.before!=null&&Number(read.before)>last)||Number(read.first_value)>Number(read.last_time_value);
   b.lastReadingAt=iso(Date.parse(read.last_at));
  }
  const corrIv:Interval[]=[],prevIv:Interval[]=[];
@@ -112,7 +114,7 @@ function blockOf(eq:Eq,read:Row|undefined,rows:Row[],S:number,E:number,now:numbe
 export async function computeBlocks(ex:Executor,eqs:Eq[],S:number,E:number,now:number,j:Jornada):Promise<Computed>{
  const ids=eqs.map(e=>e.id);
  const [reads,records]=await Promise.all([
-  ex.all(READINGS,iso(S),iso(S),iso(S),iso(S),ids,iso(E)),
+  ex.all(READINGS,iso(S),iso(S),iso(S),iso(S),iso(S),ids,iso(E)),
   ex.all(RECORDS,ids,iso(Math.max(E,now)),iso(S)),
  ]);
  const readOf=new Map(reads.map(r=>[r.equipment_id as string,r]));
@@ -126,17 +128,12 @@ export async function computeBlocks(ex:Executor,eqs:Eq[],S:number,E:number,now:n
  return {blocks,correctives,records};
 }
 
-/** Block de cada equipamento no período [startMs,endMs) (fim exclusivo, já limitado a agora). Reaproveitado na página do equipamento. */
-export async function blocksFor(ex:Executor,equipmentIds:string[],startMs:number,endMs:number,nowMs:number,j:Jornada):Promise<Map<string,Block>>{
- const rows=await ex.all('SELECT e.id,t.hourly_cents FROM equipment e LEFT JOIN equipment_types t ON t.id=e.type_id WHERE e.id=ANY(?::text[])',equipmentIds);
- const eqs=rows.map(r=>({id:r.id as string,hourlyCents:r.hourly_cents as number|null}));
- return (await computeBlocks(ex,eqs,startMs,endMs,nowMs,j)).blocks;
-}
-
 const macroOf=(v:unknown):MacroType|null=>(MACRO_TYPES as readonly string[]).includes(v as string)?v as MacroType:null;
-/** Menor instante com dado no sistema (manutenção, checklist ou leitura): antes dele não há com o que comparar. */
-const FIRST_DATA=`SELECT extract(epoch FROM least((SELECT min(started_at::timestamptz) FROM maintenance_records),(SELECT min(completed_at::timestamptz) FROM checklist_instances WHERE completed_at IS NOT NULL),
- (SELECT min(read_at::timestamptz) FROM equipment_meter)))::float8*1000 first_ms`;
+/** Menor instante com dado de manutenção: registro não anulado, checklist concluído do equipamento (sem OS) ou leitura registrada
+ * (não anulada). Abastecimento com horímetro e checklist de OS não contam: antes do primeiro dado de manutenção não há com o que comparar. */
+const FIRST_DATA=`SELECT extract(epoch FROM least((SELECT min(started_at::timestamptz) FROM maintenance_records WHERE status<>'anulada'),
+ (SELECT min(completed_at::timestamptz) FROM checklist_instances WHERE completed_at IS NOT NULL AND status='concluido' AND work_order_id IS NULL),
+ (SELECT min(read_at::timestamptz) FROM equipment_readings WHERE voided_at IS NULL)))::float8*1000 first_ms`;
 /** Respostas Conforme e Não conforme (Não se aplica fica fora) de checklists concluídos, por equipamento e item. Nos checklists de OS só
  * entram perguntas sobre o equipamento (as da atividade não são dele); nos do equipamento (sem OS) entram todas. */
 const NCS=`SELECT i.equipment_id,lower(btrim(q.text)) item_key,(array_agg(q.text ORDER BY i.completed_at::timestamptz DESC))[1] item_text,bool_or(q.critical=1) critical,
@@ -177,7 +174,7 @@ export async function maintenanceKpis(member:Member,url:URL,nowMs:number=Date.no
  const period=periodOf(url,nowMs),ex=db();
  const [j,setting,equipment,first]=await Promise.all([
   jornadaSetting(ex),
-  ex.first('SELECT updated_at FROM maintenance_settings WHERE id=?','frota'),
+  jornadaRow(ex,'updated_at'),
   ex.all('SELECT e.id,e.tag,e.description,coalesce(t.name,e.type) type_name,t.macro_type,t.hourly_cents FROM equipment e LEFT JOIN equipment_types t ON t.id=e.type_id WHERE e.active=1 ORDER BY e.tag'),
   ex.first(FIRST_DATA),
  ]);
@@ -308,8 +305,17 @@ export async function maintenanceKpisEquipment(member:Member,url:URL,nowMs:numbe
  };
 }
 
-function nextPreventiveOf(rows:Awaited<ReturnType<typeof preventiveRows>>,id:string){
- const mine=rows.filter(r=>r.equipmentId===id).sort((a,b)=>(a.remaining??Infinity)-(b.remaining??Infinity));
- const n=mine[0];
+type PreventiveRow=Awaited<ReturnType<typeof preventiveRows>>[number];
+/** Ordem da próxima preventiva: atrasada primeiro; depois a data projetada (a mais cedo), que serve para dias e para horas; sem data
+ * projetada por último. `remaining` só desempata entre planos da mesma unidade (unidades diferentes não se comparam). */
+export function byNextPreventive(a:PreventiveRow,b:PreventiveRow):number{
+ const late=(r:PreventiveRow)=>r.remaining!=null&&r.remaining<0;
+ if(late(a)!==late(b))return late(a)?-1:1;
+ if((a.projectedDate==null)!==(b.projectedDate==null))return a.projectedDate==null?1:-1;
+ if(a.projectedDate!=null&&b.projectedDate!=null&&a.projectedDate!==b.projectedDate)return a.projectedDate<b.projectedDate?-1:1;
+ return a.unit===b.unit?(a.remaining??Infinity)-(b.remaining??Infinity):0;
+}
+function nextPreventiveOf(rows:PreventiveRow[],id:string){
+ const n=rows.filter(r=>r.equipmentId===id).sort(byNextPreventive)[0];
  return n?{name:n.name as string,remaining:n.remaining as number|null,interval:n.interval as number,unit:n.unit as string,label:n.firstOpenLabel as string}:null;
 }

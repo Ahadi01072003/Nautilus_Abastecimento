@@ -49,6 +49,18 @@ export function kpisOf(t:Totals):Kpis{
   };
 }
 
+/** Texto sob a utilização: os casos sem número (jornada que ainda não começou, parado o período todo, leitura inconsistente, sem
+ * horímetro, sem operação) e o aviso de acima de 100%. */
+export function utilSub(t:Totals,util:number|null):string{
+  if(util==null){
+    if(t.jornadaH<=0)return 'jornada ainda não começou';
+    if(t.validJornadaH>0)return 'parado o período todo';
+    return t.inconsistent>0?'leitura inconsistente':'sem horímetro no período';
+  }
+  if(t.validOpH===0)return 'sem operação no período';
+  return util>1?'operou fora da jornada: acima de 100% das horas em que estava disponível':'das horas em que estava disponível na jornada';
+}
+
 /** Amostra pequena (spec 9): menos de SMALL_SAMPLE falhas válidas no período atual ou no anterior. Anterior nulo: vale só o atual. */
 export function smallSampleOf(cur:Totals,prev:Totals|null):boolean{
   return cur.validFailures<SMALL_SAMPLE||(prev!=null&&prev.validFailures<SMALL_SAMPLE);

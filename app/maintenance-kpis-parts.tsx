@@ -201,9 +201,11 @@ export function reading(t:Totals,small:boolean):{kind:'none'|'raw'|'ok',big:stri
  return {kind:'ok',big:'',why:''};
 }
 
-/** Texto sob a utilização: os casos sem número (parado o período todo, sem horímetro, sem operação) e o aviso de acima de 100%. */
-export function utilSub(t:Totals,util:number|null):string{
- if(util==null)return t.validJornadaH>0?'parado o período todo':'sem horímetro no período';
- if(t.validOpH===0)return 'sem operação no período';
- return util>1?'operou fora da jornada: acima de 100% das horas em que estava disponível':'das horas em que estava disponível na jornada';
+/** MTTR de amostra pequena: o texto bruto dele (reparos e horas paradas na jornada), sem média, sem % e sem cor. */
+export const mttrRaw=(t:Totals)=>`${plural(t.repairN,'reparo','reparos')} · ${hoursText(t.repairH)} parado na jornada`;
+
+/** Falhas do MTBF: as válidas (as que entram na divisão) e, quando há outras, quantas ficaram fora da conta. */
+export function failuresText(t:Totals):string{
+ const out=t.failures-t.validFailures,base=plural(t.validFailures,'falha','falhas');
+ return out>0?`${base} · ${out===1?'1 falha':`${int(out)} falhas`} ${t.inconsistent>0?'sem leitura confiável':'sem horímetro'} fora da conta`:base;
 }

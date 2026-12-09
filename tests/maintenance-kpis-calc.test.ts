@@ -1,7 +1,7 @@
 // Manutenção: fórmulas dos indicadores (seção 7.2 do desenho) e intervalos do gráfico. Funções puras, sem banco.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {bucketsOf,emptyBlock,kpisOf,smallSampleOf,sumBlocks,variation} from '../lib/maintenance-kpis-calc';
+import {bucketsOf,emptyBlock,kpisOf,smallSampleOf,sumBlocks,utilSub,variation} from '../lib/maintenance-kpis-calc';
 
 const A={...emptyBlock(),jornadaH:360,opH:120,failures:3,repairH:18,repairN:3,downCorrH:15,downPrevH:6,partsCents:100000,laborCents:50000,lostCents:270000};
 const B={...emptyBlock(),jornadaH:360,opH:200,failures:1,repairH:4,repairN:1,downCorrH:4};
@@ -25,3 +25,15 @@ test('mês atravessa o ano',()=>assert.deepEqual(bucketsOf('2026-11-15','2027-03
 test('amostra pequena conta só falhas válidas (3 falhas, 2 sem horímetro)',()=>{const k=kpisOf(sumBlocks([{...B,failures:1},{...B,opH:null,failures:2}]));assert.equal(k.smallSample,true);});
 test('smallSampleOf: período atual ou anterior abaixo de 3 falhas válidas',()=>{const t=(n:number)=>sumBlocks([{...B,failures:n}]);assert.equal(smallSampleOf(t(5),t(2)),true);assert.equal(smallSampleOf(t(5),t(4)),false);assert.equal(smallSampleOf(t(2),t(5)),true);assert.equal(smallSampleOf(t(5),null),false);assert.equal(smallSampleOf(t(2),null),true);});
 test('rótulos de mês levam o ano quando o período cruza o ano',()=>{const l=bucketsOf('2026-01-15','2027-01-15').labels;assert.equal(l.length,13);assert.equal(l[0],'jan/26');assert.equal(l[11],'dez/26');assert.equal(l[12],'jan/27');assert.deepEqual(bucketsOf('2026-06-12','2026-12-09').labels.slice(-1),['dez']);});
+
+test('utilSub: leitura inconsistente, sem horímetro e jornada que ainda não começou têm texto próprio',()=>{
+  const sub=(bl:ReturnType<typeof emptyBlock>[])=>{const t=sumBlocks(bl);return utilSub(t,kpisOf(t).utilization);};
+  assert.equal(sub([{...B,opInconsistent:true}]),'leitura inconsistente');
+  assert.equal(sub([{...B,opInconsistent:true},{...B,opInconsistent:true}]),'leitura inconsistente');
+  assert.equal(sub([{...B,opH:null}]),'sem horímetro no período');
+  assert.equal(sub([{...B,jornadaH:0,downCorrH:0}]),'jornada ainda não começou');
+  assert.equal(sub([{...B,downCorrH:360}]),'parado o período todo');
+  assert.equal(sub([{...B,opH:0}]),'sem operação no período');
+  assert.equal(sub([B]),'das horas em que estava disponível na jornada');
+  assert.match(sub([{...B,opH:400}]),/acima de 100%/);
+});

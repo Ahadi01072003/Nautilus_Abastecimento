@@ -238,10 +238,18 @@ export async function endDowntime(tx:Executor,impedimentId:string,at:string):Pro
 }
 /** Congelamentos do mesmo equipamento em fila: duas conclusões simultâneas não deixam de ver uma à outra. */
 const lockEquipment=(tx:Executor,equipmentId:string)=>tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',equipmentId);
-/** Jornada da frota (janela diária de trabalho); sem linha, a padrão. Passa por `jornadaOf`: valor inválido no
- * banco falha alto em vez de virar 00:00 sem aviso. */
+/** Linha da jornada (`columns` da tabela maintenance_settings). `undefined` quando a tabela ainda não existe: o código pode ir ao ar
+ * antes da migração 0040. Só "tabela inexistente" (42P01) é tolerado; qualquer outro erro continua falhando. O `to_regclass` evita
+ * o erro dentro de uma transação, que a deixaria abortada. */
+export async function jornadaRow(ex:Executor,columns:string):Promise<Row|null|undefined>{
+ if(!(await ex.first("SELECT to_regclass('maintenance_settings') t"))?.t)return undefined;
+ try{return (await ex.first(`SELECT ${columns} FROM maintenance_settings WHERE id=?`,'frota'))??null;}
+ catch(e){if((e as {code?:string}).code==='42P01')return undefined;throw e;}
+}
+/** Jornada da frota (janela diária de trabalho); sem linha ou sem a tabela (migração ainda não aplicada), a padrão. Passa por
+ * `jornadaOf`: valor inválido no banco falha alto em vez de virar 00:00 sem aviso. */
 export async function jornadaSetting(ex:Executor):Promise<Jornada>{
- const row=await ex.first('SELECT jornada_start,jornada_end FROM maintenance_settings WHERE id=?','frota');
+ const row=await jornadaRow(ex,'jornada_start,jornada_end');
  return row?jornadaOf({start:row.jornada_start,end:row.jornada_end}):DEFAULT_JORNADA;
 }
 /** Horas paradas da corretiva sem a parte já congelada em outra corretiva do mesmo equipamento (não anulada, com
@@ -534,6 +542,7 @@ async function saveJornada(a:Actor,b:Row){
  const next=jornadaOf({start:b.start,end:b.end});
  const stale=()=>new AppError('A jornada foi alterada por outra pessoa. Atualize a tela e confira antes de salvar.',409);
  return db().tx(async tx=>{
+  if(!(await tx.first("SELECT to_regclass('maintenance_settings') t"))?.t)throw new AppError('A jornada ainda não pode ser salva: falta aplicar a atualização do banco (migração 0040). Tente de novo depois da publicação.',503);
   const old=await tx.first('SELECT jornada_start,jornada_end,updated_at FROM maintenance_settings WHERE id=? FOR UPDATE','frota');
   if(!old)throw new AppError('Jornada da frota não encontrada.',404);
   if(b.updatedAt!==old.updated_at)throw stale();

@@ -7,9 +7,9 @@ import {Button} from '@/components/ui/button';
 import {Skeleton} from '@/components/ui/skeleton';
 import {load,HttpError} from './kit';
 import {MacroArt,Bars,type BarItem} from './kpi-visuals';
-import {Count,Var,reading,utilSub,int,pct1,money,reais,hoursText,plural,dmy,macroName} from './maintenance-kpis-parts';
+import {Count,Var,reading,mttrRaw,failuresText,int,pct1,money,reais,hoursText,plural,dmy,macroName} from './maintenance-kpis-parts';
 import {fmtHours} from '@/lib/maintenance-macro';
-import {sumBlocks,kpisOf,smallSampleOf,variation} from '@/lib/maintenance-kpis-calc';
+import {sumBlocks,kpisOf,smallSampleOf,utilSub,variation} from '@/lib/maintenance-kpis-calc';
 import {saoPauloDate} from '@/lib/sp-date';
 import type {maintenanceKpisEquipment} from '@/lib/maintenance-kpis';
 
@@ -80,7 +80,7 @@ function MaintRow({m}:{m:Maint}){
  </li>;
 }
 
-export function EquipmentKpis({id,from,to,onBack,onGo}:{id:string,from:string,to:string,onBack:()=>void,onGo?:(v:string)=>void}){
+export function EquipmentKpis({id,from,to,refreshKey,onBack,onGo}:{id:string,from:string,to:string,refreshKey:number,onBack:()=>void,onGo?:(v:string)=>void}){
  const [data,setData]=useState<EqPage|null>(null),[error,setError]=useState<{text:string,missing:boolean}|null>(null);
  const seq=useRef(0);
  const refresh=useCallback(async()=>{
@@ -89,7 +89,7 @@ export function EquipmentKpis({id,from,to,onBack,onGo}:{id:string,from:string,to
   catch(e){if(n===seq.current){const text=(e as Error).message;setError({text,missing:e instanceof HttpError&&e.status===404});}}
  },[id,from,to]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Indicadores calculados no servidor.
- useEffect(()=>{setData(null);void refresh();},[refresh]);
+ useEffect(()=>{setData(null);void refresh();},[refresh,refreshKey]);
 
  const v=useMemo(()=>{
   if(!data)return null;
@@ -109,7 +109,7 @@ export function EquipmentKpis({id,from,to,onBack,onGo}:{id:string,from:string,to
  const noDelta=!cmp||small,util=k.utilization,noOp=util!=null&&curT.validOpH===0,days=int(p.days);
  const avail=Math.max(0,curT.validJornadaH-curT.validDownH);
  const readDay=b.lastReadingAt?dayOf(b.lastReadingAt):null,untilReading=readDay&&readDay<p.to&&b.opH!=null&&!b.opInconsistent;
- const utilWhy=b.opInconsistent?'leitura inconsistente':b.opH==null?'sem horímetro no período':utilSub(curT,util);
+ const utilWhy=utilSub(curT,util);
  const next=data.nextPreventive?nextOf(data.nextPreventive):null;
  const total=curT.partsCents+curT.laborCents+curT.lostCents;
  const monthBars:BarItem[]=data.monthly.labels.map((label,i)=>({label,value:data.monthly.cents[i],highlight:i===v.peakM,top:money(data.monthly.cents[i],true)}));
@@ -129,7 +129,7 @@ export function EquipmentKpis({id,from,to,onBack,onGo}:{id:string,from:string,to
    </div>
    <div className="kpi-eq-bars">
     <div className="kpi-eq-bar">
-     <span className="kpi-eq-bar-top"><span>Utilização</span><b>{util==null||noOp?'—':<Count v={util*100} k={runKey} fmt={x=>`${int(x)}%`}/>}</b></span>
+     <span className="kpi-eq-bar-top"><span>Utilização{cmp&&!noOp&&<> <Var v={variation(util,kp.utilization,'up')}/></>}</span><b>{util==null||noOp?'—':<Count v={util*100} k={runKey} fmt={x=>`${int(x)}%`}/>}</b></span>
      <span className="kpi-track" aria-hidden="true">{util!=null&&!noOp&&<span key={runKey} className="kpi-rk-fill is-teal" style={{width:`${Math.min(100,util*100)}%`}}/>}</span>
      <small>{util!=null&&!noOp?`${hoursText(curT.validOpH)} de operação · ${hoursText(avail)} disponíveis`:utilWhy}</small>
      {util!=null&&!noOp&&util>1&&<small>{utilWhy}</small>}
@@ -180,14 +180,14 @@ export function EquipmentKpis({id,from,to,onBack,onGo}:{id:string,from:string,to
    <article className="kpi-card kpi-mini" style={{['--i' as string]:4}}>
     <div className="kpi-head"><h3 className="kpi-title">MTBF</h3>{!noDelta&&<Var v={variation(k.mtbf,kp.mtbf,'up')}/>}</div>
     {mtbf.kind==='ok'?<div className="kpi-num">{k.mtbf!=null&&<Count v={k.mtbf} k={runKey} fmt={x=>hoursText(x)}/>}</div>:<div className={`kpi-raw${mtbf.kind==='none'?' is-none':''}`}>{mtbf.big}</div>}
-    <p className="kpi-sub">{mtbf.kind==='ok'?`de operação entre falhas · ${plural(curT.failures,'falha','falhas')}`:mtbf.why}</p>
+    <p className="kpi-sub">{mtbf.kind==='ok'?`de operação entre falhas · ${failuresText(curT)}`:mtbf.why}</p>
     {mtbf.big==='leitura inconsistente'&&<ReadingsLink onGo={onGo}>Conferir as leituras</ReadingsLink>}
     <p className="kpi-note">Mais <b>{plural(curT.noStop,'reparo sem parada','reparos sem parada')}</b>, que não contam como falha.</p>
    </article>
    <article className="kpi-card kpi-mini" style={{['--i' as string]:5}}>
     <div className="kpi-head"><h3 className="kpi-title">MTTR</h3>{!noDelta&&<Var v={variation(k.mttr,kp.mttr,'down')}/>}</div>
-    {small&&k.mttr!=null&&mtbf.kind==='raw'?<div className="kpi-raw">{mtbf.big}</div>:<div className="kpi-num">{k.mttr==null?'—':<Count v={k.mttr} k={runKey} fmt={x=>hoursText(x)}/>}</div>}
-    <p className="kpi-sub">{k.mttr==null?'nenhuma parada concluída no período':small&&mtbf.kind==='raw'?'amostra pequena: sem média nem comparação':'parado na jornada, em média, por falha'}</p>
+    {small&&k.mttr!=null?<div className="kpi-raw">{mttrRaw(curT)}</div>:<div className="kpi-num">{k.mttr==null?'—':<Count v={k.mttr} k={runKey} fmt={x=>hoursText(x)}/>}</div>}
+    <p className="kpi-sub">{k.mttr==null?'nenhuma parada concluída no período':small?'amostra pequena: sem média nem comparação':'parado na jornada, em média, por falha'}</p>
     {curT.openStops>0&&<p className="kpi-note">{curT.openStops===1?'1 parada aberta, fora da média':`${int(curT.openStops)} paradas abertas, fora da média`}</p>}
    </article>
    <article className="kpi-card kpi-mini" style={{['--i' as string]:6}}>

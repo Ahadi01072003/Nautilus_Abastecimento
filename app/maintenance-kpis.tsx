@@ -8,11 +8,11 @@ import {Input} from '@/components/ui/input';
 import {Skeleton} from '@/components/ui/skeleton';
 import {load} from './kit';
 import {MacroArt,Ring,Bars,useReducedMotion,type BarItem} from './kpi-visuals';
-import {Count,Var,JornadaDialog,Ranking,AllTable,NcList,NowList,rowsOf,reading,utilSub,int,pct1,money,reais,hoursText,plural,dmy,hh,macroName,type Data,type Rank,type Sort,type SortKey} from './maintenance-kpis-parts';
+import {Count,Var,JornadaDialog,Ranking,AllTable,NcList,NowList,rowsOf,reading,mttrRaw,failuresText,int,pct1,money,reais,hoursText,plural,dmy,hh,macroName,type Data,type Rank,type Sort,type SortKey} from './maintenance-kpis-parts';
 import {EquipmentKpis} from './maintenance-kpis-equipment';
 import {MACRO_TYPES,MACRO_LABEL,fmtHours,type MacroType} from '@/lib/maintenance-macro';
 import {ncTop} from '@/lib/maintenance-kpis-nc';
-import {sumBlocks,kpisOf,smallSampleOf,variation,MAX_DAYS} from '@/lib/maintenance-kpis-calc';
+import {sumBlocks,kpisOf,smallSampleOf,utilSub,variation,MAX_DAYS} from '@/lib/maintenance-kpis-calc';
 import {saoPauloDate} from '@/lib/sp-date';
 import './kpis.css';
 
@@ -69,7 +69,7 @@ export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onG
  },[data,s.macro]);
 
  const open=(id:string)=>patch({equipmentId:id});
- if(s.equipmentId)return <EquipmentKpis id={s.equipmentId} from={s.from} to={s.to} onBack={()=>patch({equipmentId:null})} onGo={onGo}/>;
+ if(s.equipmentId)return <EquipmentKpis id={s.equipmentId} refreshKey={refreshKey} from={s.from} to={s.to} onBack={()=>patch({equipmentId:null})} onGo={onGo}/>;
  if(error&&!data)return <div className="error-panel"><AlertTriangle/><h2>Indicadores indisponíveis</h2><p>{error}</p><Button onClick={()=>void refresh()}>Tentar novamente</Button></div>;
  if(!data||!v)return <div className="kpi" aria-busy="true"><Skeleton className="h-24 rounded-xl"/><div className="kpi-grid">{[0,1,2,3].map(i=><Skeleton key={i} className="h-72 rounded-xl"/>)}</div></div>;
 
@@ -88,7 +88,7 @@ export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onG
   <header className="kpi-top">
    <div className="kpi-top-text">
     <h2 className="kpi-h1">Como anda a frota</h2>
-    <p className="kpi-sub">{dmy(p.from)} a {dmy(p.to)} · {cmp?`comparado aos ${int(p.days)} dias anteriores`:'sem dado para comparar'} · jornada das {hh(data.jornada.start)} às {hh(data.jornada.end)}
+    <p className="kpi-sub">{dmy(p.from)} a {dmy(p.to)} · {cmp?`comparado aos ${int(p.days)} dias anteriores`:'sem dado para comparar'}{p.limited&&' · período limitado a agora'} · jornada das {hh(data.jornada.start)} às {hh(data.jornada.end)}
      {data.canEdit&&<> <button type="button" className="kpi-link" onClick={()=>setJornadaOpen(true)}><Settings2 size={14} aria-hidden="true"/> Jornada</button></>}</p>
    </div>
    <div className="kpi-chips kpi-periods" role="group" aria-label="Período">
@@ -139,11 +139,11 @@ export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onG
    <article className="kpi-card" style={{['--i' as string]:2}}>
     <div className="kpi-head"><h3 className="kpi-title">MTBF</h3>{!noDelta&&<Var v={variation(k.mtbf,kp.mtbf,'up')}/>}</div>
     {mtbf.kind==='ok'?<div className="kpi-num">{k.mtbf!=null&&<Count v={k.mtbf} k={runKey} fmt={x=>hoursText(x)}/>}</div>:<div className={`kpi-raw${mtbf.kind==='none'?' is-none':''}`}>{mtbf.big}</div>}
-    <p className="kpi-sub">{mtbf.kind==='ok'?`de operação entre uma falha e outra · ${plural(curT.failures,'falha','falhas')}`:mtbf.why}</p>
+    <p className="kpi-sub">{mtbf.kind==='ok'?`de operação entre uma falha e outra · ${failuresText(curT)}`:mtbf.why}</p>
     <hr className="kpi-hr"/>
     <div className="kpi-head"><h3 className="kpi-title">MTTR</h3>{!noDelta&&<Var v={variation(k.mttr,kp.mttr,'down')}/>}</div>
-    {small&&k.mttr!=null&&mtbf.kind==='raw'?<div className="kpi-raw">{mtbf.big}</div>:<div className="kpi-num">{k.mttr==null?'—':<Count v={k.mttr} k={runKey} fmt={x=>hoursText(x)}/>}</div>}
-    <p className="kpi-sub">{k.mttr==null?'nenhuma parada concluída no período':small&&mtbf.kind==='raw'?'amostra pequena: sem média nem comparação':'parado na jornada, em média, por falha'}</p>
+    {small&&k.mttr!=null?<div className="kpi-raw">{mttrRaw(curT)}</div>:<div className="kpi-num">{k.mttr==null?'—':<Count v={k.mttr} k={runKey} fmt={x=>hoursText(x)}/>}</div>}
+    <p className="kpi-sub">{k.mttr==null?'nenhuma parada concluída no período':small?'amostra pequena: sem média nem comparação':'parado na jornada, em média, por falha'}</p>
     {curT.openStops>0&&<p className="kpi-note">{curT.openStops===1?'1 parada aberta, fora da média':`${int(curT.openStops)} paradas abertas, fora da média`}</p>}
     <p className="kpi-note">Mais <b>{plural(curT.noStop,'reparo sem parada','reparos sem parada')}</b>, que não contam como falha.</p>
    </article>
@@ -153,7 +153,7 @@ export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onG
     {mtbf.kind==='ok'&&k.reliability!=null?<div className="kpi-num"><Count v={k.reliability*100} k={runKey} fmt={pct1}/></div>:<div className={`kpi-raw${mtbf.kind==='none'?' is-none':''}`}>{mtbf.big}</div>}
     <p className="kpi-sub">{mtbf.kind==='ok'?'chance de operar 12 h seguidas sem falhar':mtbf.kind==='raw'?`chance de operar 12 h seguidas sem falhar: ${mtbf.why}`:mtbf.why}</p>
     <hr className="kpi-hr"/>
-    <div className="kpi-head"><h3 className="kpi-title">Utilização</h3><span className="kpi-eyebrow">{hoursText(curT.validOpH)} de operação</span></div>
+    <div className="kpi-head"><h3 className="kpi-title">Utilização</h3><span className="kpi-head-r"><span className="kpi-eyebrow">{hoursText(curT.validOpH)} de operação</span>{cmp&&!noOp&&<Var v={variation(util,kp.utilization,'up')}/>}</span></div>
     <div className="kpi-num">{util==null||noOp?'—':<Count v={util*100} k={runKey} fmt={x=>`${int(x)}%`}/>}</div>
     {util!=null&&!noOp&&<span className="kpi-track" aria-hidden="true"><span key={runKey} className="kpi-rk-fill is-orange" style={{width:`${Math.min(100,util*100)}%`}}/></span>}
     <p className="kpi-sub">{utilSub(curT,util)}</p>

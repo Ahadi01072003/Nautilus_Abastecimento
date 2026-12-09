@@ -96,12 +96,18 @@ test('periodOf: padrão são os 30 dias até hoje (SP); fim limitado a agora; an
  const p=periodOf(new URL('http://x/api/maint/kpis'),now);
  assert.equal(p.to,'2026-11-10');assert.equal(p.from,'2026-10-12');assert.equal(p.days,30);
  assert.equal(p.startMs,Date.parse('2026-10-12T03:00:00Z'));assert.equal(p.endMs,now);
- assert.equal(p.prevFrom,'2026-09-12');assert.equal(p.prevTo,'2026-10-11');
- assert.equal(p.prevStartMs,Date.parse('2026-09-12T03:00:00Z'));assert.equal(p.prevEndMs,p.startMs);
+ // o atual vai até agora (29 dias e 12,5 h): o anterior tem o mesmo tamanho e termina onde o atual começa
+ assert.equal(p.prevEndMs,p.startMs);assert.equal(p.prevEndMs-p.prevStartMs,p.endMs-p.startMs);
+ assert.equal(p.prevStartMs,Date.parse('2026-09-12T14:30:00Z'));assert.equal(p.prevFrom,'2026-09-12');assert.equal(p.prevTo,'2026-10-11');assert.equal(p.limited,false);
  const q=periodOf(new URL('http://x/?from=2026-11-01&to=2026-11-14'),now);
- assert.equal(q.endMs,Date.parse('2026-11-10T15:30:00Z'));assert.equal(q.days,14);assert.equal(q.prevFrom,'2026-10-18');
+ assert.equal(q.endMs,Date.parse('2026-11-10T15:30:00Z'));assert.equal(q.days,10);assert.equal(q.limited,true);assert.equal(q.prevFrom,'2026-10-22');assert.equal(q.prevEndMs-q.prevStartMs,q.endMs-q.startMs);
  const past=periodOf(new URL('http://x/?from=2026-11-01&to=2026-11-05'),now);
- assert.equal(past.endMs,Date.parse('2026-11-06T03:00:00Z'));
+ assert.equal(past.endMs,Date.parse('2026-11-06T03:00:00Z'));assert.equal(past.prevStartMs,Date.parse('2026-10-27T03:00:00Z'));// passado: 5 dias cheios dos dois lados
+ // fim no futuro: limitado a hoje (sem erro), com o aviso; o tamanho e o anterior seguem o período já limitado
+ const future=periodOf(new URL('http://x/?from=2026-11-01&to=2026-11-30'),now);
+ assert.equal(future.to,'2026-11-10');assert.equal(future.limited,true);assert.equal(future.days,10);assert.equal(future.endMs,now);
+ assert.equal(periodOf(new URL('http://x/?to=2027-01-01'),now).from,'2026-10-12');
+ assert.equal(periodOf(new URL('http://x/?from=2026-11-01&to=2026-11-10'),now).limited,false);
  for(const bad of ['from=2026-02-30&to=2026-03-05','from=abc','from=2026-11-05&to=2026-11-01','from=2025-01-01&to=2026-03-01','from=2026-12-01&to=2026-12-05'])
   assert.throws(()=>periodOf(new URL('http://x/?'+bad),now),(e:{status?:number;message:string})=>e.status===400&&/^Período inválido: /.test(e.message),bad);
  assert.doesNotThrow(()=>periodOf(new URL('http://x/?from=2025-11-10&to=2026-11-10'),now));// 366 dias
@@ -128,11 +134,22 @@ test('kpis: sem leitura no período: opH nulo; leitura sem avanço: opNoAdvance'
  assert.equal(cur(r,flat).opH,0);assert.equal(cur(r,flat).opNoAdvance,true);
 });
 
-test('kpis: leitura anterior maior que todas as do período (digitação errada): opH=0 e opNoAdvance, nunca negativo',async()=>{
+test('kpis: leitura anterior maior que todas as do período (digitação errada): opH=0 e leitura inconsistente, nunca negativo',async()=>{
  const e=await newEq();
  await reading(e,1000,'2026-10-31T15:00:00Z');await reading(e,100,'2026-11-03T15:00:00Z');await reading(e,130,'2026-11-05T15:00:00Z');
  const c=cur(await kpis(tech),e);
- assert.equal(c.opH,0);assert.equal(c.opNoAdvance,true);assert.equal(c.opInconsistent,false);
+ assert.equal(c.opH,0);assert.equal(c.opNoAdvance,true);assert.equal(c.opInconsistent,true);
+});
+
+test('kpis: primeira leitura do período maior que a última (em ordem de tempo): leitura inconsistente, opH nunca negativo',async()=>{
+ const e=await newEq();
+ await reading(e,500,'2026-11-03T15:00:00Z');await reading(e,120,'2026-11-05T15:00:00Z');
+ const c=cur(await kpis(tech),e);
+ assert.equal(c.opH,0);assert.equal(c.opInconsistent,true);
+ // leituras crescentes e normais não marcam nada
+ const ok=await newEq();
+ await reading(ok,100,'2026-10-31T15:00:00Z');await reading(ok,110,'2026-11-03T15:00:00Z');await reading(ok,130,'2026-11-05T15:00:00Z');
+ assert.equal(cur(await kpis(tech),ok).opInconsistent,false);
 });
 
 test('kpis: horímetro maior que as horas corridas marca opInconsistent',async()=>{
@@ -380,6 +397,21 @@ test('próxima preventiva vem do critério com menor folga',async()=>{
  assert.equal((await eqKpis(tech,await newEq())).nextPreventive,null);
 });
 
+test('próxima preventiva: planos em unidades diferentes ordenam pela data projetada, atrasada primeiro',async()=>{
+ const e=await newEq();
+ // horímetro: 40 h há 3 dias, 80 h agora (≈13 h/dia); marco em 100 h → faltam 20 h, ≈2 dias de uso
+ await reading(e,40,iso(NOW-3*DAY));await reading(e,80,iso(NOW-3600000));
+ await db.run("INSERT INTO maintenance_plans(id,equipment_id,name,method,interval_value,anchor_reading,created_at,created_by,updated_at) VALUES('pn-h',?,'Troca de óleo (horas)','horimetro',100,0,?,?,?)",e,iso(NOW),manager.id,iso(NOW));
+ // dias: vence daqui a 3 dias (30 − 27); 3 < 20, mas 3 dias vêm depois dos ≈2 dias de uso do plano em horas
+ await db.run("INSERT INTO maintenance_plans(id,equipment_id,name,method,interval_value,anchor_date,created_at,created_by,updated_at) VALUES('pn-d',?,'Revisão geral (dias)','dias',30,?,?,?,?)",e,saoPauloDate(new Date(NOW-27*DAY)),iso(NOW),manager.id,iso(NOW));
+ let r=await eqKpis(tech,e);
+ assert.equal(r.nextPreventive?.name,'Troca de óleo (horas)');assert.equal(r.nextPreventive?.unit,'h');
+ // atrasado vem antes de tudo: o plano em dias passa a vencido há 2 dias
+ await db.run("UPDATE maintenance_plans SET anchor_date=? WHERE id='pn-d'",saoPauloDate(new Date(NOW-32*DAY)));
+ r=await eqKpis(tech,e);
+ assert.equal(r.nextPreventive?.name,'Revisão geral (dias)');assert.ok((r.nextPreventive?.remaining??0)<0);
+});
+
 test('situação do equipamento: corretiva aberta vence impedimento e preventiva',async()=>{
  const e=await newEq(),p=await newEq(),i=await newEq();
  await rec({eq:e,start:iso(NOW-2*3600000),ds:iso(NOW-2*3600000)});
@@ -509,7 +541,18 @@ test('tela Corretivas: horas da parada na jornada e lucro cessante em curso com 
 });
 
 test('jornadaSetting recusa linha corrompida em vez de tratar como 00:00',async()=>{
+ // Tira as restrições só para gravar o valor ruim e devolve tudo no finally: a ordem dos testes não importa.
+ const old=await setting();
  await db.run("ALTER TABLE maintenance_settings DROP CONSTRAINT maintenance_settings_format_check, DROP CONSTRAINT maintenance_settings_order_check");
- await db.run("UPDATE maintenance_settings SET jornada_start='abc' WHERE id='frota'");
- await assert.rejects(jornadaSetting(db),/Jornada inválida/);
+ try{
+  await db.run("UPDATE maintenance_settings SET jornada_start='abc' WHERE id='frota'");
+  await assert.rejects(jornadaSetting(db),/Jornada inválida/);
+ }finally{
+  await db.run("UPDATE maintenance_settings SET jornada_start=?,jornada_end=? WHERE id='frota'",old.jornada_start,old.jornada_end);
+  await db.run(`ALTER TABLE maintenance_settings
+   ADD CONSTRAINT maintenance_settings_format_check CHECK (jornada_start ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' AND jornada_end ~ '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'),
+   ADD CONSTRAINT maintenance_settings_order_check CHECK (jornada_end > jornada_start)`);
+ }
+ assert.deepEqual(await jornadaSetting(db),DEFAULT_JORNADA);
+ await assert.rejects(db.run("UPDATE maintenance_settings SET jornada_start='abc' WHERE id='frota'"),/maintenance_settings_format_check/);
 });
