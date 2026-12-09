@@ -1,7 +1,7 @@
 // Notificações: catálogo dos 10 tipos (rótulo, módulo, gravidade), padrão por perfil e regra de quem recebe e para
 // onde o aviso leva. Sem dependências de servidor (usa só as regras puras de `access.ts`): usado nas telas e no servidor.
 import {AppError} from './domain';
-import {canPlan,canRecord,canSeeOrders,has,isManager,modules,type Member,type Profile} from './access';
+import {canPlan,canRecord,canSeeOrders,effectiveCaps,has,isManager,modules,type Member,type Profile} from './access';
 
 export type AlertType='nc_critica'|'corretiva_aberta'|'equipamento_liberado'|'preventiva_atrasada'|'os_lancada'|'os_cancelada'|'os_impacto'|'abast_solicitacao'|'abast_agendado'|'estoque_minimo';
 export type AlertSeverity='critico'|'atencao'|'info'|'ok';
@@ -80,4 +80,15 @@ export function cleanTypes(value:unknown):AlertType[]|null{
  if(value==null)return null;
  if(!Array.isArray(value)||!value.every(isType))throw new AppError('Tipo de notificação inválido.');
  return inOrder(value);
+}
+
+/** Tipos que o cadastro mostra para um perfil e acessos (ainda no formulário): os que a pessoa poderia abrir, na ordem do catálogo. */
+export function visibleTypes(profile:string,capabilities:string[],orgScope:string[]):AlertType[]{
+ const m:Member={id:'',name:'',profile:profile as Profile,capabilities:effectiveCaps(profile,capabilities),org_scope:orgScope};
+ return ALERT_ORDER.filter(t=>targetFor(t,m,{}));
+}
+
+/** Liga ou desliga um tipo numa lista efetiva, na ordem do catálogo e sem repetição. */
+export function withType(list:AlertType[],type:AlertType,on:boolean):AlertType[]{
+ return inOrder(on?[...list,type]:list.filter(t=>t!==type));
 }

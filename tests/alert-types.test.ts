@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase} from './helpers';
-import {ALERT_ORDER,ALERT_TYPES,DEFAULT_PROFILE_TYPES,MODULE_LABEL,cleanTypes,effectiveTypes,targetFor} from '../lib/alert-types';
+import {ALERT_ORDER,ALERT_TYPES,DEFAULT_PROFILE_TYPES,MODULE_LABEL,cleanTypes,effectiveTypes,targetFor,visibleTypes,withType} from '../lib/alert-types';
 import type {Member} from '../lib/permissions';
 
 const who=(profile:Member['profile'],capabilities:string[]=[]):Member=>({id:'1',name:'x',profile,capabilities});
@@ -75,4 +75,21 @@ test('migração 0041: tabelas e padrões por perfil',async()=>{
   assert.equal(rows.length,6);
   for(const r of rows)assert.deepEqual(r.types,DEFAULT_PROFILE_TYPES[r.profile as keyof typeof DEFAULT_PROFILE_TYPES],r.profile);
  }finally{await t.drop();}
+});
+
+test('visibleTypes: só o que o perfil e os acessos do formulário permitem receber, na ordem do catálogo',()=>{
+ assert.deepEqual(visibleTypes('fueler',[],[]),['abast_agendado']);
+ assert.deepEqual(visibleTypes('almoxarife',[],[]),[]);
+ // Planejador sem Abastecimento não vê "Nova solicitação"; com o acesso, passa a ver (a lista reage ao formulário).
+ assert.ok(!visibleTypes('planner',[],[]).includes('abast_solicitacao'));
+ assert.ok(visibleTypes('planner',['abastecimento'],[]).includes('abast_solicitacao'));
+ assert.ok(visibleTypes('operator',['manutencao'],[]).includes('corretiva_aberta'));
+ assert.equal(visibleTypes('manager',[],[]).length,ALERT_ORDER.length);
+});
+
+test('withType: liga ou desliga um tipo mantendo a ordem do catálogo e sem repetir',()=>{
+ assert.deepEqual(withType(['estoque_minimo','nc_critica'],'os_lancada',true),['nc_critica','os_lancada','estoque_minimo']);
+ assert.deepEqual(withType(['nc_critica','os_lancada'],'nc_critica',false),['os_lancada']);
+ assert.deepEqual(withType(['nc_critica'],'nc_critica',true),['nc_critica']);
+ assert.deepEqual(withType([],'nc_critica',false),[]);
 });
