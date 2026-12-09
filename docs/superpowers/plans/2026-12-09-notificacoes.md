@@ -32,7 +32,7 @@
 
 ---
 
-### Tarefa 1: Migração e catálogo dos tipos
+### Task 1 (Tarefa 1): Migração e catálogo dos tipos
 
 **Arquivos:**
 - Criar: `db/migrations/0041_notificacoes.sql`
@@ -87,7 +87,7 @@
 
 ---
 
-### Tarefa 2: Emitir, listar e marcar como lido
+### Task 2 (Tarefa 2): Emitir, listar e marcar como lido
 
 **Arquivos:**
 - Criar: `lib/alerts.ts`
@@ -145,7 +145,7 @@
 
 ---
 
-### Tarefa 3: Padrões por perfil e ajuste por pessoa (servidor)
+### Task 3 (Tarefa 3): Padrões por perfil e ajuste por pessoa (servidor)
 
 **Arquivos:**
 - Modificar: `lib/alerts.ts` (padrões por perfil)
@@ -177,7 +177,7 @@
 
 ---
 
-### Tarefa 4: Ganchos da Manutenção
+### Task 4 (Tarefa 4): Ganchos da Manutenção
 
 **Arquivos:**
 - Modificar: `lib/operation.ts` (`criticalNcImpediment`, ~linha 447)
@@ -220,7 +220,7 @@
 
 ---
 
-### Tarefa 5: Ganchos de OS e Abastecimento
+### Task 5 (Tarefa 5): Ganchos de OS e Abastecimento
 
 **Arquivos:**
 - Modificar: `lib/planning.ts` (`launchDraft`, ~linha 505)
@@ -252,7 +252,7 @@
 
 ---
 
-### Tarefa 6: Rotina diária (preventivas atrasadas e limpeza)
+### Task 6 (Tarefa 6): Rotina diária (preventivas atrasadas e limpeza)
 
 **Arquivos:**
 - Modificar: `lib/alerts.ts`
@@ -284,7 +284,7 @@
 
 ---
 
-### Tarefa 7: Sino e pop-up
+### Task 7 (Tarefa 7): Sino e pop-up
 
 **Arquivos:**
 - Criar: `app/alerts.tsx`, `app/alerts.css` (classes com prefixo `al-`)
@@ -335,7 +335,7 @@
 
 ---
 
-### Tarefa 8: Cadastro (seção da pessoa e diálogo dos padrões)
+### Task 8 (Tarefa 8): Cadastro (seção da pessoa e diálogo dos padrões)
 
 **Arquivos:**
 - Modificar: `app/registry.tsx`:
