@@ -87,7 +87,7 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
   - ordem do teclado no celular;
   - histórico quando o encerramento ou o cancelamento finaliza um impacto.
 
-### 5.2 Manutenção · Entrega 1 (base) — no teste desde 09/12; falta carregar a simulação
+### 5.2 Manutenção · Entrega 1 (base) — no teste desde 09/12, com a simulação carregada (resumo em `projetos/manutencao.md`)
 - **Documentos:** desenho `docs/superpowers/specs/2026-12-08-manutencao-base-design.md` e plano `docs/superpowers/plans/2026-12-08-manutencao-base.md`.
 - **O que entrega:**
   - **tipo macro:** Empilhadeiras, Guindastes treliçados, Guindastes de apoio, Ponte rolante, PEMT e PTA;
@@ -165,6 +165,6 @@ Atualizado em 09/12/2026. Este é o resumo de tudo o que foi construído e de tu
 
 ## 6. Onde continuar
 - **Código mais novo:** o ramo `teste` (último commit `010c78f`).
-- **Próximo passo:**
-  1. Conferir se o usuário já rodou a simulação no Supabase. As contagens esperadas são 27 equipamentos `SIM-`, cerca de 2.500 checklists, 243 corretivas (3 abertas) e 21 preventivas.
-  2. Começar a conversa da Entrega 2 (KPIs).
+- **Simulação:** já está carregada no teste e foi conferida em 09/12: 27 equipamentos `SIM-`, 2.571 checklists, 243 corretivas (3 abertas) e 21 preventivas.
+- **Próximo passo:** começar a conversa da Entrega 2 (KPIs).
+- **Lembrete combinado com o usuário:** sempre lembrá-lo de dizer "fim de sessão" ao terminar e de começar o chat novo com `/retomar <assunto>`. Ele não quer que isso seja automático.
