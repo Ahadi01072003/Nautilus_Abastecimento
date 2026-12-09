@@ -209,8 +209,9 @@ function lostValue(r:R):{cents:number|null,estimated:boolean,noHourly:boolean}{
   :{cents:Math.round((r.downtimeHours??0)*r.hourly_cents),estimated:true,noHourly:false};
  return {cents:null,estimated:false,noHourly:false};
 }
-/** Lucro cessante: o congelado na conclusão; na corretiva aberta com parada, "em curso" e a estimativa pelas horas
- * paradas até agora × valor/hora atual do tipo; sem valor/hora no tipo, "sem valor/hora". */
+/** Lucro cessante: o congelado na conclusão; na corretiva aberta com parada, a estimativa pelas horas paradas × valor/hora
+ * atual do tipo ("em curso" enquanto o equipamento está parado; parada já encerrada na liberação técnica conta até o
+ * fim dela); sem valor/hora no tipo, "sem valor/hora". */
 function lostText(r:R):{value:string,note?:string}{
  if(r.status==='anulada')return {value:'Não conta (registro anulado)'};
  if(r.lost_hours!=null){
@@ -220,26 +221,37 @@ function lostText(r:R):{value:string,note?:string}{
   return {value:money(r.lost_cents),note:all-r.lost_hours>=0.01?`${hours2(r.lost_hours)} h de ${hours2(all)} h paradas: o resto já conta em outra corretiva deste equipamento.`:`${fmtHours(r.lost_hours)} h paradas · congelado na conclusão`};
  }
  if(!r.downtime_start)return {value:'Sem parada'};
- if(r.status==='em_andamento')return r.hourly_cents==null?{value:'em curso · sem valor/hora'}
-  :{value:`em curso · ${money(lostValue(r).cents)} estimado`,note:`${hours2(r.downtimeHours??0)} h × ${money(r.hourly_cents)}/h até agora. Congela na conclusão.`};
- return {value:'—'};
+ if(r.status!=='em_andamento')return {value:'—'};
+ const ended=!!r.downtime_end,prefix=ended?'':'em curso · ';
+ if(r.hourly_cents==null)return {value:`${prefix}sem valor/hora`};
+ return {value:`${prefix}${money(lostValue(r).cents)} estimado`,
+  note:`${hours2(r.downtimeHours??0)} h × ${money(r.hourly_cents)}/h ${ended?'(parada encerrada na liberação técnica)':'até agora'}. Congela na conclusão.`};
 }
+/** Valor total da corretiva (spec 7.5): custos + lucro cessante (congelado ou estimado). Sem valor/hora, só os custos. */
+function totalValue(r:R){
+ const costs=r.parts_cents==null&&r.labor_cents==null?null:(r.parts_cents||0)+(r.labor_cents||0),lv=lostValue(r);
+ return {costs,cents:costs==null&&lv.cents==null?null:(costs||0)+(lv.cents||0),estimated:lv.estimated,noHourly:lv.noHourly};
+}
+/** Parada na lista: horas da parada (encerrada, mesmo com a corretiva aberta), "em curso" ou "—" sem parada. */
+const stopShort=(r:R)=>!r.downtime_start?'—':r.downtime_end?`${fmtHours(r.downtimeHours??0)}\u00a0h`:r.status==='em_andamento'?'em curso':'—';
+const valueNote=(v:ReturnType<typeof totalValue>)=>[v.estimated&&'estimado',v.noHourly&&'sem valor/hora'].filter(Boolean).join(' · ');
+/** Equipamento parado agora: corretiva ou preventiva em andamento com parada, que a liberação técnica ainda não encerrou. */
+const stoppedNow=(r:R)=>!!r.stopped&&r.status==='em_andamento'&&!r.downtime_end;
 
 /** Corretiva no registro: origem (com o checklist que a abriu), parada, lucro cessante, custos e o valor total
  * (custos + lucro cessante, spec 7.5): estimado na corretiva aberta com parada; sem valor/hora, só os custos. */
 function CorrectiveFacts({r,onChecklist,onCosts}:{r:R,onChecklist?:()=>void,onCosts?:()=>void}){
- const lost=lostText(r),total=r.parts_cents==null&&r.labor_cents==null?null:(r.parts_cents||0)+(r.labor_cents||0);
- const lv=lostValue(r),value=total==null&&lv.cents==null?null:(total||0)+(lv.cents||0);
- const valueNotes=[lv.estimated&&'estimado',lv.noHourly&&'sem valor/hora',r.status==='anulada'&&'registro anulado: o lucro cessante não conta'].filter(Boolean);
+ const lost=lostText(r),v=totalValue(r);
+ const valueNotes=[valueNote(v),r.status==='anulada'&&'registro anulado: o lucro cessante não conta'].filter(Boolean);
  return <div className="mtc-facts">
   <div className="review-grid">
    <div><small>Origem</small><b>{originText(r.origin)}</b>{r.checklist_instance_id&&onChecklist&&<button type="button" className="text-action mtc-link" onClick={onChecklist}>Ver checklist</button>}</div>
    <div><small>Parada</small><b>{stopText(r)}</b>{r.downtime_start&&!r.downtime_end&&r.status==='em_andamento'?<small>{fmtHours(r.downtimeHours??0)} h até agora</small>:null}</div>
    <div><small>Lucro cessante</small><b>{lost.value}</b>{lost.note&&<small>{lost.note}</small>}</div>
-   <div><small>Custos</small><dl className="mtc-costs"><div><dt>Peças</dt><dd>{money(r.parts_cents)}</dd></div><div><dt>Mão de obra</dt><dd>{money(r.labor_cents)}</dd></div><div className="total"><dt>Custos (peças + mão de obra)</dt><dd>{money(total)}</dd></div></dl></div>
+   <div><small>Custos</small><dl className="mtc-costs"><div><dt>Peças</dt><dd>{money(r.parts_cents)}</dd></div><div><dt>Mão de obra</dt><dd>{money(r.labor_cents)}</dd></div><div className="total"><dt>Custos (peças + mão de obra)</dt><dd>{money(v.costs)}</dd></div></dl></div>
   </div>
   <div className="mtc-total">
-   <div><small>Valor total (custos + lucro cessante)</small><b>{money(value)}</b>{valueNotes.length>0&&<small>{valueNotes.join(' · ')}</small>}</div>
+   <div><small>Valor total (custos + lucro cessante)</small><b>{money(v.cents)}</b>{valueNotes.length>0&&<small>{valueNotes.join(' · ')}</small>}</div>
    {onCosts&&<Button type="button" variant="outline" size="sm" onClick={onCosts}><Coins size={15}/> Lançar custos</Button>}
   </div>
  </div>;
@@ -251,7 +263,7 @@ function CostsDialog({record:r,onClose,onSaved}:{record:R,onClose:()=>void,onSav
  async function submit(e:FormEvent){e.preventDefault();if(busy)return;setBusy(true);setError('');
   try{const x=await post('maint/costs',{id:r.id,partsCost:parts.trim(),laborCost:labor.trim()});toast.success(x.message||'Custos lançados.');await onSaved()}
   catch(err){setError((err as Error).message)}finally{setBusy(false)}}
- return <Dialog open onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Coins size={16}/> LANÇAR CUSTOS · {r.tag}</div>
+ return <Dialog open onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="n-dialog mtc-touch"><DialogHeader><div className="modal-eyebrow"><Coins size={16}/> LANÇAR CUSTOS · {r.tag}</div>
   <DialogTitle>{r.failure||'Manutenção corretiva'}</DialogTitle><DialogDescription>Na corretiva concluída, só os custos mudam. Quem lançou, quando e o valor antigo e o novo ficam na auditoria. Deixe em branco o que não tiver.</DialogDescription></DialogHeader>
   <form onSubmit={submit}><div className="form-grid">
    <Field label="Custo de peças (R$)" hint={`Hoje: ${money(r.parts_cents)}`}><Input inputMode="decimal" autoComplete="off" maxLength={16} placeholder="Ex.: 1.234,56" value={parts} onChange={e=>setParts(reaisTyped(e.target.value))}/></Field>
@@ -277,16 +289,16 @@ export function RecordDialog({id,onClose,onChanged}:{id:string,onClose:()=>void,
  const progress=()=>({id,items:r?.kind==='preventiva'?items:points,nonconformities:ncs,notes,failure});
  function finish(e:FormEvent){e.preventDefault();void run('maint/finish',{...progress(),endedAt:toISO(end),...(meter?{reading}:reading?{reading,readingKind}:{}),...(release.length?{releaseImpedimentIds:release,releaseReason}:{}),...(r?.kind==='corretiva'?{partsCost:parts.trim(),laborCost:labor.trim()}:{})})}
  const planNcs:string[]=r?.plan_nonconformities||[];
- return <><Dialog open onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="n-dialog n-dialog-wide">
+ return <><Dialog open onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="n-dialog n-dialog-wide mtc-record">
   {error?<div className="error-panel"><AlertTriangle/><p>{error}</p></div>:!r?<Skeleton className="h-64"/>:<>
   <DialogHeader><div className="modal-eyebrow"><Wrench size={16}/> {r.kind==='preventiva'?'PREVENTIVA':'CORRETIVA'} · {r.tag}</div>
    <DialogTitle>{r.kind==='preventiva'?`${r.plan_name} · marco ${r.cycle} (${r.due_label})`:r.failure||'Manutenção corretiva'}</DialogTitle>
    <DialogDescription>{r.equipment_description}{r.type_name?` · ${r.type_name}`:''} · registrado por {r.created_by_name} em {fmt(r.created_at)}</DialogDescription></DialogHeader>
   <div className="review">
-   <div className="badge-group"><Badge tone={RECORD[r.status][1]}>{RECORD[r.status][0]}</Badge>{r.late?<Badge tone="warning">Registro tardio</Badge>:null}{r.stopped?r.status==='em_andamento'?<Badge tone="danger"><Lock size={11}/> Equipamento parado</Badge>:<Badge><Lock size={11}/> Ficou parado</Badge>:null}</div>
+   <div className="badge-group"><Badge tone={RECORD[r.status][1]}>{RECORD[r.status][0]}</Badge>{r.late?<Badge tone="warning">Registro tardio</Badge>:null}{r.stopped?stoppedNow(r)?<Badge tone="danger"><Lock size={11}/> Equipamento parado</Badge>:<Badge><Lock size={11}/> Ficou parado</Badge>:null}</div>
    <div className="review-grid"><div><small>Início</small><b>{fmt(r.started_at)}</b></div><div><small>Fim</small><b>{r.ended_at?fmt(r.ended_at):'Em andamento'}</b></div><div><small>Horas dedicadas</small><b>{hours(r.hours)}{r.manHours!=null&&r.manHours!==r.hours?` · ${hours(r.manHours)} homem-hora`:''}</b></div><div><small>Responsável</small><b>{r.responsible_name}</b>{d.team.length>0&&<small>Equipe: {(d.team as R[]).map(t=>t.name).join(', ')}</small>}</div></div>
    {r.kind==='corretiva'&&<CorrectiveFacts r={r} onChecklist={()=>setChecklist(true)} onCosts={d.canEdit&&r.status==='concluida'?()=>setCosts(true):undefined}/>}
-   {r.reading!=null&&<p className="flow-description">{r.kind==='corretiva'&&r.status==='em_andamento'?'Horímetro na falha':'Leitura no fim'}: {num(r.reading)} {r.reading_kind==='horimetro'?'h':'km'}</p>}
+   {r.reading!=null&&<p className="flow-description">{r.kind==='corretiva'&&!r.reading_at_end?'Horímetro da falha':'Leitura no fim'}: {num(r.reading)} {r.reading_kind==='horimetro'?'h':'km'}</p>}
    {r.status==='anulada'&&<div className="notice warn"><Ban size={17}/><span>Anulado por {r.voided_by_name} em {fmt(r.voided_at)}: {r.void_reason}</span></div>}
    {r.kind==='preventiva'?<>
     {open?<fieldset className="n-field wide"><legend>Itens do plano <small>(marque o que foi executado)</small></legend><div className="mt-checks">{items.map((it,i)=><label key={i} className={it.done?'done':''}><Checkbox checked={!!it.done} onCheckedChange={c=>setItems(items.map((x,j)=>j===i?{...x,done:!!c}:x))}/>{it.text}</label>)}</div></fieldset>
@@ -303,7 +315,7 @@ export function RecordDialog({id,onClose,onChanged}:{id:string,onClose:()=>void,
    {open&&<div><Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>void run('maint/update',progress(),undefined,false)}>Salvar andamento</Button></div>}
    <div className="mt-notes"><b>Apontamentos e problemas</b>{(d.notes as R[]).length?<ul>{(d.notes as R[]).map(n=><li key={n.id}><span>{n.text}</span><small>{fmt(n.noted_at)} · {n.author_name}</small></li>)}</ul>:<small>Nenhum apontamento.</small>}
     {d.canEdit&&r.status!=='anulada'&&<form className="mt-add" onSubmit={e=>{e.preventDefault();void run('maint/note',{id,text:note},()=>setNote(''),false)}}><Input value={note} maxLength={2000} placeholder="Registrar apontamento ou problema" aria-label="Novo apontamento" onChange={e=>setNote(e.target.value)}/><Button type="submit" size="sm" variant="outline" disabled={busy||!note.trim()}><Plus size={14}/> Apontar</Button></form>}</div>
-   {open&&<form className="mt-finish" onSubmit={finish}><h3>Concluir manutenção</h3><div className="form-grid">
+   {open&&<form className="mt-finish mtc-touch" onSubmit={finish}><h3>Concluir manutenção</h3><div className="form-grid">
     <Field label="Fim (Brasília) *" hint={`Início ${fmt(r.started_at)}`}><Input type="datetime-local" required value={end} max={nowLocal()} onChange={e=>setEnd(e.target.value)}/></Field>
     {meter?<Field label={`Leitura do ${r.method==='horimetro'?'horímetro (h)':'odômetro (km)'} no fim *`} hint="Base dos próximos marcos."><Input required inputMode="decimal" value={reading} onChange={e=>setReading(e.target.value)}/></Field>
      :<><Field label="Leitura (opcional)"><Choice value={readingKind||'none'} onChange={v=>setReadingKind(v==='none'?'':v)} options={[{value:'none',label:'Sem leitura'},{value:'horimetro',label:'Horímetro (h)'},{value:'odometro',label:'Odômetro (km)'}]}/></Field>{readingKind&&<Field label="Valor *"><Input required inputMode="decimal" value={reading} onChange={e=>setReading(e.target.value)}/></Field>}</>}
@@ -415,9 +427,21 @@ export function Correctives({refreshKey}:{refreshKey:number}){
     <Choice label="Situação" value={filters.status||'all'} onChange={v=>f('status',v==='all'?'':v)} options={[{value:'all',label:'Sem anuladas'},...Object.entries(RECORD).map(([value,[label]])=>({value,label}))]}/>
     <Choice label="Origem" value={filters.origin||'all'} onChange={v=>f('origin',v==='all'?'':v)} options={[{value:'all',label:'Todas as origens'},...Object.entries(ORIGIN_LABEL).map(([value,label])=>({value,label}))]}/>
    </div>
-   {(data.records as R[]).length?<><div className="table-scroll orders-table"><Table><TableHeader><TableRow><TableHead>Início</TableHead><TableHead>Equipamento</TableHead><TableHead>Origem</TableHead><TableHead>Falha / pontos</TableHead><TableHead>Responsável</TableHead><TableHead>Duração</TableHead><TableHead>Situação</TableHead></TableRow></TableHeader>
-    <TableBody>{(data.records as R[]).map(r=><TableRow key={r.id} className="clickable" onClick={()=>setRecordId(r.id)}><TableCell>{fmt(r.started_at)}</TableCell><TableCell><button className="tag-label" onClick={e=>{e.stopPropagation();setRecordId(r.id)}}>{r.tag}</button><small>{r.type_name||''}</small></TableCell><TableCell>{originText(r.origin)}</TableCell><TableCell><b>{r.failure||'—'}</b><small>{(r.items as R[]).map(i=>i.text).join(' · ')||'Sem pontos registrados'}</small></TableCell><TableCell>{r.responsible_name}</TableCell><TableCell>{hours(r.hours)}</TableCell><TableCell><span className="status-cell"><Badge tone={RECORD[r.status][1]}>{RECORD[r.status][0]}</Badge>{r.stopped&&r.status==='em_andamento'?<Badge tone="danger"><Lock size={11}/> Parado</Badge>:null}{r.late?<Badge tone="warning">Tardio</Badge>:null}</span></TableCell></TableRow>)}</TableBody></Table></div>
-    <ul className="order-cards">{(data.records as R[]).map(r=><li key={r.id}><button type="button" onClick={()=>setRecordId(r.id)}><div><b>{r.tag}</b><Badge tone={RECORD[r.status][1]}>{RECORD[r.status][0]}</Badge></div><span>{r.failure||(r.items as R[]).map(i=>i.text).join(' · ')||'Corretiva'}</span><small>{originText(r.origin)} · {fmt(r.started_at)} · {hours(r.hours)} · {r.responsible_name}</small></button></li>)}</ul></>
+   {/* Tabela a partir de 641 px. No tablet (até 1279 px) Origem, Responsável e Duração entram nas outras colunas e, até
+      900 px, o Início vai para baixo da TAG: a Situação continua à vista sem rolar a tabela. No celular, cartões. */}
+   {(data.records as R[]).length?<><div className="table-scroll mtc-table"><Table><TableHeader><TableRow><TableHead className="mtc-c-start">Início</TableHead><TableHead>Equipamento</TableHead><TableHead className="mtc-c-origin">Origem</TableHead><TableHead>Falha / pontos</TableHead><TableHead className="mtc-c-resp">Responsável</TableHead><TableHead className="mtc-c-dur">Duração</TableHead><TableHead>Parada · Valor</TableHead><TableHead>Situação</TableHead></TableRow></TableHeader>
+    <TableBody>{(data.records as R[]).map(r=>{const v=totalValue(r),note=valueNote(v);return <TableRow key={r.id} className="clickable" onClick={()=>setRecordId(r.id)}>
+     <TableCell className="mtc-c-start">{fmt(r.started_at)}</TableCell>
+     <TableCell className="mtc-c-eq"><button className="tag-label" onClick={e=>{e.stopPropagation();setRecordId(r.id)}}>{r.tag}</button><small>{r.type_name||''}</small><small className="mtc-tab">{originText(r.origin)}</small><small className="mtc-narrow">{fmt(r.started_at)}</small></TableCell>
+     <TableCell className="mtc-c-origin">{originText(r.origin)}</TableCell>
+     <TableCell className="mtc-c-fail"><b>{r.failure||'—'}</b><small>{(r.items as R[]).map(i=>i.text).join(' · ')||'Sem pontos registrados'}</small><small className="mtc-tab">{r.responsible_name}{r.hours!=null?` · ${hours(r.hours)}`:''}</small></TableCell>
+     <TableCell className="mtc-c-resp">{r.responsible_name}</TableCell>
+     <TableCell className="mtc-c-dur">{hours(r.hours)}</TableCell>
+     <TableCell className="mtc-c-value"><span>{stopShort(r)}</span><b>{money(v.cents)}</b>{note&&<small>{note}</small>}</TableCell>
+     <TableCell className="mtc-c-status"><span className="status-cell"><Badge tone={RECORD[r.status][1]}>{RECORD[r.status][0]}</Badge>{stoppedNow(r)?<Badge tone="danger"><Lock size={11}/> Parado</Badge>:null}{r.late?<Badge tone="warning">Tardio</Badge>:null}</span></TableCell>
+    </TableRow>})}</TableBody></Table></div>
+    <ul className="order-cards">{(data.records as R[]).map(r=>{const v=totalValue(r),note=valueNote(v),stop=stopShort(r);return <li key={r.id}><button type="button" onClick={()=>setRecordId(r.id)}><div><b>{r.tag}</b><Badge tone={RECORD[r.status][1]}>{RECORD[r.status][0]}</Badge></div><span>{r.failure||(r.items as R[]).map(i=>i.text).join(' · ')||'Corretiva'}</span><small>{originText(r.origin)} · {fmt(r.started_at)} · {hours(r.hours)} · {r.responsible_name}</small>
+     <small className="mtc-card-value">{stop==='—'?'Sem parada':`Parada ${stop}`} · Valor {money(v.cents)}{note?` · ${note}`:''}</small></button></li>})}</ul></>
    :<Empty icon={Wrench} title="Nenhuma corretiva no filtro" description="Registre cada manutenção corretiva com os pontos manutenidos, para ter horas, tempo médio de reparo e histórico por equipamento." action={data.canEdit?<Button onClick={()=>setCreating(true)}><Plus size={16}/> Registrar manutenção</Button>:undefined}/>}
   </section>
   {creating&&<CorrectiveDialog data={data} onClose={()=>setCreating(false)} onSaved={async(id,open)=>{setCreating(false);await refresh();if(open)setRecordId(id)}}/>}
@@ -429,7 +453,7 @@ export function Correctives({refreshKey}:{refreshKey:number}){
 /** Valor/hora por tipo (Manutenção e gestor, sem precisar de Cadastros gerais): tipo macro e valor/hora de cada tipo de
  * equipamento, salvos linha por linha em maint/equipment-type. */
 function HourlyDialog({types,onClose,onSaved}:{types:R[],onClose:()=>void,onSaved:()=>Promise<void>}){
- return <Dialog open onOpenChange={v=>{if(!v)onClose()}}><DialogContent className="n-dialog n-dialog-wide mtc-hourly"><DialogHeader><div className="modal-eyebrow"><BadgeDollarSign size={16}/> MANUTENÇÃO · TIPOS DE EQUIPAMENTO</div>
+ return <Dialog open onOpenChange={v=>{if(!v)onClose()}}><DialogContent className="n-dialog n-dialog-wide mtc-hourly mtc-touch"><DialogHeader><div className="modal-eyebrow"><BadgeDollarSign size={16}/> MANUTENÇÃO · TIPOS DE EQUIPAMENTO</div>
   <DialogTitle>Valor/hora por tipo</DialogTitle><DialogDescription>Base do lucro cessante. Vale para as corretivas concluídas daqui em diante.</DialogDescription></DialogHeader>
   {types.length?<div className="mtc-types">
    <div className="mtc-type mtc-type-head" aria-hidden><span>Tipo</span><span>Tipo macro</span><span>Valor/hora (R$)</span><span/></div>
@@ -468,7 +492,7 @@ function CorrectiveDialog({data,onClose,onSaved}:{data:R,onClose:()=>void,onSave
    ...(!ongoing&&stop?{downtimeStart:toISO(downStart),downtimeEnd:toISO(downEnd)}:{}),...(!ongoing?{partsCost:parts.trim(),laborCost:labor.trim()}:{}),
    ...(readingKind&&reading&&!ongoing?{readingKind,reading}:{}),...(!ongoing&&release.length?{releaseImpedimentIds:release,releaseReason}:{})});toast.success(x.message);await onSaved(x.id,ongoing)}
   catch(err){toast.error((err as Error).message)}finally{setBusy(false)}}
- return <Dialog open onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="n-dialog n-dialog-wide"><DialogHeader><div className="modal-eyebrow"><Wrench size={16}/> MANUTENÇÃO CORRETIVA</div><DialogTitle>Registrar manutenção</DialogTitle><DialogDescription>Registre a corretiva já concluída ou abra uma em andamento para concluir depois. Horas são calculadas pelo início e fim.</DialogDescription></DialogHeader>
+ return <Dialog open onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="n-dialog n-dialog-wide mtc-touch"><DialogHeader><div className="modal-eyebrow"><Wrench size={16}/> MANUTENÇÃO CORRETIVA</div><DialogTitle>Registrar manutenção</DialogTitle><DialogDescription>Registre a corretiva já concluída ou abra uma em andamento para concluir depois. Horas são calculadas pelo início e fim.</DialogDescription></DialogHeader>
   <form onSubmit={submit}><div className="form-grid">
    <Field label="Equipamento manutenido *" wide><Choice value={eq} onChange={setEq} placeholder="Escolha a TAG" options={(data.equipment as R[]).filter(e=>e.active).map(e=>({value:e.id,label:`${e.tag} · ${e.description}`}))}/></Field>
    <Field label="Origem *"><Choice value={origin} onChange={setOrigin} placeholder="Escolha a origem" options={ORIGINS.map(o=>({value:o,label:ORIGIN_LABEL[o]}))}/></Field>

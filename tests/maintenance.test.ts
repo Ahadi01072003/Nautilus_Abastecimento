@@ -173,10 +173,13 @@ test('liberação técnica avulsa encerra a parada sem concluir a corretiva',asy
  const s=await m('corrective',{operationKey:key(),equipmentId:eq,startedAt:ago(3),responsibleName:'Oficina',stopped:true,failure:'Freio'});
  let r=await rec(s.id);
  assert.equal(r.downtime_start,r.started_at,'sem a hora da falha, a parada começa no início');
+ const stoppedNow=async()=>(await maintenanceRecords(tech,new URL('http://x/?periodo=todos&equipment='+eq))).cards.stopped;
+ assert.equal(await stoppedNow(),1);
  await conditionMutate('condition/release',{id:r.impediment_id,reason:'Freio regulado',evidence:'Teste de frenagem'},tech);
  r=await rec(s.id);
  const releasedAt=(await impediment(r.impediment_id)).released_at;
  assert.deepEqual([r.downtime_end,r.status],[releasedAt,'em_andamento']);
+ assert.equal(await stoppedNow(),0,'em andamento, mas o equipamento já voltou a operar: não conta como parado');
  // Concluir depois mantém o fim da parada na liberação, que veio primeiro.
  await m('finish',{id:s.id,endedAt:inMinutes(2),items:['Regulagem do freio']});
  r=await rec(s.id);

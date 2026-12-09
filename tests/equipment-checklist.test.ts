@@ -9,7 +9,7 @@ import {flowsMutate} from '../lib/flows';
 import {planningMutate,planDetail} from '../lib/planning';
 import {conditionMutate} from '../lib/condition';
 import {orderDetail,operationMutate} from '../lib/operation';
-import {maintenanceMutate,preventiveRows} from '../lib/maintenance';
+import {maintenanceMutate,maintenanceRecord,preventiveRows} from '../lib/maintenance';
 import {hoursValue,hourmeterProblem,equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '../lib/equipment-checklist';
 import type {Member} from '../lib/permissions';
 import type {Database,Row} from '../lib/db';
@@ -265,6 +265,8 @@ test('concluir a corretiva da NC crítica sem leitura mantém o horímetro da fa
  const [done]=await correctives(eq);
  assert.deepEqual([done.status,done.reading,done.reading_kind],['concluida',1250,'horimetro'],'sem leitura na conclusão, fica o horímetro da falha');
  assert.equal((await readings(eq)).length,1,'nenhuma leitura nova além da do checklist');
+ // O registro sabe que a leitura é o horímetro da falha (a tela rotula "Horímetro da falha", não "Leitura no fim").
+ assert.equal(((await maintenanceRecord(tech,c.id)).record as Row).reading_at_end,false);
  // Com leitura na conclusão, a leitura nova vale (e entra nas leituras do equipamento).
  const other=await equipment(),second=await fill(other,1300,BRAKE);
  await ck('complete',{instanceId:second.id});
@@ -273,6 +275,7 @@ test('concluir a corretiva da NC crítica sem leitura mantém o horímetro da fa
  const [after]=await correctives(other);
  assert.deepEqual([after.reading,after.reading_kind],[50,'odometro']);
  assert.deepEqual((await readings(other)).map(r=>[r.kind,r.value,r.source]),[['horimetro',1300,'checklist'],['odometro',50,'manutencao']]);
+ assert.equal(((await maintenanceRecord(tech,d.id)).record as Row).reading_at_end,true,'leitura dada na conclusão');
 });
 
 test('a parada da corretiva começa quando o equipamento foi impedido, não na última vez que a NC foi salva',async()=>{

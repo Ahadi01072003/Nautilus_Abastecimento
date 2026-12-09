@@ -2,6 +2,7 @@
 // Somente desenvolvimento: checagem de layout de telas inteiras com Playwright, tela por tela e largura por largura.
 // Uso: node scripts/ui/check-telas.cjs --base <url> --user <u> --pass <p> --modules <id,id,…> --widths <320,360,…> --out <dir>
 //      [--checks rolagem,toques,barra,erros]  (padrão: todas)
+//      [--dialogs "<id>:<botão>|<botão>;<id>:<botão>"]  (opcional: diálogos abertos pela tela, só abaixo de 760 px)
 // Entra uma vez pela tela de login (a sessão vale para todas as larguras) e, para cada tela × largura, abre
 // /?modulo=<id>, espera a tela carregar e grava <id>-<largura>.png (deviceScaleFactor 1, página inteira). Confere:
 //  - a tela abriu (liberada para o usuário e sem esqueleto de carregamento);
@@ -11,6 +12,10 @@
 //  - nenhum erro de JavaScript na página (erros).
 // --checks escolhe quais conferir além de "tela aberta" (ex.: só rolagem e barra numa tela de outra tarefa, cujos
 // botões menores que 44 px já existiam).
+// --dialogs (opcional): abaixo de 760 px, toca no botão com aquele nome (o primeiro da tela), espera o diálogo, confere
+// que todo botão, campo, interruptor e caixa de seleção dele tem pelo menos 44 × 44 px (a caixa de seleção dentro de um
+// rótulo vale pelo rótulo) e que o diálogo não rola para o lado, grava <id>-<largura>-dialogo-<n>.png e fecha com Esc.
+// Não envia nada.
 // Em 429 (limite de leituras ou de login por minuto) espera virar o minuto e tenta de novo, até 3 vezes.
 // Grava report.json em --out e sai com código 1 se alguma checagem falhar (2 se faltar argumento).
 const fs=require('node:fs');
@@ -27,7 +32,16 @@ function args(){
  const modules=a.modules.split(',').map(s=>s.trim()).filter(Boolean);
  if(!modules.length){console.error('Informe ao menos uma tela em --modules.');process.exit(2);}
  return {base:a.base.replace(/\/$/,''),user:a.user,pass:a.pass,modules,out:a.out,
-  widths:a.widths?a.widths.split(',').map(Number).filter(Boolean):WIDTHS,checks:checksOf(a.checks)};
+  widths:a.widths?a.widths.split(',').map(Number).filter(Boolean):WIDTHS,checks:checksOf(a.checks),dialogs:dialogsOf(a.dialogs)};
+}
+/** "man-ncs:Abrir corretiva|Sem ação;man-corretivas:Registrar manutenção" → {"man-ncs":["Abrir corretiva","Sem ação"],…} */
+function dialogsOf(v){
+ const out={};if(!v)return out;
+ for(const part of v.split(';').map(x=>x.trim()).filter(Boolean)){
+  const i=part.indexOf(':');if(i<1){console.error('--dialogs: use <id>:<botão>|<botão>;…');process.exit(2);}
+  out[part.slice(0,i).trim()]=part.slice(i+1).split('|').map(x=>x.trim()).filter(Boolean);
+ }
+ return out;
 }
 function checksOf(v){
  if(!v)return CHECKS;
@@ -56,6 +70,22 @@ function inspect({phone,checks}){
   out.push({name:'toques de 44 × 44 px',ok:!small.length,detail:small.join(' · ')||`${all.length} botões conferidos`});
  }
  return out;
+}
+
+/** Roda na página: toques do diálogo aberto (o de cima). A caixa de seleção dentro de um rótulo vale pelo rótulo. */
+function inspectDialog(){
+ const open=[...document.querySelectorAll('[role=dialog]')].filter(d=>d.getAttribute('data-state')!=='closed');
+ const d=open[open.length-1];
+ if(!d)return {ok:false,detail:'nenhum diálogo aberto'};
+ const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&Number(s.opacity)!==0;};
+ const all=[...d.querySelectorAll('button,input:not([type=hidden]),select,textarea,[role=button],[role=combobox],[role=switch],[role=checkbox]')]
+  .filter(el=>!el.closest('[aria-hidden=true]')&&visible(el));
+ const small=all.map(el=>{const t=(el.matches('[role=checkbox],input[type=checkbox]')&&el.closest('label'))||el,r=t.getBoundingClientRect();return {el,w:r.width,h:r.height};})
+  .filter(x=>x.w<44-0.5||x.h<44-0.5)
+  .map(x=>`"${(x.el.getAttribute('aria-label')||x.el.textContent||x.el.getAttribute('placeholder')||x.el.tagName).toString().replace(/\s+/g,' ').trim().slice(0,40)}" ${Math.round(x.w)}×${Math.round(x.h)}`);
+ // O diálogo também não pode rolar para o lado.
+ const wide=d.scrollWidth>d.clientWidth+0.5?[`diálogo rola para o lado: scrollWidth ${d.scrollWidth} / clientWidth ${d.clientWidth}`]:[];
+ return {ok:!small.length&&!wide.length,detail:[...wide,...small].join(' · ')||`${all.length} controles conferidos, sem rolagem lateral`};
 }
 
 (async()=>{
@@ -113,6 +143,20 @@ function inspect({phone,checks}){
      const text=await page.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,300)).catch(()=>'');
      const allowed=await page.evaluate(()=>new URLSearchParams(location.search).get('modulo')).catch(()=>null);
      checks=[{name:'tela aberta',ok:false,detail:`${e.message.split('\n')[0]}${allowed!==id?` · a URL ficou em "${allowed||'painel'}" (tela não liberada?)`:''} · ${text}`}];
+    }
+    // Diálogos (opcional, só no celular): abre cada um pelo botão da tela, confere os toques e fecha.
+    if(width<PHONE&&checks[0]?.name!=='tela aberta')for(const [n,name] of (o.dialogs[id]||[]).entries()){
+     try{
+      await page.getByRole('button',{name,exact:true}).first().click();
+      await page.waitForSelector('[role=dialog][data-state=open]',{timeout:10000});
+      await page.waitForTimeout(500);
+      await page.screenshot({path:path.join(o.out,`${id}-${width}-dialogo-${n+1}.png`)});
+      const r=await page.evaluate(inspectDialog);
+      checks.push({name:`diálogo "${name}": toques de 44 × 44 px e sem rolagem lateral`,ok:r.ok,detail:r.detail});
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[role=dialog][data-state=open]',{state:'detached',timeout:5000}).catch(()=>{});
+      await page.waitForTimeout(300);
+     }catch(e){checks.push({name:`diálogo "${name}"`,ok:false,detail:e.message.split('\n')[0]});}
     }
     if(o.checks.includes('erros'))checks.push({name:'sem erro de JavaScript',ok:!errors.length,detail:errors.join(' · ')||'nenhum'});
     const bad=checks.filter(c=>!c.ok);failed+=bad.length;

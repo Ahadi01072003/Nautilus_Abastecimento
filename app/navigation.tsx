@@ -37,7 +37,7 @@ export const MODULES:Module[]=[
   {id:'man-criterios',label:'Critérios de manutenção',icon:ClipboardCheck,subtitle:'Planos, pontos de atenção, inconformidades e o método de cada equipamento: dias, horímetro ou odômetro.'},
   {id:'man-checklists',label:'Checklists',icon:ListChecks,subtitle:'Checklists pré-uso dos equipamentos com horímetro: conformidades, não conformidades e corretivas abertas.'},
   {id:'man-ncs',label:'Não conformidades',icon:ClipboardX,subtitle:'Não conformidades dos checklists ainda sem tratamento, agrupadas por equipamento e item.'},
-  {id:'man-corretivas',label:'Corretivas',icon:Wrench,subtitle:'Manutenções não programadas: pontos manutenidos, horas e observações.'},
+  {id:'man-corretivas',label:'Corretivas',icon:Wrench,subtitle:'Manutenções não programadas: origem, parada, custos e lucro cessante de cada intervenção.'},
   {id:'man-leituras',label:'Leituras',icon:Timer,subtitle:'Horímetro e odômetro dos equipamentos, base dos critérios por leitura.'},
  ]},
  {id:'financeiro',label:'Financeiro',icon:Landmark,screens:[

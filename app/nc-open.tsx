@@ -91,7 +91,7 @@ function TreatDialog({group:g,action,onClose,onDone,onStale}:{group:R,action:'co
    if(/já foram tratadas/.test(message))onStale();
   }finally{setBusy(false)}
  }
- return <Dialog open onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="n-dialog nco-dialog">
+ return <Dialog open onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="n-dialog nco-dialog mtc-touch">
   <DialogHeader><div className="modal-eyebrow">{corrective?<Wrench size={16}/>:<Ban size={16}/>} {corrective?'ABRIR CORRETIVA':'SEM AÇÃO'} · {g.tag}</div>
    <DialogTitle>{g.itemText}</DialogTitle>
    <DialogDescription>{corrective

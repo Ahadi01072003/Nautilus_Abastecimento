@@ -546,7 +546,10 @@ const downtimeH=(r:Row)=>r.downtime_start?Math.max(0,Math.round(((r.downtime_end
 
 export async function maintenanceRecord(member:Member,recordId:string){
  const a=await requireAny(member,[...VIEW]) as Actor;
- const r=await first(`SELECT r.*,r.reading::float8 reading,r.lost_hours::float8 lost_hours,e.tag,e.description equipment_description,t.name type_name,t.hourly_cents,p.name plan_name,p.method,p.tasks plan_tasks,p.attention,p.nonconformities plan_nonconformities,p.estimated_minutes
+ // reading_at_end: a leitura do registro foi dada na conclusão (vira leitura "manutencao" ligada ao registro); sem ela,
+ // a leitura da corretiva é o horímetro da falha, de quando foi aberta pelo checklist ou por um grupo de NC.
+ const r=await first(`SELECT r.*,r.reading::float8 reading,r.lost_hours::float8 lost_hours,
+  EXISTS(SELECT 1 FROM equipment_readings x WHERE x.record_id=r.id AND x.source='manutencao') reading_at_end,e.tag,e.description equipment_description,t.name type_name,t.hourly_cents,p.name plan_name,p.method,p.tasks plan_tasks,p.attention,p.nonconformities plan_nonconformities,p.estimated_minutes
   FROM maintenance_records r JOIN equipment e ON e.id=r.equipment_id LEFT JOIN equipment_types t ON t.id=e.type_id LEFT JOIN maintenance_plans p ON p.id=r.plan_id WHERE r.id=?`,idOf(recordId,'Registro'));
  if(!r)throw new AppError('Registro de manutenção não encontrado.',404);
  const [notes,team,impediments]=await Promise.all([
@@ -578,7 +581,7 @@ export async function maintenanceRecords(member:Member,url:URL){
  // Tipos com tipo macro e valor/hora (editáveis pela Manutenção em maint/equipment-type).
  const [equipment,types,operators]=await Promise.all([all('SELECT id,tag,description,type_id,active FROM equipment ORDER BY tag'),all('SELECT id,name,macro_type,hourly_cents,updated_at FROM equipment_types ORDER BY name'),all('SELECT id,name,active FROM operators ORDER BY name')]);
  return {records:list,equipment,types,operators,period:days,
-  cards:{total:list.filter(r=>r.status!=='anulada').length,open:list.filter(r=>r.status==='em_andamento').length,hours,mttr:done.length?Math.round(hours/done.length*100)/100:null,top,stopped:list.filter(r=>r.status==='em_andamento'&&r.stopped).length},
+  cards:{total:list.filter(r=>r.status!=='anulada').length,open:list.filter(r=>r.status==='em_andamento').length,hours,mttr:done.length?Math.round(hours/done.length*100)/100:null,top,stopped:list.filter(r=>r.status==='em_andamento'&&r.stopped&&!r.downtime_end).length},
   canEdit:canMaintain(a),canVoid:isManager(a),generatedAt:now()};
 }
 

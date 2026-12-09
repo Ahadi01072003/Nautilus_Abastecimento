@@ -1164,6 +1164,41 @@ body{font-family:var(--f-body)}
 .mtc-type input{height:42px;font-variant-numeric:tabular-nums}
 .mtc-money{display:flex;align-items:center;gap:6px;min-width:0;font-size:.8rem;color:var(--ink-2)}
 .mtc-type-error{grid-column:1/-1}
+/* Registro: os selos (situação, tardio, parada) quebram linha em vez de alargar o diálogo no celular. */
+.mtc-record .badge-group{flex-wrap:wrap}
+/* Lista das corretivas: tabela a partir de 641 px, com Parada · Valor. Colunas mais estreitas e texto que quebra; no
+   tablet Origem, Responsável e Duração entram nas colunas Equipamento e Falha (mtc-tab) e, até 900 px, o Início vai
+   para baixo da TAG (mtc-narrow). A Situação fica sempre à vista, sem rolar a tabela. */
+.mtc-table th,.mtc-table td{padding-left:10px;padding-right:10px}
+.mtc-table td{white-space:normal;vertical-align:top}
+.mtc-table .mtc-c-start{white-space:nowrap}
+.mtc-table .mtc-c-eq{min-width:110px}
+.mtc-table .mtc-c-eq .tag-label{white-space:nowrap}
+.mtc-table .mtc-c-fail{min-width:150px}
+.mtc-table th{white-space:normal}
+.mtc-table .mtc-c-fail b{display:block;overflow-wrap:break-word;hyphens:auto}
+.mtc-table .mtc-c-origin{min-width:84px}
+.mtc-table .mtc-c-resp{min-width:96px}
+.mtc-table .mtc-c-dur{white-space:nowrap}
+.mtc-table .mtc-c-value{white-space:nowrap}
+.mtc-table .mtc-c-value>span{display:block;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.mtc-table .mtc-c-value>b{display:block;margin-top:3px;font-variant-numeric:tabular-nums}
+.mtc-table .status-cell{flex-wrap:wrap}
+.mtc-table .status-cell .n-badge{white-space:normal;text-align:left;line-height:1.25}
+.mtc-table .mtc-tab,.mtc-table .mtc-narrow{display:none}
+.order-cards .mtc-card-value{font-variant-numeric:tabular-nums}
+@media (max-width:1279px){
+ .mtc-table .mtc-c-origin,.mtc-table .mtc-c-resp,.mtc-table .mtc-c-dur{display:none}
+ .mtc-table .mtc-tab{display:block}
+}
+@media (max-width:900px){
+ .mtc-table th,.mtc-table td{padding-left:6px;padding-right:6px}
+ .mtc-table .mtc-c-start{display:none}
+ .mtc-table .mtc-narrow{display:block}
+ .mtc-table .mtc-c-eq{min-width:0}
+ .mtc-table .mtc-c-fail{min-width:96px}
+}
+@media (max-width:640px){.mtc-table{display:none}}
 /* Tablet (menu lateral aberto): os cinco filtros das corretivas em grade, em vez de um por linha. */
 @media (min-width:760px) and (max-width:1100px){
  .mtc .mt-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
@@ -1194,3 +1229,23 @@ body{font-family:var(--f-body)}
 }
 /* A 320 px, Abrir corretiva e Sem ação não cabem lado a lado numa linha: um embaixo do outro. */
 @media (max-width:359px){.nco-acts{grid-template-columns:minmax(0,1fr)}}
+/* Diálogos desta entrega no celular (Abrir corretiva, Sem ação, Lançar custos, Valor/hora por tipo, Registrar
+   manutenção e a conclusão no registro): todo botão e campo com pelo menos 44 × 44 px. O interruptor ganha a área de
+   toque em volta do desenho (o trilho continua do mesmo tamanho); a caixa de seleção já está dentro de um rótulo de 44 px. */
+@media (max-width:759px){
+ .mtc-touch :is(button,input:not([type=checkbox]):not([type=radio])):not([role=switch]):not([role=checkbox]){min-height:44px}
+ .mtc-touch button:not([role=switch]):not([role=checkbox]){min-width:44px}
+ .mtc-touch .choice,.mtc-touch .n-field input{height:44px!important}
+ .mtc-touch .n-field input{font-size:16px}
+ .mtc-touch .checkbox-options>label{min-height:44px}
+ /* Uma coluna que não cresce com o texto da escolha (ex.: equipamento de descrição longa): o texto corta com reticências
+    e o diálogo não rola para o lado. */
+ .mtc-touch .form-grid{grid-template-columns:minmax(0,1fr)}
+ /* Rodapé: os dois botões dividem a linha e, sem espaço (320 e 360 px), um vai para baixo do outro. */
+ .mtc-touch .modal-footer{flex-wrap:wrap}
+ .mtc-touch .modal-footer>button{flex:1 1 auto}
+ .mtc-touch .choice{min-width:0;max-width:100%}
+ .mtc-touch [data-slot=switch]{box-sizing:content-box;padding:13px 6px;margin:-13px -6px;background-clip:content-box}
+ .mtc-touch [data-slot=switch]:not(:focus-visible){box-shadow:none}
+ :is(.mtc-touch,.mtc-record)>[data-slot=dialog-close]{display:grid;place-items:center;min-width:44px;min-height:44px;top:6px;right:6px}
+}
