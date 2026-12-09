@@ -4,7 +4,8 @@
 - **Entrega 1 (base):** no teste desde 09/12/2026, com a simulação carregada no `nautilus_teste`. Falta a produção.
 - **Ajuste dos marcadores do Painel de preventivas:** no teste desde 09/12/2026 (PR #43).
 - **Entrega 2 (Indicadores/KPIs):** publicada no teste em 09/12/2026 (PR #45, squash `0c00ce0`; migração 0040 aplicada; lucro cessante da simulação refeito pela jornada). Falta a produção.
-- **Próximas:** Entrega 3 (notificações por perfil), Entrega 4 (documentações com vencimento), depois o Comercial v2.
+- **Entrega 3 (notificações por perfil): PAUSADA em 09/12/2026 a pedido do usuário** (economia de tokens). Desenho aprovado e plano prontos; tarefas 1 a 3 de 8 prontas e revisadas; tarefa 4 implementada com a correção de concorrência, faltando a re-revisão. Tudo no ramo `claude/project-thread-fdgeao` (não está no `teste`; migração 0041 não aplicada em nenhum ambiente). Detalhes em "Entrega 3 · onde parou", abaixo.
+- **Próximas:** terminar a Entrega 3, depois a Entrega 4 (documentações com vencimento) e o Comercial v2.
 
 ## Onde está o código
 - `Ahadi01072003/Nautilus_Abastecimento`, ramo `teste` (último `0c00ce0`). Nada disso está em `main`.
@@ -39,6 +40,11 @@
 - **Antes da produção (Entregas 1 e 2):** corrigir a disputa de travas entre concluir/anular corretiva e liberação técnica; migração antes do código (0039, depois 0040) e conferir; ensaiar `remove.sql` com ROLLBACK.
 - **Limitações conhecidas da Entrega 2:** mudar a jornada não recalcula corretivas já congeladas; o diálogo da jornada não aceita 24:00 como fim; filtro e período voltam ao padrão (30 dias, todos) ao sair e voltar.
 - **Menores adiados (Entrega 1):** mensagem de conclusão do checklist duplicada; parada curta como "0 h"; aviso de NC crítica cobre o X no celular; corretiva anulada mostra parada "em curso"; toque duplo devolve 409.
-- **Entrega 3 · notificações por perfil:** perfil vinculado a tipos de notificação; pop-up no canto superior direito que leva à tela.
+- **Entrega 3 · onde parou (09/12/2026):**
+  - Desenho `docs/superpowers/specs/2026-12-09-notificacoes-design.md` (aprovado) e plano `docs/superpowers/plans/2026-12-09-notificacoes.md` (8 tarefas), no ramo `claude/project-thread-fdgeao`.
+  - Prontas e revisadas: T1 migração 0041 e catálogo (`lib/alert-types.ts`; regras puras de acesso movidas para `lib/access.ts`), T2 emitir/listar/marcar (`lib/alerts.ts`, folha: não importa `registry`), T3 padrões por perfil e ajuste por pessoa (`lib/alert-defaults.ts`, `lib/alert-config.ts`, salvar usuário com `alertTypes`).
+  - T4 (ganchos da Manutenção) implementada em `55cc611` e corrigida em `139992f`: liberação serializada por equipamento, ordem equipamento → registro → impedimento. Isso também resolve a pendência antiga "disputa de travas entre finish/void e condition/release". **Falta a re-revisão desta correção.**
+  - **Próximo passo:** re-revisar `55cc611..139992f`, depois T5 (OS e Abastecimento), T6 (rotina das 08h; no teste roda na 1ª consulta do sino, porque a Vercel só roda cron na produção), T7 (sino e pop-up), T8 (cadastro), revisão final, migração 0041 no `nautilus_teste` e PR para o `teste`, cada passo externo com o ok do usuário.
+  - Registro do executor (ledger, briefs, relatórios e achados adiados): `/mnt/project-files/notificacoes/sdd/` (arquivos do projeto do Claude). A pasta `.superpowers/` do repositório é ignorada pelo git.
 - **Entrega 4 · documentações:** documentos por equipamento com vencimento; alerta diário a partir de 3 dias antes e de vencido até trocar o certificado.
 - Contexto completo: `projetos/nautilus-contexto-geral.md`.
