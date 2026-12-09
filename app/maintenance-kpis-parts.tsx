@@ -10,7 +10,7 @@ import {Input} from '@/components/ui/input';
 import {Field,post} from './kit';
 import {useCountUp} from './kpi-visuals';
 import {MACRO_LABEL,fmtHours,type MacroType} from '@/lib/maintenance-macro';
-import {variation} from '@/lib/maintenance-kpis-calc';
+import {variation,type Totals} from '@/lib/maintenance-kpis-calc';
 import type {maintenanceKpis} from '@/lib/maintenance-kpis';
 
 export type Data=Awaited<ReturnType<typeof maintenanceKpis>>;
@@ -202,4 +202,21 @@ export function JornadaDialog({jornada,updatedAt,onClose,onSaved}:{jornada:{star
     <Button type="submit" className="primary-action" disabled={busy||!!issue||(start===jornada.start&&end===jornada.end)}>{busy&&<LoaderCircle size={15} className="animate-spin"/>} Salvar jornada</Button></div>
   </form>
  </DialogContent></Dialog>;
+}
+
+/* ───────────── textos de leitura (frota e página do equipamento) ───────────── */
+
+/** Sem leitura confiável de MTBF: o motivo no lugar do número (sem falhas, sem horímetro, leitura inconsistente) ou o texto bruto da amostra pequena. */
+export function reading(t:Totals,small:boolean):{kind:'none'|'raw'|'ok',big:string,why:string}{
+ if(t.failures===0)return {kind:'none',big:'sem falhas',why:t.validOpH>0?`mais de ${hoursText(t.validOpH)} de operação`:'nenhuma falha com parada no período'};
+ if(t.validFailures===0)return t.noMeter>0?{kind:'none',big:'sem horímetro',why:'há falha, mas nenhuma leitura de horímetro no período'}:{kind:'none',big:'leitura inconsistente',why:'confira as leituras do horímetro'};
+ if(small)return {kind:'raw',big:`${plural(t.validFailures,'falha','falhas')} em ${hoursText(t.validOpH)} de operação`,why:'amostra pequena: sem comparação'};
+ return {kind:'ok',big:'',why:''};
+}
+
+/** Texto sob a utilização: os casos sem número (parado o período todo, sem horímetro, sem operação) e o aviso de acima de 100%. */
+export function utilSub(t:Totals,util:number|null):string{
+ if(util==null)return t.validJornadaH>0?'parado o período todo':'sem horímetro no período';
+ if(t.validOpH===0)return 'sem operação no período';
+ return util>1?'operou fora da jornada: acima de 100% das horas em que estava disponível':'das horas em que estava disponível na jornada';
 }

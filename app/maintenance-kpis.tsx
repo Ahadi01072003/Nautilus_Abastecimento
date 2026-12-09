@@ -2,15 +2,16 @@
 // Manutenção · Indicadores: visão da frota (seção 7.3 do desenho). O estado da tela (período, filtro, chave do ranking, lista
 // completa, equipamento aberto) fica aqui e sobrevive à ida e volta da página do equipamento. Peças em maintenance-kpis-parts.tsx.
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {AlertTriangle,ArrowLeft,LayoutGrid,Settings2} from 'lucide-react';
+import {AlertTriangle,LayoutGrid,Settings2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Skeleton} from '@/components/ui/skeleton';
 import {load} from './kit';
 import {MacroArt,Ring,Bars,useReducedMotion,type BarItem} from './kpi-visuals';
-import {Count,Var,JornadaDialog,Ranking,AllTable,NcList,NowList,rowsOf,ncTop,int,pct1,money,reais,hoursText,plural,dmy,hh,macroName,type Data,type Rank,type Sort,type SortKey} from './maintenance-kpis-parts';
+import {Count,Var,JornadaDialog,Ranking,AllTable,NcList,NowList,rowsOf,ncTop,reading,utilSub,int,pct1,money,reais,hoursText,plural,dmy,hh,macroName,type Data,type Rank,type Sort,type SortKey} from './maintenance-kpis-parts';
+import {EquipmentKpis} from './maintenance-kpis-equipment';
 import {MACRO_TYPES,MACRO_LABEL,fmtHours,type MacroType} from '@/lib/maintenance-macro';
-import {sumBlocks,kpisOf,smallSampleOf,variation,MAX_DAYS,type Totals} from '@/lib/maintenance-kpis-calc';
+import {sumBlocks,kpisOf,smallSampleOf,variation,MAX_DAYS} from '@/lib/maintenance-kpis-calc';
 import {saoPauloDate} from '@/lib/sp-date';
 import './kpis.css';
 
@@ -28,22 +29,6 @@ function rangeIssue(from:string,to:string):string{
  if(from>saoPauloDate())return 'O início é depois de hoje.';
  const d=spanDays(from,to);
  return d>MAX_DAYS?`Escolha no máximo ${MAX_DAYS} dias (você pediu ${int(d)}).`:'';
-}
-
-/** Sem leitura confiável de MTBF: o motivo no lugar do número (sem falhas, sem horímetro, leitura inconsistente) ou o texto bruto da amostra pequena. */
-function reading(t:Totals,small:boolean):{kind:'none'|'raw'|'ok',big:string,why:string}{
- if(t.failures===0)return {kind:'none',big:'sem falhas',why:t.validOpH>0?`mais de ${hoursText(t.validOpH)} de operação`:'nenhuma falha com parada no período'};
- if(t.validFailures===0)return t.noMeter>0?{kind:'none',big:'sem horímetro',why:'há falha, mas nenhuma leitura de horímetro no período'}:{kind:'none',big:'leitura inconsistente',why:'confira as leituras do horímetro'};
- if(small)return {kind:'raw',big:`${plural(t.validFailures,'falha','falhas')} em ${hoursText(t.validOpH)} de operação`,why:'amostra pequena: sem comparação'};
- return {kind:'ok',big:'',why:''};
-}
-
-/** Apresentação provisória da página do equipamento: a Tarefa 8 troca este componente pela página de verdade, com a mesma assinatura. */
-export function EquipmentKpis({id,from,to,onBack}:{id:string,from:string,to:string,onBack:()=>void}){
- const [tag,setTag]=useState('');
- useEffect(()=>{let alive=true;load<{equipment:{tag:string}}>(`maint/kpis/equipment?id=${encodeURIComponent(id)}&from=${from}&to=${to}`).then(d=>{if(alive)setTag(d.equipment.tag)}).catch(()=>{});return()=>{alive=false}},[id,from,to]);
- return <div className="kpi"><div className="kpi-bar-row"><button type="button" className="kpi-btn" onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/> Indicadores</button></div>
-  <h2 className="kpi-h1">{tag||'Equipamento'}</h2></div>;
 }
 
 export default function MaintenanceKpis({refreshKey}:{refreshKey:number}){
@@ -170,7 +155,7 @@ export default function MaintenanceKpis({refreshKey}:{refreshKey:number}){
     <div className="kpi-head"><h3 className="kpi-title">Utilização</h3><span className="kpi-eyebrow">{hoursText(curT.validOpH)} de operação</span></div>
     <div className="kpi-num">{util==null||noOp?'—':<Count v={util*100} k={runKey} fmt={x=>`${int(x)}%`}/>}</div>
     {util!=null&&!noOp&&<span className="kpi-track" aria-hidden="true"><span key={runKey} className="kpi-rk-fill is-orange" style={{width:`${Math.min(100,util*100)}%`}}/></span>}
-    <p className="kpi-sub">{util==null?(curT.validJornadaH>0?'parado o período todo':'sem horímetro no período'):noOp?'sem operação no período':util>1?'operou fora da jornada: acima de 100% das horas em que estava disponível':'das horas em que estava disponível na jornada'}</p>
+    <p className="kpi-sub">{utilSub(curT,util)}</p>
     {curT.inconsistent>0&&<p className="kpi-note">{plural(curT.inconsistent,'equipamento','equipamentos')} com leitura inconsistente, fora destas somas</p>}
    </article>
 

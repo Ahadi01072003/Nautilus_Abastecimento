@@ -321,5 +321,5 @@ export async function maintenanceKpisEquipment(member:Member,url:URL,nowMs:numbe
 function nextPreventiveOf(rows:Awaited<ReturnType<typeof preventiveRows>>,id:string){
  const mine=rows.filter(r=>r.equipmentId===id).sort((a,b)=>(a.remaining??Infinity)-(b.remaining??Infinity));
  const n=mine[0];
- return n?{name:n.name as string,remaining:n.remaining as number|null,unit:n.unit as string,label:n.firstOpenLabel as string}:null;
+ return n?{name:n.name as string,remaining:n.remaining as number|null,interval:n.interval as number,unit:n.unit as string,label:n.firstOpenLabel as string}:null;
 }

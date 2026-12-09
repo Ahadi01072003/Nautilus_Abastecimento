@@ -178,3 +178,52 @@
 .kpi-now-row .kpi-sub{margin:0}
 
 @keyframes kpi-growx{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+
+/* ───── página do equipamento ───── */
+.kpi-crumb{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}.kpi-crumb b{color:var(--ink);font-family:var(--f-mono)}
+.kpi-eq-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px 24px}
+.kpi-eq-id{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1 1 280px}.kpi-eq-id .kpi-sub{margin:0}
+.kpi-eq-title{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}.kpi-eq-title .kpi-h1{margin:0;overflow-wrap:anywhere}
+.kpi-pill{font:600 11px/1.3 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;padding:7px 12px;border-radius:999px;background:rgba(8,127,119,.12);color:var(--accent-ink)}
+.kpi-pill.is-corretiva,.kpi-pill.is-impedido{background:rgba(224,108,0,.14);color:var(--orange-ink)}.kpi-pill.is-preventiva{background:var(--sunk);color:var(--ink)}
+.kpi-eq-bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px 24px;flex:1 1 380px;max-width:600px;min-width:0}
+.kpi-eq-bar{display:flex;flex-direction:column;gap:8px;min-width:0}
+.kpi-eq-bar-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px;color:var(--ink-2)}.kpi-eq-bar-top b{font:700 22px/1.1 var(--f-mono);color:var(--ink);text-align:right}
+.kpi-eq-bar small{font-size:12.5px;color:var(--ink-2);line-height:1.4}
+.kpi-eq-bar .kpi-track{margin:0}
+.kpi-eq-grid,.kpi-eq-5{display:grid;gap:14px;min-width:0}
+.kpi-eq-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.kpi-eq-grid.is-bottom{grid-template-columns:repeat(3,minmax(0,1fr))}
+.kpi-eq-5{grid-template-columns:repeat(5,minmax(0,1fr))}
+@container kpi (max-width:1080px){.kpi-eq-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-eq-first{grid-column:1/-1}.kpi-eq-5{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container kpi (max-width:640px){.kpi-eq-grid,.kpi-eq-grid.is-bottom,.kpi-eq-5{grid-template-columns:minmax(0,1fr)}.kpi-eq-first{grid-column:auto}}
+.kpi-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;margin:8px 0 0;font-size:13px}
+.kpi-facts>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.kpi-facts dt{font:600 11px/1.3 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--on-abyss-dim)}
+.kpi-facts dd{margin:0;font-weight:700;overflow-wrap:anywhere}.kpi-facts dd.is-mono{font-family:var(--f-mono)}
+.kpi-facts small{font-size:12px;color:var(--on-abyss-dim)}
+.kpi-big{font:700 clamp(22px,3cqi,28px)/1.1 var(--f-mono);margin:4px 0 12px;letter-spacing:-.02em}
+.kpi-big span{font:500 13px/1.4 var(--f-body);letter-spacing:0;color:var(--ink-2)}
+.kpi-bar-col.is-stack{flex-direction:column;justify-content:flex-end;align-items:stretch}
+.kpi-seg-op,.kpi-seg-down{display:block;width:100%;transform-origin:bottom;animation:kpi-grow .8s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--i,0)*40ms)}
+.kpi-seg-op{background:var(--accent-ink);border-radius:4px 4px 0 0}.kpi-seg-down{background:var(--orange);border-radius:4px 4px 0 0;border-bottom:1px solid var(--surface)}
+.kpi-legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:10px 0 0;font-size:12.5px;color:var(--ink-2)}
+.kpi-legend span{display:inline-flex;align-items:center;gap:6px}.kpi-legend i{width:10px;height:10px;border-radius:3px}.kpi-legend .is-op{background:var(--accent-ink)}.kpi-legend .is-down{background:var(--orange)}
+.kpi-mini .kpi-num{font-size:clamp(24px,2.4cqi,32px)}
+.kpi-mini .kpi-link{padding:0}
+.kpi-list{list-style:none;margin:0;padding:0;display:grid}
+/* Principais problemas: no computador uma linha de quatro colunas; no celular, duas linhas com tudo à vista. */
+.kpi-pr{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1.3fr) minmax(0,1.1fr) 5.5rem;gap:6px 14px;align-items:center;min-height:56px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.kpi-pr-item{display:flex;flex-direction:column;gap:3px;min-width:0}.kpi-pr-item b{font-size:14px;overflow-wrap:anywhere}.kpi-pr-item small{font-size:12px;color:var(--ink-2)}.kpi-pr-item small.is-crit{color:var(--orange-ink);font-weight:700}
+.kpi-pr-nc{display:flex;align-items:center;gap:10px;min-width:0}.kpi-pr-nc .kpi-rk-track{flex:1}.kpi-pr-nc small{font:600 12px var(--f-mono);white-space:nowrap}
+.kpi-pr-corr{color:var(--ink-2);font-size:12.5px;line-height:1.35}
+.kpi-pr-val{font-family:var(--f-mono);text-align:right;white-space:nowrap}
+@container kpicard (max-width:640px){
+ .kpi-pr{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"item val" "nc nc" "corr corr"}
+ .kpi-pr-item{grid-area:item}.kpi-pr-val{grid-area:val}.kpi-pr-nc{grid-area:nc}.kpi-pr-corr{grid-area:corr}
+}
+/* Manutenções no período */
+.kpi-mt{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:52px;padding:6px 0;border-top:1px solid var(--line)}
+.kpi-mt:first-child{border-top:0}
+.kpi-mt-day{display:flex;flex-direction:column;align-items:center;padding:6px 0;border-radius:10px;background:var(--paper)}.kpi-mt-day small{font:600 11px/1.2 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}.kpi-mt-day b{font:700 15px var(--f-mono)}
+.kpi-mt-what{display:flex;flex-direction:column;gap:2px;min-width:0}.kpi-mt-what b{font-size:13.5px;overflow-wrap:anywhere}.kpi-mt-what small{font-size:12px;color:var(--ink-2);line-height:1.35}.kpi-mt-what small.is-prev{color:var(--accent-ink)}.kpi-mt-what .kpi-mt-before{color:var(--orange-ink);font-weight:600}
+.kpi-mt-val{font:700 12.5px var(--f-mono);text-align:right;white-space:nowrap}.kpi-mt-val.is-out{color:var(--ink-2);font-weight:500;text-decoration:line-through}
