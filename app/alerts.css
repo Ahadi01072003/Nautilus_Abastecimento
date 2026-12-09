@@ -1,0 +1,65 @@
+/* Notificações: sino, painel da lista e pop-ups em fila (desenho 7.4, 7.5 e 7.8). Cores de gravidade do sistema. */
+.al-critico{--al:#bc424a}.al-atencao{--al:#946113}.al-info{--al:#17627f}.al-ok{--al:#277562}
+.al-wrap{position:relative;display:flex;align-items:center}
+.al-bell{min-width:44px;min-height:44px;justify-content:center}
+.al-badge{position:absolute;top:0;right:-6px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#bc424a;color:#fff;border:2px solid var(--surface,#f6f8f7);font-size:.66rem;line-height:15px;font-weight:700;text-align:center;box-sizing:border-box}
+.al-backdrop{position:fixed;inset:0;z-index:55}
+.al-panel{position:fixed;z-index:56;top:88px;right:16px;width:380px;max-width:calc(100vw - 24px);max-height:min(560px,calc(100dvh - 104px));display:flex;flex-direction:column;background:var(--surface,#f6f8f7);border:1px solid #d3dbd9;border-radius:12px;box-shadow:0 12px 32px #0b2a3b2e,0 2px 6px #0b2a3b1a;outline:0;animation:al-drop 160ms ease-out}
+.al-panel-head{display:flex;align-items:center;gap:8px;padding:10px 8px 10px 16px;border-bottom:1px solid #dfe7ec}
+.al-panel-head h2{flex:1;font-size:1rem;font-weight:700;color:#0b2a3b;margin:0}
+.al-all{background:none;border:0;color:#087f77;font-size:.8rem;font-weight:600;padding:8px;min-height:36px;cursor:pointer;border-radius:6px}
+.al-all:hover:not(:disabled){text-decoration:underline}.al-all:disabled{color:#8aa0ad;cursor:default}
+.al-panel-x{display:none;min-width:44px;min-height:44px;background:none;border:0;color:#375a6c;align-items:center;justify-content:center}
+.al-list{overflow-y:auto;overscroll-behavior:contain;min-height:0}
+.al-list ul{list-style:none;margin:0;padding:0}
+.al-list li+li{border-top:1px solid #e6ebee}
+.al-note{margin:0;padding:28px 20px;text-align:center;color:#597080;font-size:.88rem;line-height:1.45}
+.al-row{position:relative;display:flex;align-items:flex-start;gap:12px;width:100%;min-height:56px;padding:12px 16px;text-align:left;background:none;border:0;color:inherit}
+.al-row:hover{background:#eef2f1}.al-unread{background:#e7f0f2}.al-unread:hover{background:#dde9ec}
+.al-ico{flex:none;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--al) 14%,transparent);color:var(--al)}
+.al-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.al-txt b{font-size:.86rem;color:#0b2a3b;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.al-unread .al-txt b{font-weight:700}
+.al-txt span{font-size:.76rem;color:#597080;line-height:1.35;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.al-time{flex:none;font-size:.72rem;color:#597080;white-space:nowrap;padding-top:2px}
+.al-dot{position:absolute;left:5px;top:24px;width:7px;height:7px;border-radius:50%;background:#bc424a}
+/* Pop-ups: fila de um cartão por vez, abaixo da barra do topo (80 px; 66 px no celular). */
+.al-stack{position:fixed;z-index:40;top:88px;right:16px;width:360px;max-width:calc(100vw - 24px);pointer-events:none}
+.al-card{position:relative;pointer-events:auto;background:var(--surface,#f6f8f7);border:1px solid #d3dbd9;border-left:5px solid var(--al);border-radius:10px;box-shadow:0 10px 28px #0b2a3b29,0 1px 3px #0b2a3b1a;overflow:hidden;animation:al-in 220ms ease-out both}
+.al-out{animation:al-leave 180ms ease-in both}
+.al-head{display:flex;align-items:center;gap:8px;padding:0 4px 0 14px}
+.al-meta{flex:1;min-width:0;padding:6px 0;font-size:.66rem;line-height:1.3;font-weight:700;letter-spacing:.05em;color:var(--al);overflow-wrap:anywhere}
+.al-count{flex:none;font-size:.74rem;color:#375a6c;font-weight:600}
+.al-x{flex:none;width:44px;height:44px;display:flex;align-items:center;justify-content:center;background:none;border:0;color:#375a6c;border-radius:8px}
+.al-x:hover,.al-skip:hover{background:#e3e9e8}
+.al-body{display:flex;flex-direction:column;gap:2px;width:100%;min-height:44px;padding:0 14px 10px;text-align:left;background:none;border:0;color:inherit}
+.al-title,.al-detail{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.al-title{font-size:.9rem;font-weight:700;color:#0b2a3b;line-height:1.3}
+.al-detail{font-size:.8rem;color:#375a6c;line-height:1.35}
+.al-foot{display:flex;justify-content:flex-end;padding:0 6px 6px}
+.al-skip{min-width:44px;min-height:44px;padding:0 14px;background:none;border:0;border-radius:8px;color:#087f77;font-size:.82rem;font-weight:700}
+.al-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--al);transform-origin:left center;animation:al-time linear both}
+.al-card button:focus-visible,.al-panel button:focus-visible,.al-bell:focus-visible{outline:2px solid #087f77;outline-offset:-2px}
+@keyframes al-in{from{opacity:0;transform:translateY(-12px)}to{opacity:1;transform:none}}
+@keyframes al-leave{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-8px)}}
+@keyframes al-drop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes al-time{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@keyframes al-fade{from{opacity:0}to{opacity:1}}
+@keyframes al-fade-out{from{opacity:1}to{opacity:0}}
+@media(max-width:767px){
+ .al-stack{top:74px;left:12px;right:12px;width:auto;max-width:none}
+ .al-backdrop{background:#03161f73}
+ .al-panel{top:auto;left:0;right:0;bottom:0;width:auto;max-width:none;max-height:82dvh;border-radius:16px 16px 0 0;border-width:1px 0 0;animation:al-sheet 220ms ease-out}
+ .al-panel-x{display:flex}
+ .al-row{min-height:64px;padding:14px 16px}.al-dot{top:26px}
+ .al-all{min-height:44px;padding:0 10px}
+ .al-list{padding-bottom:env(safe-area-inset-bottom,0px)}
+}
+@keyframes al-sheet{from{transform:translateY(100%)}to{transform:none}}
+/* A regra global de menos movimento zera animações com !important: aqui só o fade volta (longhands, para o `animation-play-state` da barra seguir pausando); nada se desloca. */
+@media(prefers-reduced-motion:reduce){
+ .al-card{animation-name:al-fade!important;animation-duration:220ms!important;animation-timing-function:ease-out!important;animation-fill-mode:both!important}
+ .al-out{animation-name:al-fade-out!important;animation-duration:180ms!important;animation-timing-function:ease-in!important;animation-fill-mode:both!important}
+ .al-panel{animation-name:al-fade!important;animation-duration:160ms!important;animation-fill-mode:both!important}
+ .al-bar{animation-name:al-time!important;animation-duration:5000ms!important;animation-timing-function:linear!important;animation-fill-mode:both!important}
+}

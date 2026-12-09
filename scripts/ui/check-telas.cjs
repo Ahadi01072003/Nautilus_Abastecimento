@@ -3,6 +3,8 @@
 // Uso: node scripts/ui/check-telas.cjs --base <url> --user <u> --pass <p> --modules <id,id,…> --widths <320,360,…> --out <dir>
 //      [--checks rolagem,toques,barra,erros]  (padrão: todas)
 //      [--dialogs "<id>:<botão>|<botão>;<id>:<botão>"]  (opcional: diálogos abertos pela tela, só abaixo de 760 px)
+//      [--reset "<comando>"]  (com --alerts: roda o comando antes de cada largura; o login e cada abertura gastam os lembretes vencidos, que só voltam em 1 h)
+//      [--alerts]  (sem valor: espera o sino, segura o pop-up da fila se houver e grava também <id>-<largura>-sino.png com o painel aberto)
 // Entra uma vez pela tela de login (a sessão vale para todas as larguras) e, para cada tela × largura, abre
 // /?modulo=<id>, espera a tela carregar e grava <id>-<largura>.png (deviceScaleFactor 1, página inteira). Confere:
 //  - a tela abriu (liberada para o usuário e sem esqueleto de carregamento);
@@ -12,6 +14,10 @@
 //  - nenhum erro de JavaScript na página (erros).
 // --checks escolhe quais conferir além de "tela aberta" (ex.: só rolagem e barra numa tela de outra tarefa, cujos
 // botões menores que 44 px já existiam).
+// --alerts: depois de carregar, espera o sino; se um pop-up da fila aparecer (só o 1º carregamento da sessão traz cartões), segura o tempo
+// com o mouse em cima, confere que ele fica abaixo da barra do topo e inteiro na tela e o inclui na imagem da tela; depois abre o painel
+// do sino, grava <id>-<largura>-sino.png e confere: painel dentro da tela, sem rolagem lateral, toques de 44 px no celular, Esc fecha e
+// o foco volta ao sino.
 // --dialogs (opcional): abaixo de 760 px, toca no botão com aquele nome (o primeiro da tela), espera o diálogo, confere
 // que todo botão, campo, interruptor e caixa de seleção dele tem pelo menos 44 × 44 px (a caixa de seleção dentro de um
 // rótulo vale pelo rótulo) e que o diálogo não rola para o lado, grava <id>-<largura>-dialogo-<n>.png e fecha com Esc.
@@ -20,19 +26,20 @@
 // Grava report.json em --out e sai com código 1 se alguma checagem falhar (2 se faltar argumento).
 const fs=require('node:fs');
 const path=require('node:path');
+const {execSync}=require('node:child_process');
 const {chromium}=require('playwright');
 
 const WIDTHS=[320,360,390,414,768,820,1024,1180,1280,1440,1920];
 const PHONE=760;
 const CHECKS=['rolagem','toques','barra','erros'];
 function args(){
- const a={},v=process.argv.slice(2);
+ const a={},v=process.argv.slice(2).filter(x=>x!=='--alerts');a.alerts=process.argv.includes('--alerts');
  for(let i=0;i<v.length;i++){if(!v[i].startsWith('--'))continue;a[v[i].slice(2)]=v[i+1];i++;}
  for(const k of ['base','user','pass','modules','out'])if(!a[k]){console.error(`Falta --${k}.`);process.exit(2);}
  const modules=a.modules.split(',').map(s=>s.trim()).filter(Boolean);
  if(!modules.length){console.error('Informe ao menos uma tela em --modules.');process.exit(2);}
  return {base:a.base.replace(/\/$/,''),user:a.user,pass:a.pass,modules,out:a.out,
-  widths:a.widths?a.widths.split(',').map(Number).filter(Boolean):WIDTHS,checks:checksOf(a.checks),dialogs:dialogsOf(a.dialogs)};
+  alerts:a.alerts,reset:a.reset,widths:a.widths?a.widths.split(',').map(Number).filter(Boolean):WIDTHS,checks:checksOf(a.checks),dialogs:dialogsOf(a.dialogs)};
 }
 /** "man-ncs:Abrir corretiva|Sem ação;man-corretivas:Registrar manutenção" → {"man-ncs":["Abrir corretiva","Sem ação"],…} */
 function dialogsOf(v){
@@ -88,6 +95,37 @@ function inspectDialog(){
  return {ok:!small.length&&!wide.length,detail:[...wide,...small].join(' · ')||`${all.length} controles conferidos, sem rolagem lateral`};
 }
 
+/** Roda na página: o pop-up da fila (se houver) fica abaixo da barra e dentro da tela. */
+function inspectPopup({phone}){
+ const card=document.querySelector('.al-card');
+ if(!card)return null;
+ const r=card.getBoundingClientRect(),bar=document.querySelector('header.topbar'),b=bar?bar.getBoundingClientRect().bottom:0,iw=window.innerWidth;
+ const problems=[];
+ if(window.scrollY===0&&r.top<b-0.5)problems.push(`cobre a barra do topo (topo ${Math.round(r.top)} < ${Math.round(b)})`);
+ if(r.left<-0.5||r.right>iw+0.5)problems.push(`fora da tela (${Math.round(r.left)}–${Math.round(r.right)} de ${iw})`);
+ const close=card.querySelector('.al-x'),x=close&&close.getBoundingClientRect();
+ if(x&&(x.width<44-0.5||x.height<44-0.5))problems.push(`X com ${Math.round(x.width)}×${Math.round(x.height)}`);
+ const skip=card.querySelector('.al-skip'),k=skip&&skip.getBoundingClientRect();
+ if(k&&(k.width<44-0.5||k.height<44-0.5))problems.push(`Pular com ${Math.round(k.width)}×${Math.round(k.height)}`);
+ return {ok:!problems.length,detail:problems.join(' · ')||`"${card.querySelector('.al-meta').textContent}" ${card.querySelector('.al-count')?card.querySelector('.al-count').textContent:'sem contador'}${skip?' com Pular':''}, ${Math.round(r.width)} px`};
+}
+/** Roda na página: o painel do sino aberto cabe na tela, não rola para o lado e (no celular) tem toques de 44 px. */
+function inspectPanel({phone}){
+ const p=document.querySelector('.al-panel');
+ if(!p)return {ok:false,detail:'o painel do sino não abriu'};
+ const r=p.getBoundingClientRect(),iw=window.innerWidth,ih=window.innerHeight,problems=[];
+ if(r.left<-0.5||r.right>iw+0.5||r.top<-0.5||r.bottom>ih+0.5)problems.push(`painel fora da tela (${Math.round(r.left)},${Math.round(r.top)} a ${Math.round(r.right)},${Math.round(r.bottom)} em ${iw}×${ih})`);
+ if(document.documentElement.scrollWidth>iw)problems.push(`página rola para o lado (${document.documentElement.scrollWidth} / ${iw})`);
+ if(p.scrollWidth>p.clientWidth+0.5)problems.push('painel rola para o lado');
+ const bar=document.querySelector('header.topbar');
+ if(iw<phone&&bar&&r.top<bar.getBoundingClientRect().bottom&&window.scrollY===0)problems.push('a folha cobre a barra do topo');
+ if(iw<phone){
+  const small=[...p.querySelectorAll('button')].filter(b=>{const q=b.getBoundingClientRect();return q.width>0&&(q.width<44-0.5||q.height<44-0.5)}).map(b=>`"${(b.getAttribute('aria-label')||b.textContent).trim().slice(0,30)}" ${Math.round(b.getBoundingClientRect().width)}×${Math.round(b.getBoundingClientRect().height)}`);
+  if(small.length)problems.push('toques: '+small.join(' · '));
+ }
+ return {ok:!problems.length,detail:problems.join(' · ')||`${p.querySelectorAll('.al-row').length} linhas, painel ${Math.round(r.width)} × ${Math.round(r.height)} px`};
+}
+
 (async()=>{
  const o=args();
  fs.mkdirSync(o.out,{recursive:true});
@@ -119,6 +157,7 @@ function inspectDialog(){
   const session=await loginCtx.storageState();
   await loginCtx.close();
   for(const width of o.widths){
+   if(o.reset)execSync(o.reset,{stdio:'inherit'});
    const ctx=await browser.newContext({viewport:{width,height:width<PHONE?844:900},deviceScaleFactor:1,storageState:session});
    const page=await ctx.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(e.message.split('\n')[0]));
@@ -131,13 +170,35 @@ function inspectDialog(){
      await open(()=>page.goto(`${o.base}/?modulo=${encodeURIComponent(id)}`),async()=>{
       await page.waitForSelector('main .page-header',{timeout:20000});
       // A tela liberada aparece logo depois do cabeçalho; carregada quando não há mais esqueleto nem erro de carga.
-      await page.waitForFunction(m=>new URLSearchParams(location.search).get('modulo')===m&&!!document.querySelector('main .page-header + *')&&!document.querySelector('main [data-slot=skeleton]'),id,{timeout:20000});
+      await page.waitForFunction(m=>(new URLSearchParams(location.search).get('modulo')||'painel')===m&&!!document.querySelector('main .page-header + *')&&!document.querySelector('main [data-slot=skeleton]'),id,{timeout:20000});
       const fail=await page.$('main .error-panel');
       if(fail)throw new Error(`erro na tela: ${(await fail.innerText()).replace(/\s+/g,' ').slice(0,200)}`);
      });
      await page.waitForTimeout(700);// animações de abertura (painel de baixo: 500 ms)
+     let popup=null;
+     if(o.alerts){
+      await page.waitForSelector('.al-bell',{timeout:10000});
+      // Só o primeiro carregamento da sessão traz cartões (lembretes vencidos e o resumo); o mouse em cima segura os 5 s.
+      popup=await page.waitForSelector('.al-card',{timeout:3000}).catch(()=>null);
+      if(popup){await popup.hover();await page.waitForTimeout(300);}
+     }
      await page.screenshot({path:png,fullPage:true});
      checks=await page.evaluate(inspect,{phone:PHONE,checks:o.checks});
+     if(o.alerts){
+      if(popup){const r=await page.evaluate(inspectPopup,{phone:PHONE});if(r)checks.push({name:'pop-up da fila',ok:r.ok,detail:r.detail});}
+      await page.mouse.move(2,2);
+      await page.click('.al-bell');
+      await page.waitForSelector('.al-panel',{timeout:5000});
+      await page.waitForFunction(()=>!document.querySelector('.al-panel .al-note')||!/Carregando/.test(document.querySelector('.al-panel .al-note').textContent),null,{timeout:8000});
+      await page.waitForTimeout(450);
+      await page.screenshot({path:path.join(o.out,`${id}-${width}-sino.png`)});
+      const panel=await page.evaluate(inspectPanel,{phone:PHONE});
+      checks.push({name:'painel do sino aberto',ok:panel.ok,detail:panel.detail});
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.al-panel',{state:'detached',timeout:3000}).catch(()=>{});
+      const back=await page.evaluate(()=>document.activeElement&&document.activeElement.classList.contains('al-bell'));
+      checks.push({name:'Esc fecha o painel e o foco volta ao sino',ok:!!back&&!(await page.$('.al-panel')),detail:back?'ok':'o foco não voltou ao sino'});
+     }
     }catch(e){
      await page.screenshot({path:png,fullPage:true}).catch(()=>{});
      const text=await page.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,300)).catch(()=>'');
