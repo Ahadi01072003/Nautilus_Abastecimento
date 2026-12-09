@@ -72,7 +72,7 @@ export async function GET(req:Request){try{
  if(path==='registry/checklist-versions'){await rateLimit(member.id,'read');return json(await checklistVersions(member,url.searchParams.get('id')||''));}
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
- if(path==='alerts/poll'){await rateLimit(member.id,'alerts');return json(await pollAlerts(member,url.searchParams.get('after')||null));}
+ if(path==='alerts/poll'){await rateLimit(member.id,'alerts');return json(await pollAlerts(member,url.searchParams.get('after')));}
  if(path==='alerts'){await rateLimit(member.id,'read');return json(await listAlerts(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}
  if(path==='maint/kpis'){await rateLimit(member.id,'read');return json(await maintenanceKpis(member,url));}

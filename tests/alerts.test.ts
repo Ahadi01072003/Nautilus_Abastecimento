@@ -74,7 +74,7 @@ test('leitura: escopo mudado esconde aviso de outra organização',async()=>{
  await db.run("UPDATE members SET org_scope='{org-a}' WHERE id=?",o.id);
  const f=await listAlerts(o);assert.equal(f.items.length,0);assert.equal(f.unread,0);
 });
-test('poll: cursor devolve só o que é novo, no máximo 10',async()=>{
+test('poll: cursor com sobreposição de 60 s, os 10 mais novos',async()=>{
  await clean();
  const t=(i:number)=>new Date(Date.now()+i*1000).toISOString();
  await emit('corretiva_aberta',{at:t(-100)});
@@ -82,11 +82,25 @@ test('poll: cursor devolve só o que é novo, no máximo 10',async()=>{
  assert.equal(first.items.length,0);assert.equal(first.unread,1);assert.ok(first.cursor.includes('|'));
  for(let i=0;i<12;i++)await emit('corretiva_aberta',{at:t(i),title:'N'+i});
  const p1=await pollAlerts(mant,first.cursor);
- assert.equal(p1.items.length,10);assert.deepEqual(p1.items.map(i=>i.title),Array.from({length:10},(_,i)=>'N'+i));
+ assert.deepEqual(p1.items.map(i=>i.title),Array.from({length:10},(_,i)=>'N'+(i+2)));
+ assert.equal(p1.cursor,(await pollAlerts(mant,null)).cursor);assert.equal(p1.unread,13);
+ await emit('corretiva_aberta',{at:t(13),title:'N12'});
  const p2=await pollAlerts(mant,p1.cursor);
- assert.deepEqual(p2.items.map(i=>i.title),['N10','N11']);assert.equal(p2.unread,13);
- assert.equal((await pollAlerts(mant,p2.cursor)).items.length,0);
+ assert.ok(p2.items.length<=10);assert.equal(p2.items[p2.items.length-1].title,'N12');
+ assert.ok(p2.items.some(i=>i.title==='N11'),'repete os itens dos últimos 60 s');
+ const p3=await pollAlerts(mant,p2.cursor);assert.equal(p3.items[p3.items.length-1].title,'N12');
+ // Aviso mais antigo que o cursor, mas dentro dos 60 s (transação que confirmou tarde), ainda aparece.
+ await emit('corretiva_aberta',{at:t(5),title:'tardio'});
+ assert.ok((await pollAlerts(mant,p3.cursor)).items.some(i=>i.title==='tardio'));
  assert.equal((await pollAlerts(almox,null)).cursor,'');
+});
+test('poll: cursor vazio trata tudo como novo (primeiro aviso vira pop-up)',async()=>{
+ await clean();const f=await addMember(db,'fueler');
+ const first=await pollAlerts(f,null);assert.equal(first.cursor,'');
+ await emit('abast_agendado');
+ const p=await pollAlerts(f,first.cursor);
+ assert.equal(p.items.length,1);assert.ok(p.cursor.includes('|'));
+ assert.equal((await pollAlerts(f,p.cursor)).items.length,1);
 });
 test('listAlerts: 50 mais recentes, do mais novo ao mais antigo',async()=>{
  await clean();

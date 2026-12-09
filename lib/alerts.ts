@@ -30,19 +30,21 @@ export async function emitAlert(tx:Executor,input:AlertInput):Promise<string|nul
  return id;
 }
 
-/** Avisos que a pessoa ainda pode ver hoje (acesso e escopo atuais), do mais novo ao mais antigo. */
+/** Avisos que a pessoa ainda pode ver hoje (acesso e escopo atuais), do mais novo ao mais antigo. Só colunas leves: texto e refs vêm depois, só da página (`build`). */
 async function visible(member:Member){
  const me=await loadAccess(member) as Member&{org_scope:string[]};
  const since=new Date(Date.now()-KEEP_DAYS*86400000).toISOString();
- const rows=await db().all<Row>('SELECT a.id,a.type,a.severity,a.title,a.detail,a.refs,a.org_id,r.created_at,r.read_at FROM alert_receipts r JOIN alerts a ON a.id=r.alert_id WHERE r.member_id=? AND r.created_at>=?',me.id,since);
- // Ordem em JS (mesma comparação do cursor), não na collation do banco.
- return {me,rows:rows.sort((x,y)=>cursorOf(y)<cursorOf(x)?-1:1).filter(r=>r.type in ALERT_TYPES&&inScope(r.org_id,me.org_scope)&&targetFor(r.type,me,r.refs||{})!==null)};
+ const rows=await db().all<Row>('SELECT a.id,a.type,a.org_id,r.created_at,r.read_at FROM alert_receipts r JOIN alerts a ON a.id=r.alert_id WHERE r.member_id=? AND r.created_at>=?',me.id,since);
+ // Ordem em JS (mesma comparação do cursor), não na collation do banco. As refs só mudam o link, não a decisão de ver.
+ return {me,rows:rows.sort((x,y)=>cursorOf(y)<cursorOf(x)?-1:1).filter(r=>r.type in ALERT_TYPES&&inScope(r.org_id,me.org_scope)&&targetFor(r.type,me,{})!==null)};
 }
 const cursorOf=(r:Row)=>r.created_at+'|'+r.id;
-const after=(r:Row,cursor:string)=>cursorOf(r)>cursor;
 
-/** Monta os itens da página; NC crítica e equipamento liberado sem registro apontam a corretiva do impedimento (uma consulta). */
-async function build(me:Member,rows:Row[]):Promise<AlertItem[]>{
+/** Monta os itens da página (linhas leves); título, detalhe e refs vêm numa consulta só. NC crítica e equipamento liberado sem registro apontam a corretiva do impedimento (outra consulta). */
+async function build(me:Member,light:Row[]):Promise<AlertItem[]>{
+ if(!light.length)return [];
+ const full=new Map((await db().all<Row>('SELECT id,severity,title,detail,refs FROM alerts WHERE id=ANY(?::text[])',light.map(r=>r.id))).map(a=>[a.id,a]));
+ const rows=light.map(r=>({...r,...full.get(r.id)}));
  const imps=[...new Set(rows.filter(r=>!r.refs?.registro&&r.refs?.impediment&&['nc_critica','equipamento_liberado'].includes(r.type)).map(r=>r.refs.impediment as string))];
  const byImp=new Map<string,string>();
  if(imps.length)for(const x of await db().all<{id:string;impediment_id:string}>("SELECT id,impediment_id FROM maintenance_records WHERE kind='corretiva' AND impediment_id=ANY(?::text[]) ORDER BY created_at DESC",imps))if(!byImp.has(x.impediment_id))byImp.set(x.impediment_id,x.id);
@@ -53,11 +55,18 @@ async function build(me:Member,rows:Row[]):Promise<AlertItem[]>{
  });
 }
 
-/** Sem cursor: só o contador e o cursor do aviso mais novo. Com cursor: até 10 itens mais novos, do mais antigo ao mais novo. */
+const OVERLAP_MS=60000;
+/**
+ * Sem cursor (`null`): só o contador e o cursor do aviso mais novo (`''` se não há nenhum).
+ * Com cursor (inclusive `''`, em que tudo o que existe é novo): os 10 avisos MAIS NOVOS com (created_at, id) acima do
+ * cursor recuado 60 s, do mais antigo ao mais novo, e o cursor do mais novo devolvido (ou o mesmo, se nada vier).
+ * A sobreposição de 60 s cobre transações que confirmam depois de outra mais nova; a tela descarta os ids já mostrados.
+ */
 export async function pollAlerts(member:Member,afterCursor:string|null):Promise<AlertFeed>{
  const {me,rows}=await visible(member),unread=rows.filter(r=>!r.read_at).length;
- if(!afterCursor)return {unread,items:[],cursor:rows[0]?cursorOf(rows[0]):''};
- const news=rows.filter(r=>after(r,afterCursor)).reverse().slice(0,POLL_MAX);
+ if(afterCursor===null)return {unread,items:[],cursor:rows[0]?cursorOf(rows[0]):''};
+ const ms=Date.parse(afterCursor.split('|')[0]),floor=Number.isNaN(ms)?afterCursor:new Date(ms-OVERLAP_MS).toISOString()+'|';
+ const news=rows.filter(r=>cursorOf(r)>floor).slice(0,POLL_MAX).reverse();
  return {unread,items:await build(me,news),cursor:news.length?cursorOf(news[news.length-1]):afterCursor};
 }
 /** Os 50 mais recentes, do mais novo ao mais antigo. */
