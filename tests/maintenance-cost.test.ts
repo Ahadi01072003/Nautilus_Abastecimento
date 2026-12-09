@@ -60,3 +60,8 @@ test('parada própria aberta conta até agora, arredondada em 2 casas',()=>{
 const fri18={id:'x',start:'2026-12-04T21:00:00.000Z',end:'2026-12-07T13:00:00.000Z'};
 test('com jornada: sexta 18h → segunda 10h = 28 h',()=>assert.equal(exclusiveHours(fri18,[],'2026-12-08T00:00:00.000Z',DEFAULT_JORNADA),28));
 test('com jornada: congelada no sábado inteiro (SP) desconta 12 h',()=>assert.equal(exclusiveHours(fri18,[{id:'a',start:'2026-12-05T03:00:00.000Z',end:'2026-12-06T03:00:00.000Z'}],'2026-12-08T00:00:00.000Z',DEFAULT_JORNADA),16));
+
+test('jornada padrão com parada aberta conta até agora: sexta 18h → sábado 10h (SP) = 4 h',()=>{
+ const open={id:'o',start:'2026-12-04T21:00:00Z',end:null};
+ assert.equal(exclusiveHours(open,[],'2026-12-05T13:00:00Z',DEFAULT_JORNADA),4);
+});

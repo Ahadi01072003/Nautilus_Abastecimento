@@ -22,6 +22,8 @@ const row=async(planId:string)=>(await panel()).rows.find((r:Row)=>r.planId===pl
 
 before(async()=>{
  ctx=await freshDatabase();db=ctx.database;await seedOperation(db);
+ // As horas congeladas aqui são relativas a "agora": jornada de 24 h para não depender da hora em que o teste roda (a jornada tem teste próprio em maintenance-kpis).
+ await db.run("UPDATE maintenance_settings SET jornada_start='00:00',jornada_end='24:00' WHERE id='frota'");
  manager=await addMember(db,'manager',{mustChange:false});
  tech=await set(await addMember(db,'maintainer'),[],'maintainer');
  operator=await set(await addMember(db,'operator'),[],'operator');

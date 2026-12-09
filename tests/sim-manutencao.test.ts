@@ -10,6 +10,7 @@ import {toSql} from '../scripts/sim/manutencao-sql';
 import {maintenancePanel,maintenanceRecords,maintenanceMutate} from '../lib/maintenance';
 import {equipmentChecklists,openNcGroups} from '../lib/equipment-checklist';
 import {createRequirements,type Plan} from '../lib/planning';
+import {hoursInJornada,DEFAULT_JORNADA} from '../lib/maintenance-jornada';
 import {MACRO_TYPES} from '../lib/maintenance-macro';
 import type {Member} from '../lib/permissions';
 import {setTestDatabase,type Database,type Row} from '../lib/db';
@@ -194,16 +195,16 @@ test('modelo: corretivas nas faixas do anexo B, 2 ou 3 abertas e lucro cessante 
   if(r.stopped)assert.equal(r.lost_cents,Math.round(r.lost_hours!*s.hourly));
   else assert.equal(r.lost_hours,null);
  }
- // Congelando na ordem de conclusão, a soma das horas de cada equipamento é a união das paradas.
+ // Congelando na ordem de conclusão, a soma das horas de cada equipamento é a união das paradas dentro da jornada.
  let overlapped=0;
  for(const tag of new Set(correctives.map(r=>r.equipment_tag))){
   const done=correctives.filter(r=>r.equipment_tag===tag&&r.status==='concluida'&&r.stopped);
-  const spans=done.map(r=>[Date.parse(r.downtime_start!),Date.parse(r.downtime_end!)]).sort((a,b)=>a[0]-b[0]);
-  let union=0,from=0,to=0;
-  for(const [s,e] of spans){if(to>from&&s<to){overlapped++;to=Math.max(to,e);continue;}union+=to-from;from=s;to=e;}
-  union+=to-from;
+  const spans=done.map(r=>[Date.parse(r.downtime_start!),Date.parse(r.downtime_end!)] as [number,number]).sort((a,b)=>a[0]-b[0]);
+  let to=0;
+  for(const [s,e] of spans){if(to&&s<to)overlapped++;to=Math.max(to,e);}
+  const union=hoursInJornada(spans,0,Date.now()+366*24*HOUR,DEFAULT_JORNADA);
   const sum=done.reduce((n,r)=>n+r.lost_hours!,0);
-  assert.ok(Math.abs(sum-union/HOUR)<=0.01*done.length,`${tag}: soma ${sum} h, união ${union/HOUR} h`);
+  assert.ok(Math.abs(sum-union)<=0.01*done.length,`${tag}: soma ${sum} h, união na jornada ${union} h`);
  }
  assert.ok(overlapped>=1,'nenhuma parada sobreposta para exercitar a regra');
 });

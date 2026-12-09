@@ -10,6 +10,7 @@ import {audit,hourlyCents} from './registry';
 import {reaisToCents} from './finance-requests';
 import {macroOf,type Origin} from './maintenance-macro';
 import {exclusiveHours,lostCents,type Span} from './maintenance-cost';
+import {DEFAULT_JORNADA,jornadaOf,type Jornada} from './maintenance-jornada';
 import {computeCycle,usageRate,localDay,dateOf,markLabel,unitOf,previewMarks,type CyclePlan,type CycleRecord,type CycleStatus,type Method} from './maintenance-cycle';
 
 const id=()=>crypto.randomUUID();
@@ -237,13 +238,19 @@ export async function endDowntime(tx:Executor,impedimentId:string,at:string):Pro
 }
 /** Congelamentos do mesmo equipamento em fila: duas conclusões simultâneas não deixam de ver uma à outra. */
 const lockEquipment=(tx:Executor,equipmentId:string)=>tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',equipmentId);
+/** Jornada da frota (janela diária de trabalho); sem linha, a padrão. Passa por `jornadaOf`: valor inválido no
+ * banco falha alto em vez de virar 00:00 sem aviso. */
+export async function jornadaSetting(ex:Executor):Promise<Jornada>{
+ const row=await ex.first('SELECT jornada_start,jornada_end FROM maintenance_settings WHERE id=?','frota');
+ return row?jornadaOf({start:row.jornada_start,end:row.jornada_end}):DEFAULT_JORNADA;
+}
 /** Horas paradas da corretiva sem a parte já congelada em outra corretiva do mesmo equipamento (não anulada, com
  * `lost_hours`) e o lucro cessante pelo valor/hora atual do tipo. São gravados ao concluir e não mudam. Paradas
  * ainda abertas não entram: elas descontam esta quando congelarem. */
 async function frozenLoss(tx:Executor,equipmentId:string,own:Span){
  const frozen=await tx.all("SELECT id,downtime_start,downtime_end FROM maintenance_records WHERE equipment_id=? AND status<>'anulada' AND lost_hours IS NOT NULL AND id<>?",equipmentId,own.id);
  const type=await tx.first('SELECT t.hourly_cents FROM equipment e LEFT JOIN equipment_types t ON t.id=e.type_id WHERE e.id=?',equipmentId);
- const hours=exclusiveHours(own,frozen.map(o=>({id:o.id,start:o.downtime_start,end:o.downtime_end})),now());
+ const hours=exclusiveHours(own,frozen.map(o=>({id:o.id,start:o.downtime_start,end:o.downtime_end})),now(),await jornadaSetting(tx));
  const cents=lostCents(hours,type?.hourly_cents??null);
  if(cents!=null&&cents>INT_MAX)throw new AppError('Lucro cessante acima do limite: confira o valor/hora do tipo.');
  return {hours,cents};
@@ -522,6 +529,22 @@ async function saveEquipmentType(a:Actor,b:Row){
  return {id:old.id,message:'Tipo de equipamento atualizado.'};
 }
 
+/** Jornada da frota: a Manutenção e o gestor mudam. Vale para os próximos congelamentos; o que já foi congelado não muda. */
+async function saveJornada(a:Actor,b:Row){
+ const next=jornadaOf({start:b.start,end:b.end});
+ const stale=()=>new AppError('A jornada foi alterada por outra pessoa. Atualize a tela e confira antes de salvar.',409);
+ return db().tx(async tx=>{
+  const old=await tx.first('SELECT jornada_start,jornada_end,updated_at FROM maintenance_settings WHERE id=? FOR UPDATE','frota');
+  if(!old)throw new AppError('Jornada da frota não encontrada.',404);
+  if(b.updatedAt!==old.updated_at)throw stale();
+  const t=now();
+  const changed=await tx.run('UPDATE maintenance_settings SET jornada_start=?,jornada_end=?,updated_at=?,updated_by=?,updated_by_name=? WHERE id=? AND updated_at=?',next.start,next.end,t,a.id,a.name,'frota',old.updated_at);
+  if(!changed)throw stale();
+  await audit(tx,a,'Manutenção: jornada da frota atualizada','frota',{before:{start:old.jornada_start,end:old.jornada_end},after:next});
+  return {jornada:next,updatedAt:t};
+ });
+}
+
 export async function maintenanceMutate(path:string,b:Row,member:Member){
  if(path==='maint/reading')return registerReading(await requireAny(member,['manutencao','operacao']) as Actor,b);
  const a=await requireAny(member,['manutencao']) as Actor;
@@ -535,6 +558,7 @@ export async function maintenanceMutate(path:string,b:Row,member:Member){
  if(path==='maint/void')return voidRecord(a,b);
  if(path==='maint/reading/void')return voidReading(a,b);
  if(path==='maint/equipment-type')return saveEquipmentType(a,b);
+ if(path==='maint/jornada')return saveJornada(a,b);
  throw new AppError('Ação não encontrada.',404);
 }
 
