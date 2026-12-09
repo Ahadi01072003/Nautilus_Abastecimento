@@ -47,9 +47,10 @@ Inspirações do usuário: `/mnt/project-files/manutencao-kpis/inspiracoes/` (Eq
 2. **Jornada da base:** 12 h por dia, **das 08h às 20h, todos os dias** (igual ao Turno da Equinor no Planejamento). A disponibilidade e a utilização contam só as horas da jornada.
 3. **Preventiva para o equipamento:** ela conta como indisponibilidade.
 4. **Lucro cessante só na jornada:** corrige a Entrega 1 antes da produção. A simulação do teste é gerada de novo e recarregada, com o ok do usuário.
-5. **Abordagem:** uma consulta traz os números de cada equipamento no período, e a tela soma por tipo macro (seção 6).
-6. **Visual claro** (opção B do mockup).
-7. **Fórmulas** (seção 7.2): propostas em 09/12, e o usuário não mudou nenhuma. A regra de falha contesta o desenho da Entrega 1, que contava toda corretiva como falha.
+5. **Lista completa:** além dos 8 piores, o ranking tem "Ver todos", com todos os equipamentos do filtro.
+6. **Abordagem:** uma consulta traz os números de cada equipamento no período, e a tela soma por tipo macro (seção 6).
+7. **Visual claro** (opção B do mockup).
+8. **Fórmulas** (seção 7.2): propostas em 09/12, e o usuário não mudou nenhuma. A regra de falha contesta o desenho da Entrega 1, que contava toda corretiva como falha.
 
 ## 6. Abordagens consideradas
 
@@ -117,6 +118,7 @@ O mockup mostra a disposição. Na ordem:
   - **MTBF e MTTR,** com o número de falhas e de reparos sem parada;
   - **confiabilidade de 12 h e utilização.**
 - **Principais ofensores:** os 8 primeiros, com a chave R$, horas paradas e falhas. Cada linha também mostra os outros dois números em letra menor, para a empilhadeira que quebra muito não sumir atrás dos guindastes caros. O primeiro fica em laranja. Tocar abre a página do equipamento.
+  - **"Ver todos"** (decisão do usuário, 09/12) abre a lista completa dos equipamentos do filtro, com disponibilidade, falhas, horas paradas, valor e situação agora. A lista ordena por qualquer coluna e cada linha abre a página do equipamento. No celular, cada equipamento vira um bloco com os números em duas linhas.
 - **Valor das corretivas ao longo do período:** barras por dia (até 14 dias), por semana (até 120 dias) ou por mês, com o pico em laranja e uma linha que diz o pico e o equipamento que mais pesou nele.
 - **Principais não conformidades:** os 6 itens com mais não conformidades no período. Cada linha mostra a quantidade, o % dos checklists, as corretivas abertas por aquele item e o valor delas.
 - **Situação agora:** equipamentos com impedimento aberto, parada de corretiva aberta ou preventiva em andamento, com o tempo desde o início. Não segue o período, e o título diz isso. Preventiva aberta há mais de 3 dias ganha o aviso "preventiva aberta há N dias: confira se já terminou".
