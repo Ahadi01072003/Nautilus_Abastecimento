@@ -128,7 +128,15 @@ export function PreventivePanel({refreshKey}:{refreshKey:number}){
  </div>;
 }
 
-/** Linha do tempo de um critério: marcos do ciclo, trecho atual e o ponto “hoje/leitura atual”. */
+/** Símbolo do marco: círculo e ícone no mesmo SVG, para ficarem concêntricos em qualquer zoom e densidade de tela. */
+function MarkGlyph({state}:{state:string}){
+ return <svg className="mk" viewBox="0 0 20 20" width="20" height="20" aria-hidden focusable="false">
+  <circle cx="10" cy="10" r={state==='proxima'?8.5:9} pathLength={48}/>
+  {state==='feita'?<path d="M5.8 10.1l2.8 2.8 5.6-5.6"/>:state==='perdida'?<path d="M7 7l6 6M13 7l-6 6"/>:state==='em_andamento'?<Wrench x={4.5} y={4.5} width={11} height={11} strokeWidth={2.4}/>:null}
+ </svg>;
+}
+
+/** Linha do tempo de um critério: marcos do ciclo ligados por uma linha contínua até a leitura atual (“hoje”). */
 function Track({row:r,onMark}:{row:R,onMark:(m:R)=>void}){
  const marks=r.marks as R[];
  const cur=r.current as number|null;
@@ -137,29 +145,37 @@ function Track({row:r,onMark}:{row:R,onMark:(m:R)=>void}){
  const pos=(v:number)=>4+((v-lo)/span)*92;
  const label=(v:number)=>r.method==='dias'?'hoje':`${num(v)} ${r.unit}`;
  const tone=(m:R)=>m.state==='vencida'?(cur!=null&&cur>m.due+r.tolerance?'atrasada':'pendente'):'';
- // Rótulos sem sobreposição: o de "hoje/leitura" fica na linha de cima; cada marco tenta embaixo e
- // depois em cima; se não couber em nenhuma, o texto some (continua na dica e no leitor de tela).
+ // Linha contínua: liga todos os marcos já passados (feitos, vencidos, perdidos ou em andamento) e chega à leitura
+ // atual. Trecho que termina num marco feito é verde, num perdido é cinza; o resto tem a cor da situação do critério.
+ const color=(m:R)=>m.state==='feita'?'var(--ok)':m.state==='perdida'?'#b8c2c6':'var(--s)';
+ const stops=[...marks.filter(m=>m.state!=='proxima'&&m.state!=='futura').map(m=>({v:m.due as number,c:color(m)})),...(cur!=null?[{v:cur,c:'var(--s)'}]:[])].sort((a,b)=>a.v-b.v);
+ const segs:{from:number,to:number,c:string}[]=[];
+ if(stops.length){let at=Math.min(r.segment.from,stops[0].v);for(const s of stops){if(s.v>at)segs.push({from:at,to:s.v,c:s.c});at=Math.max(at,s.v);}}
+ // Rótulos centrados no marco, sem sobreposição: o da leitura atual fica na linha de cima; cada marco tenta embaixo e
+ // depois em cima; se não couber em nenhuma, o texto some (continua na dica e no leitor de tela). Perto das bordas o
+ // rótulo desliza para dentro da linha (não sai do quadro).
  const box=useRef<HTMLDivElement>(null),[width,setWidth]=useState(560);
  useEffect(()=>{const el=box.current;if(!el||typeof ResizeObserver==='undefined')return;const ro=new ResizeObserver(([e])=>setWidth(e.contentRect.width||560));ro.observe(el);return()=>ro.disconnect();},[]);
  const px=(v:number)=>pos(v)/100*width,textW=(t:string)=>t.length*6.6+6;
  const rows:{up:number[][],down:number[][]}={up:[],down:[]},free=(row:number[][],a:number,b:number)=>row.every(([x,y])=>b+4<x||a>y+4);
- const nowText=cur!=null?label(cur):'',nowFlip=cur!=null&&px(cur)+8+textW(nowText)>width;
- if(cur!=null){const a=nowFlip?px(cur)-8-textW(nowText):px(cur)+6;rows.up.push([a,a+textW(nowText)]);}
- // Perto das bordas o rótulo desliza para dentro da linha (não sai do quadro).
+ const fit=(c:number,tw:number)=>c-tw/2<0?tw/2-c:c+tw/2>width?width-(c+tw/2):0;
+ const slide=(dx:number)=>dx?{transform:`translateX(calc(-50% + ${Math.round(dx)}px))`}:undefined;
+ const nowText=cur!=null?label(cur):'',nowDx=cur!=null?fit(px(cur),textW(nowText)):0;
+ if(cur!=null){const a=px(cur)-textW(nowText)/2+nowDx;rows.up.push([a,a+textW(nowText)]);}
  const shift:number[]=[];
  const place=marks.map((m,i)=>{const t=r.method==='dias'?String(m.label).slice(0,5):String(m.label),c=px(m.due),tw=textW(t);
-  const dx=c-tw/2<0?tw/2-c:c+tw/2>width?width-(c+tw/2):0;shift[i]=dx;const a=c-tw/2+dx,b=c+tw/2+dx;
+  const dx=fit(c,tw);shift[i]=dx;const a=c-tw/2+dx,b=c+tw/2+dx;
   if(free(rows.down,a,b)){rows.down.push([a,b]);return 'down';}
   if(free(rows.up,a,b)){rows.up.push([a,b]);return 'up';}
   return 'hide';});
  return <div className="mt-track" ref={box} role="group" aria-label={`Linha do tempo de ${r.tag} · ${r.name}`}>
   <div className="mt-axis"/>
-  {cur!=null&&<div className="mt-fill" style={{left:`${pos(Math.min(r.segment.from,cur))}%`,width:`${Math.max(0,pos(cur)-pos(Math.min(r.segment.from,cur)))}%`}}/>}
+  {segs.map(s=><i key={`${s.from}-${s.to}`} className="mt-seg" style={{left:`${pos(s.from)}%`,width:`${pos(s.to)-pos(s.from)}%`,background:s.c}}/>)}
+  {cur!=null&&<span className="now" style={{left:`${pos(cur)}%`}}><em style={slide(nowDx)}>{nowText}</em></span>}
   {marks.map((m,i)=><button key={m.cycle} type="button" className={`m ${m.state} ${tone(m)} ${m.cycle===r.target?'target':''}`} style={{left:`${pos(m.due)}%`}} onClick={()=>onMark(m)}
    aria-label={`Marco ${m.cycle}: ${m.label} · ${MARK[m.state]}${m.cycle===r.target&&!r.openRecord&&m.state!=='feita'?' · registrar preventiva':''}`} title={`Marco ${m.cycle} · ${m.label} · ${MARK[m.state]}`}>
-   {m.state==='feita'?<CheckCircle2 size={12}/>:m.state==='perdida'?<X size={11}/>:m.state==='em_andamento'?<Wrench size={11}/>:null}
-   {place[i]!=='hide'&&<span className={`ml ${place[i]==='up'?'alt':''}`} style={shift[i]?{transform:`translateX(calc(-50% + ${Math.round(shift[i])}px))`}:undefined}>{r.method==='dias'?m.label.slice(0,5):m.label}</span>}</button>)}
-  {cur!=null&&<span className={`now${nowFlip?' flip':''}`} style={{left:`${pos(cur)}%`}}><em>{nowText}</em></span>}
+   <MarkGlyph state={m.state}/>
+   {place[i]!=='hide'&&<span className={`ml ${place[i]==='up'?'alt':''}`} style={slide(shift[i])}>{r.method==='dias'?m.label.slice(0,5):m.label}</span>}</button>)}
  </div>;
 }
 
