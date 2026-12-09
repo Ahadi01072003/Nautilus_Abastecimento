@@ -7,7 +7,9 @@ import {registryMutate} from '../lib/registry';
 import {maintenanceMutate,jornadaSetting} from '../lib/maintenance';
 import {DEFAULT_JORNADA} from '../lib/maintenance-jornada';
 import type {Member} from '../lib/permissions';
-import type {Database,Row} from '../lib/db';
+import {maintenanceKpis,periodOf} from '../lib/maintenance-kpis';
+import {saoPauloDate} from '../lib/sp-date';
+import type {Database,Executor,Row} from '../lib/db';
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database;
 let manager:Member,tech:Member,operator:Member;
@@ -61,6 +63,218 @@ test('maint/jornada recusa 20:00→08:00 com 400 /Jornada inválida/',async()=>{
  await rejects(maintenanceMutate('maint/jornada',{start:'20:00',end:'08:00',updatedAt:s.updated_at},tech),400,/Jornada inválida/);
  await rejects(maintenanceMutate('maint/jornada',{start:'8h',end:'20:00',updatedAt:s.updated_at},tech),400,/Jornada inválida/);
  assert.deepEqual(await setting(),s);
+});
+
+/* ───────────── consulta da frota (maint/kpis) ───────────── */
+
+const NOW=Date.now(),DAY=86400000,iso=(ms:number)=>new Date(ms).toISOString();
+const FIXED='from=2026-11-01&to=2026-11-14';
+let typeE1:string,seq=0,planned=0;
+const raw=(fn:(tx:Executor)=>Promise<unknown>)=>db.tx(async tx=>{await tx.run('SET LOCAL session_replication_role=replica');await fn(tx);});
+const kpis=(m:Member,qs=FIXED,now=NOW)=>maintenanceKpis(m,new URL(`http://x/api/maint/kpis?${qs}`),now);
+const cur=(r:Awaited<ReturnType<typeof maintenanceKpis>>,eq:string)=>r.equipment.find(e=>e.id===eq)!.cur;
+async function newEq(typeId:string|null=typeE1){
+ const id='k'+(++seq);
+ await db.run("INSERT INTO equipment(id,tag,description,type,type_id,fuel_ids,active) VALUES(?,?,?,?,?,ARRAY['diesel'],1)",id,'KPI-'+seq,'Equipamento '+seq,'Empilhadeira',typeId);
+ return id;
+}
+const reading=(eq:string,value:number,at:string,kind='horimetro')=>raw(tx=>tx.run("INSERT INTO equipment_readings(id,equipment_id,kind,value,read_at,registered_at,source,author_id,author_name) VALUES(?,?,?,?,?,?,'manual',?,?)",key(),eq,kind,value,at,at,tech.id,tech.name));
+type Rec={eq:string,kind?:'corretiva'|'preventiva',status?:'em_andamento'|'concluida'|'anulada',start:string,end?:string|null,ds?:string|null,de?:string|null,parts?:number|null,labor?:number|null,lostH?:number|null,lostC?:number|null,q?:string|null,failure?:string};
+async function rec(o:Rec){
+ const id=key(),kind=o.kind||'corretiva',status=o.status||(o.end?'concluida':'em_andamento'),done=status==='concluida',void_=status==='anulada';
+ let planId:string|null=null;
+ if(kind==='preventiva'){planId='pl'+(++planned);await db.run("INSERT INTO maintenance_plans(id,equipment_id,name,method,interval_value,anchor_date,created_at,created_by,updated_at) VALUES(?,?,?,'dias',30,'2026-01-01',?,?,?)",planId,o.eq,'Revisão geral '+planned,iso(NOW),manager.id,iso(NOW));}
+ await raw(tx=>tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,plan_id,cycle,status,started_at,ended_at,responsible_name,failure,stopped,origin,downtime_start,downtime_end,parts_cents,labor_cents,lost_hours,lost_cents,checklist_question_id,
+   operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name,voided_at,voided_by,voided_by_name,void_reason)
+  VALUES(?,?,?,?,?,?,?,?,'Equipe',?,?,'outro',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,kind,o.eq,planId,planId?1:null,status,o.start,done?o.end??null:null,o.failure??'Vazamento',o.ds?1:0,o.ds??null,o.de??null,o.parts??null,o.labor??null,o.lostH??null,o.lostC??null,o.q??null,
+  key(),o.start,tech.id,tech.name,done?o.end:null,done?tech.id:null,done?tech.name:null,void_?o.start:null,void_?manager.id:null,void_?manager.name:null,void_?'Lançada por engano':null));
+ return id;
+}
+
+test('periodOf: padrão são os 30 dias até hoje (SP); fim limitado a agora; anterior do mesmo tamanho',()=>{
+ const now=Date.parse('2026-11-10T15:30:00Z');// 12:30 em São Paulo
+ const p=periodOf(new URL('http://x/api/maint/kpis'),now);
+ assert.equal(p.to,'2026-11-10');assert.equal(p.from,'2026-10-12');assert.equal(p.days,30);
+ assert.equal(p.startMs,Date.parse('2026-10-12T03:00:00Z'));assert.equal(p.endMs,now);
+ assert.equal(p.prevFrom,'2026-09-12');assert.equal(p.prevTo,'2026-10-11');
+ assert.equal(p.prevStartMs,Date.parse('2026-09-12T03:00:00Z'));assert.equal(p.prevEndMs,p.startMs);
+ const q=periodOf(new URL('http://x/?from=2026-11-01&to=2026-11-14'),now);
+ assert.equal(q.endMs,Date.parse('2026-11-10T15:30:00Z'));assert.equal(q.days,14);assert.equal(q.prevFrom,'2026-10-18');
+ const past=periodOf(new URL('http://x/?from=2026-11-01&to=2026-11-05'),now);
+ assert.equal(past.endMs,Date.parse('2026-11-06T03:00:00Z'));
+ for(const bad of ['from=2026-02-30&to=2026-03-05','from=abc','from=2026-11-05&to=2026-11-01','from=2025-01-01&to=2026-03-01','from=2026-12-01&to=2026-12-05'])
+  assert.throws(()=>periodOf(new URL('http://x/?'+bad),now),(e:{status?:number;message:string})=>e.status===400&&/^Período inválido: /.test(e.message),bad);
+ assert.doesNotThrow(()=>periodOf(new URL('http://x/?from=2025-11-10&to=2026-11-10'),now));// 366 dias
+});
+
+test('kpis: operação pela maior leitura até o fim menos a maior antes do início',async()=>{
+ typeE1=(await registryMutate('registry/equipment-types',{name:'Empilhadeira KPI',macroType:'empilhadeira',hourlyValue:'180,00'},manager) as Row).id;
+ const e=await newEq();
+ await reading(e,100,'2026-10-31T15:00:00Z');await reading(e,130,'2026-11-05T15:00:00Z');await reading(e,150,'2026-11-20T15:00:00Z');
+ await reading(e,9999,'2026-11-05T15:00:00Z','odometro');
+ const r=await kpis(tech),c=cur(r,e);
+ assert.equal(c.opH,30);assert.equal(c.opNoAdvance,false);assert.equal(c.opInconsistent,false);assert.equal(c.jornadaH,168);
+ assert.equal(c.lastReadingAt,'2026-11-05T15:00:00.000Z');
+ const p=r.equipment.find(x=>x.id===e)!.prev;// só a leitura de 31/10 no anterior, sem leitura antes: sem avanço
+ assert.equal(p.opH,0);assert.equal(p.opNoAdvance,true);
+});
+
+test('kpis: sem leitura no período: opH nulo; leitura sem avanço: opNoAdvance',async()=>{
+ const none=await newEq(),before=await newEq(),flat=await newEq();
+ await reading(before,50,'2026-10-20T15:00:00Z');
+ await reading(flat,200,'2026-11-03T15:00:00Z');await reading(flat,200,'2026-11-04T15:00:00Z');
+ const r=await kpis(manager);
+ for(const e of [none,before]){assert.equal(cur(r,e).opH,null);assert.equal(cur(r,e).opNoAdvance,false);assert.equal(cur(r,e).lastReadingAt,null);}
+ assert.equal(cur(r,flat).opH,0);assert.equal(cur(r,flat).opNoAdvance,true);
+});
+
+test('kpis: horímetro maior que as horas corridas marca opInconsistent',async()=>{
+ const e=await newEq();
+ await reading(e,100,'2026-10-31T15:00:00Z');await reading(e,1100,'2026-11-10T15:00:00Z');
+ const c=cur(await kpis(tech),e);
+ assert.equal(c.opH,1000);assert.equal(c.opInconsistent,true);
+});
+
+test('kpis: falha conta pela parada que começou no período; sem parada vai para noStop; anulada fica fora',async()=>{
+ const e=await newEq();
+ await rec({eq:e,start:'2026-11-03T12:00:00Z',end:'2026-11-03T18:00:00Z',ds:'2026-11-03T12:00:00Z',de:'2026-11-03T18:00:00Z',lostH:6,lostC:108000});
+ await rec({eq:e,start:'2026-11-04T12:00:00Z',end:'2026-11-04T14:00:00Z'});// sem parada
+ await rec({eq:e,status:'anulada',start:'2026-11-05T12:00:00Z',ds:'2026-11-05T12:00:00Z'});
+ await rec({eq:e,start:'2026-10-30T12:00:00Z',end:'2026-11-02T14:00:00Z',ds:'2026-10-30T12:00:00Z',de:'2026-11-02T14:00:00Z',lostH:0,lostC:0});// falha do período anterior
+ const r=await kpis(tech),c=cur(r,e),p=r.equipment.find(x=>x.id===e)!.prev;
+ assert.equal(c.failures,1);assert.equal(c.noStop,1);assert.equal(p.failures,1);assert.equal(p.noStop,0);
+ assert.equal(c.repairN,2);// as duas paradas terminaram em 03/11 e 02/11
+});
+
+test('kpis: parada de sexta 18h a segunda 10h: downCorrH=28, repairH=28, repairN=1',async()=>{
+ const e=await newEq();
+ await rec({eq:e,start:'2026-11-06T21:00:00Z',end:'2026-11-09T13:00:00Z',ds:'2026-11-06T21:00:00Z',de:'2026-11-09T13:00:00Z',lostH:28,lostC:504000});
+ const c=cur(await kpis(tech),e);
+ assert.equal(c.downCorrH,28);assert.equal(c.repairH,28);assert.equal(c.repairN,1);assert.equal(c.failures,1);assert.equal(c.lostCents,504000);
+});
+
+test('kpis: preventiva 09h–12h dentro de uma parada de corretiva não soma de novo',async()=>{
+ const e=await newEq();
+ await rec({eq:e,start:'2026-11-10T11:00:00Z',end:'2026-11-10T23:00:00Z',ds:'2026-11-10T11:00:00Z',de:'2026-11-10T23:00:00Z',lostH:12,lostC:216000});
+ await rec({eq:e,kind:'preventiva',start:'2026-11-10T12:00:00Z',end:'2026-11-10T15:00:00Z'});// 09h–12h, dentro da corretiva
+ await rec({eq:e,kind:'preventiva',start:'2026-11-11T11:00:00Z',end:'2026-11-11T15:00:00Z'});// 08h–12h, sozinha
+ const c=cur(await kpis(tech),e);
+ assert.equal(c.downCorrH,12);assert.equal(c.downPrevH,4);
+});
+
+test('kpis: parada aberta conta em openStops e fica fora do MTTR',async()=>{
+ const e=await newEq();
+ await rec({eq:e,start:'2026-11-12T11:00:00Z',ds:'2026-11-12T11:00:00Z'});// aberta até o fim do período (14/11)
+ const c=cur(await kpis(tech),e);
+ assert.equal(c.openStops,1);assert.equal(c.repairN,0);assert.equal(c.repairH,0);assert.equal(c.failures,1);assert.equal(c.inCourse,1);
+ assert.equal(c.downCorrH,36);// 12, 13 e 14/11: 12 h de jornada em cada dia
+});
+
+test('kpis: valor em curso para no fim da parada da liberação técnica, igual em duas consultas com 1 min de intervalo',async()=>{
+ const e=await newEq();
+ // corretiva aberta, parada encerrada pela liberação técnica: 08h–20h de 10/11 (12 h), menos as 2 h já congeladas em outra corretiva
+ await rec({eq:e,start:'2026-11-10T11:00:00Z',ds:'2026-11-10T11:00:00Z',de:'2026-11-10T23:00:00Z'});
+ await rec({eq:e,start:'2026-11-10T15:00:00Z',end:'2026-11-10T17:00:00Z',ds:'2026-11-10T15:00:00Z',de:'2026-11-10T17:00:00Z',lostH:2,lostC:36000});
+ const a=cur(await kpis(tech,FIXED,NOW),e),b=cur(await kpis(tech,FIXED,NOW+60000),e);
+ assert.equal(a.lostCents,12*18000);// 36000 congelado + 180000 em curso = 12 h × R$ 180
+ assert.equal(a.inCourse,1);assert.equal(a.openStops,0);
+ assert.deepEqual(b,a);
+});
+
+test('kpis: concluída sem peças nem mão de obra conta em noCost',async()=>{
+ const e=await newEq(),t=await newEq(null);
+ await rec({eq:e,start:'2026-11-03T12:00:00Z',end:'2026-11-03T14:00:00Z',ds:'2026-11-03T12:00:00Z',de:'2026-11-03T14:00:00Z',lostH:2,lostC:36000});
+ await rec({eq:e,start:'2026-11-04T12:00:00Z',end:'2026-11-04T14:00:00Z',parts:10000,labor:0});
+ await rec({eq:t,start:'2026-11-03T12:00:00Z',end:'2026-11-03T14:00:00Z',ds:'2026-11-03T12:00:00Z',de:'2026-11-03T14:00:00Z',lostH:2,lostC:null,parts:500});
+ const r=await kpis(tech),c=cur(r,e);
+ assert.equal(c.noCost,1);assert.equal(c.partsCents,10000);assert.equal(c.laborCents,0);assert.equal(c.lostCents,36000);assert.equal(c.noHourly,false);
+ const s=cur(r,t);
+ assert.equal(s.noHourly,true);assert.equal(s.lostCents,0);assert.equal(s.noCost,0);
+});
+
+test('kpis: período que termina hoje não conta jornada futura',async()=>{
+ const e=await newEq();
+ const now=Date.parse('2026-11-10T15:30:00Z');// 12:30 SP: 6 dias cheios + 4,5 h
+ const r=await kpis(tech,'from=2026-11-04&to=2026-11-10',now);
+ assert.equal(cur(r,e).jornadaH,6*12+4.5);
+ assert.equal(r.period.endMs,now);
+ const live=await kpis(tech,`from=${saoPauloDate(new Date())}&to=${saoPauloDate(new Date())}`);
+ assert.ok(cur(live,e).jornadaH<=12);
+});
+
+test('kpis: NC por texto normalizado entre versões: Pneus 2 NC em 4 checklists respondidos; NA fora; corretiva ligada soma',async()=>{
+ const e=await newEq();
+ const tpl=async(code:string,texts:string[])=>{
+  const id=(await registryMutate('registry/checklists',{code,title:'Modelo '+code,moment:'pre_uso',generalUse:true,questions:texts.map(text=>({text,required:true,critical:false,target:'equipamento',allowNa:true}))},manager) as Row).id;
+  const v=(await db.first('SELECT id FROM checklist_versions WHERE template_id=?',id))!.id as string;
+  const qs=await db.all('SELECT id,text FROM checklist_questions WHERE version_id=? ORDER BY position',v);
+  return {v,q:Object.fromEntries(qs.map(x=>[x.text,x.id as string]))};
+ };
+ const A=await tpl('KPI-A',['Pneus','Freio']),B=await tpl('KPI-B',['PNEUS']);
+ let n=0;
+ const done=(version:string,at:string,answers:[string,string][],status='concluido')=>raw(async tx=>{
+  const id=key(),rd=key(),draft=status==='rascunho';
+  await tx.run("INSERT INTO equipment_readings(id,equipment_id,kind,value,read_at,registered_at,source,author_id,author_name) VALUES(?,?,'odometro',?,?,?,'checklist',?,?)",rd,e,++n,at,at,operator.id,operator.name);
+  await tx.run('INSERT INTO checklist_instances(id,version_id,equipment_id,hourmeter,status,created_at,created_by,created_by_name,completed_at,completed_by,completed_by_name,operation_key,reading_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+   id,version,e,10,status,at,operator.id,operator.name,draft?null:at,draft?null:operator.id,draft?null:operator.name,key(),draft?null:rd);
+  for(const [q,a] of answers)await tx.run('INSERT INTO checklist_answers(instance_id,version_id,question_id,answer,answered_at,answered_by,answered_by_name) VALUES(?,?,?,?,?,?,?)',id,version,q,a,at,operator.id,operator.name);
+ });
+ await done(A.v,'2026-11-02T12:00:00Z',[[A.q.Pneus,'NC'],[A.q.Freio,'C']]);
+ await done(A.v,'2026-11-03T12:00:00Z',[[A.q.Pneus,'C']]);
+ await done(A.v,'2026-11-04T12:00:00Z',[[A.q.Pneus,'NA']]);
+ await done(B.v,'2026-11-05T12:00:00Z',[[B.q.PNEUS,'NC']]);
+ await done(B.v,'2026-11-06T12:00:00Z',[[B.q.PNEUS,'C']]);
+ await done(A.v,'2026-10-20T12:00:00Z',[[A.q.Pneus,'NC']]);// fora do período
+ await done(A.v,'2026-11-07T12:00:00Z',[[A.q.Pneus,'NC']],'rascunho');// não concluído
+ // corretiva aberta pelo item, ligada à pergunta da outra versão; e outra sem ligação
+ await rec({eq:e,start:'2026-11-03T12:00:00Z',end:'2026-11-03T14:00:00Z',ds:'2026-11-03T12:00:00Z',de:'2026-11-03T14:00:00Z',parts:10000,labor:5000,lostH:2,lostC:36000,q:B.q.PNEUS});
+ await rec({eq:e,start:'2026-11-04T12:00:00Z',end:'2026-11-04T14:00:00Z',parts:700});
+ const r=await kpis(tech);
+ const pneus=r.ncs.find(x=>x.equipmentId===e&&x.itemKey==='pneus')!,freio=r.ncs.find(x=>x.equipmentId===e&&x.itemKey==='freio')!;
+ assert.equal(pneus.nc,2);assert.equal(pneus.answered,4);assert.equal(pneus.critical,false);
+ assert.equal(pneus.correctives,1);assert.equal(pneus.valueCents,10000+5000+36000);
+ assert.equal(freio.nc,0);assert.equal(freio.answered,1);assert.equal(freio.correctives,0);assert.equal(freio.valueCents,0);
+ // valor por intervalo do gráfico: 14 dias, a falha de 03/11 cai no terceiro; a de 04/11 no quarto
+ assert.equal(r.buckets.unit,'dia');assert.equal(r.buckets.starts.length,14);
+ const v=r.valueByBucket.find(x=>x.equipmentId===e)!.cents;
+ assert.equal(v[2],51000);assert.equal(v[3],700);assert.equal(v.reduce((s,x)=>s+x,0),cur(r,e).partsCents+cur(r,e).laborCents+cur(r,e).lostCents);
+});
+
+test('kpis: situação agora lista preventiva aberta há 4 dias com staleDays=4, parada aberta e impedimento',async()=>{
+ const p=await newEq(),c=await newEq(),i=await newEq();
+ const started=iso(NOW-4*DAY-3600000);
+ await rec({eq:p,kind:'preventiva',start:started});
+ await rec({eq:c,start:iso(NOW-2*3600000),ds:iso(NOW-2*3600000),failure:'Mastro travado'});
+ await raw(tx=>tx.run("INSERT INTO equipment_impediments(id,equipment_id,kind,reason,source_ref,opened_at,opened_by,opened_by_name) VALUES(?,?,'manual','Sem freio','manual:1',?,?,?)",key(),i,iso(NOW-DAY),manager.id,manager.name));
+ const r=await kpis(tech);
+ const prev=r.now.find(x=>x.equipmentId===p)!,corr=r.now.find(x=>x.equipmentId===c)!,imp=r.now.find(x=>x.equipmentId===i)!;
+ assert.equal(prev.kind,'preventiva');assert.equal(prev.staleDays,4);assert.equal(prev.since,started);
+ assert.equal(corr.kind,'corretiva');assert.equal(corr.text,'Mastro travado');assert.equal(corr.staleDays,null);
+ assert.equal(imp.kind,'impedimento');assert.equal(imp.text,'Sem freio');
+});
+
+test('kpis: comparable é falso quando o período anterior começa antes do primeiro registro',async()=>{
+ const e=await newEq();
+ await reading(e,10,'2026-09-01T15:00:00Z');
+ assert.equal((await kpis(tech)).comparable,true);
+ assert.equal((await kpis(tech,'from=2026-09-05&to=2026-09-10')).comparable,false);
+});
+
+test('kpis: jornada, atualização e permissão de edição vêm junto',async()=>{
+ const r=await kpis(tech);
+ assert.deepEqual(r.jornada,DEFAULT_JORNADA);assert.equal(r.jornadaUpdatedAt,(await setting()).updated_at);assert.equal(r.canEdit,true);
+ const e=r.equipment.find(x=>x.typeName==='Empilhadeira KPI')!;
+ assert.equal(e.macro,'empilhadeira');
+ assert.equal(r.equipment.find(x=>x.id==='eq2')!.macro,null);// sem tipo
+});
+
+test('kpis: período inválido → 400; 400 dias → 400; Operação e Planejamento → 403; Manutenção e gestor → 200',async()=>{
+ await rejects(kpis(tech,'from=2026-02-30&to=2026-03-05'),400,/^Período inválido: /);
+ await rejects(kpis(tech,'from=2026-11-14&to=2026-11-01'),400,/^Período inválido: /);
+ await rejects(kpis(tech,'from=2025-10-01&to=2026-11-14'),400,/366/);
+ const planner=await addMember(db,'planner');
+ await rejects(kpis(operator),403);await rejects(kpis(planner),403);
+ assert.ok((await kpis(tech)).equipment.length>0);assert.ok((await kpis(manager)).equipment.length>0);
 });
 
 test('jornadaSetting recusa linha corrompida em vez de tratar como 00:00',async()=>{

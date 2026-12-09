@@ -22,7 +22,7 @@ const METHODS:Method[]=['dias','horimetro','odometro'];
 const VIEW=['manutencao','planejamento','operacao'] as const;
 const HOUR=3600000;
 type Actor=Member&{capabilities:string[]};
-const canMaintain=(a:Actor)=>isManager(a)||a.capabilities.includes('manutencao');
+export const canMaintain=(a:Actor)=>isManager(a)||a.capabilities.includes('manutencao');
 
 /** Lista de textos (itens do plano, pontos de atenção, inconformidades). */
 function textList(value:unknown,label:string,max=60,len=300){
