@@ -30,8 +30,11 @@ export async function emitAlert(tx:Executor,input:AlertInput):Promise<string|nul
  return id;
 }
 
-/** Liberação de um impedimento: avisa "equipamento liberado" só quando, nesta transação, não sobra impedimento aberto (liberação em lote avisa uma vez, na última). */
+/** Liberação de um impedimento: avisa "equipamento liberado" só quando, nesta transação, não sobra impedimento aberto (liberação em lote avisa uma vez, na última).
+ * Ordem de travas de todo caminho que libera: equipamento → registro → impedimento. A trava do equipamento (já tida pelo chamador, aqui é no-op) faz
+ * a última liberação a confirmar enxergar zero aberto; sem ela, duas liberações simultâneas contariam o impedimento uma da outra e nenhuma avisaria. */
 export async function equipmentReleased(tx:Executor,a:Member,equipmentId:string,impedimentId:string,reason:string):Promise<void>{
+ await tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',equipmentId);
  const open=await tx.first<{n:number}>('SELECT count(*)::int n FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL',equipmentId);
  if(open!.n)return;
  const e=await tx.first<{tag:string}>('SELECT tag FROM equipment WHERE id=?',equipmentId);

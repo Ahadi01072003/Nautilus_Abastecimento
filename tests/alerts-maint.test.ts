@@ -169,3 +169,51 @@ test('concluir corretiva com vários impedimentos: um aviso só',async()=>{
  assert.equal((await imps(eq)).length,0);
  assert.equal((await alertsOf('equipamento_liberado',eq)).length,1);
 });
+
+// Concorrência real: liberações simultâneas do mesmo equipamento serializam (equipamento → registro → impedimento).
+const ROUNDS=5;
+const settle=(...p:Promise<unknown>[])=>Promise.allSettled(p);
+const clean=(rs:PromiseSettledResult<unknown>[])=>rs.forEach(r=>{if(r.status==='rejected')assert.equal((r.reason as {status?:number}).status,409,String(r.reason));});
+const openCorrective=(eq:string)=>maintenanceMutate('maint/corrective',{operationKey:key(),equipmentId:eq,origin:'operacao',failure:'Falha',responsibleName:'Oficina',startedAt:new Date(Date.now()-3600000).toISOString(),stopped:true},tech) as Promise<Row>;
+
+test('duas liberações técnicas simultâneas dos dois únicos impedimentos: um aviso só',async()=>{
+ for(let i=0;i<ROUNDS;i++){
+  const eq=await equipment();
+  const a=await conditionMutate('condition/open',{equipmentId:eq,reason:'Motivo A'},manager) as {id:string};
+  const b=await conditionMutate('condition/open',{equipmentId:eq,reason:'Motivo B'},manager) as {id:string};
+  const rs=await settle(...[a,b].map(x=>conditionMutate('condition/release',{id:x.id,reason:'ok',evidence:'OM'},tech)));
+  rs.forEach(r=>assert.equal(r.status,'fulfilled',String((r as PromiseRejectedResult).reason)));
+  assert.equal((await imps(eq)).length,0);
+  assert.equal((await alertsOf('equipamento_liberado',eq)).length,1,`rodada ${i}`);
+ }
+});
+
+test('concluir corretiva parada e liberar impedimento manual ao mesmo tempo: sem deadlock, um aviso só',async()=>{
+ for(let i=0;i<ROUNDS;i++){
+  const eq=await equipment();
+  const manual=await conditionMutate('condition/open',{equipmentId:eq,reason:'Rolamento com ruído'},manager) as {id:string};
+  const c=await openCorrective(eq);
+  await new Promise(r=>setTimeout(r,20));
+  const rs=await settle(
+   maintenanceMutate('maint/finish',{id:c.id,endedAt:new Date().toISOString(),items:['Eixo revisado']},tech),
+   conditionMutate('condition/release',{id:manual.id,reason:'ok',evidence:'OM'},tech));
+  clean(rs);
+  assert.equal((await imps(eq)).length,0);
+  assert.equal((await alertsOf('equipamento_liberado',eq)).length,1,`rodada ${i}`);
+ }
+});
+
+test('liberar o impedimento da própria corretiva e concluí-la ao mesmo tempo: sem deadlock, um aviso só',async()=>{
+ for(let i=0;i<ROUNDS;i++){
+  const eq=await equipment();
+  const c=await openCorrective(eq);
+  const imp=(await imps(eq))[0];
+  await new Promise(r=>setTimeout(r,20));
+  const rs=await settle(
+   maintenanceMutate('maint/finish',{id:c.id,endedAt:new Date().toISOString(),items:['Eixo revisado']},tech),
+   conditionMutate('condition/release',{id:imp.id,reason:'ok',evidence:'OM'},tech));
+  clean(rs);
+  assert.equal((await imps(eq)).length,0);
+  assert.equal((await alertsOf('equipamento_liberado',eq)).length,1,`rodada ${i}`);
+ }
+});

@@ -51,6 +51,8 @@ export async function conditionMutate(path:string,b:Row,member:Member){
   if(imp.released_at)throw new AppError('Este impedimento já foi liberado.',409);
   const still=await db().tx(async tx=>{
    const t=now();
+   // Ordem de travas: equipamento → registro → impedimento (a mesma de finish, anulação e corretiva com fim); serializa as liberações do equipamento.
+   await tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',imp.equipment_id);
    const changed=await tx.run('UPDATE equipment_impediments SET released_at=?,released_by=?,released_by_name=?,release_reason=?,release_evidence=? WHERE id=? AND released_at IS NULL',t,a.id,a.name,reason,evidence,imp.id);
    if(!changed)throw new AppError('Este impedimento já foi liberado.',409);
    // O equipamento volta a operar: a parada da corretiva ligada ao impedimento termina aqui, mesmo aberta.

@@ -344,7 +344,7 @@ async function createCorrective(a:Actor,b:Row){
  try{
   return await db().tx(async tx=>{
    const rid=id(),t=now();
-   if(downtimeEnd)await lockEquipment(tx,equipment.id);
+   if(endedAt)await lockEquipment(tx,equipment.id);// concluída: congela horas e libera impedimentos (equipamento → registro → impedimento)
    const impediment=stopped&&!endedAt?await stopEquipment(tx,a,equipment.id,`Em manutenção corretiva${failure?': '+failure.slice(0,200):''}`,rid):null;
    const loss=downtimeEnd?await frozenLoss(tx,equipment.id,{id:rid,start:downtimeStart!,end:downtimeEnd}):null;
    await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,ended_at,responsible_id,responsible_name,team_ids,reading,reading_kind,items,notes,failure,stopped,impediment_id,late,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name,
@@ -387,6 +387,11 @@ async function releaseOthers(tx:Executor,a:Actor,equipmentId:string,b:Row,record
  return n;
 }
 
+/** Trava o equipamento do registro antes de travar o registro (o equipamento do registro não muda). Registro inexistente: nada a travar, lockRecord dá o 404. */
+async function lockEquipmentOf(tx:Executor,recordId:string){
+ const r=await tx.first<{equipment_id:string}>('SELECT equipment_id FROM maintenance_records WHERE id=?',recordId);
+ if(r)await lockEquipment(tx,r.equipment_id);
+}
 async function lockRecord(tx:Executor,recordId:string){
  const r=await tx.first('SELECT r.*,p.method,p.name plan_name,e.tag FROM maintenance_records r LEFT JOIN maintenance_plans p ON p.id=r.plan_id JOIN equipment e ON e.id=r.equipment_id WHERE r.id=? FOR UPDATE OF r',recordId);
  if(!r)throw new AppError('Registro de manutenção não encontrado.',404);
@@ -417,7 +422,9 @@ async function updateRecord(a:Actor,b:Row){
 async function addNote(a:Actor,b:Row){
  const note=required(b.text,'Apontamento',2000);
  return db().tx(async tx=>{
-  const r=await lockRecord(tx,idOf(b.id,'Registro'));
+  const recordId=idOf(b.id,'Registro');
+  await lockEquipmentOf(tx,recordId);
+  const r=await lockRecord(tx,recordId);
   if(r.status==='anulada')throw new AppError('Registro anulado.',409);
   const nid=id();
   await tx.run('INSERT INTO maintenance_notes(id,record_id,text,noted_at,author_id,author_name) VALUES(?,?,?,?,?,?)',nid,r.id,note,now(),a.id,a.name);
@@ -432,9 +439,8 @@ async function finish(a:Actor,b:Row){
  const parts=b.partsCost===undefined?undefined:costOf(b.partsCost,PARTS),labor=b.laborCost===undefined?undefined:costOf(b.laborCost,LABOR);
  try{
   return await db().tx(async tx=>{
-   // Corretiva parada congela as horas: trava o equipamento antes do registro (mesma ordem do registro já concluído).
-   const freezing=await tx.first("SELECT equipment_id FROM maintenance_records WHERE id=? AND kind='corretiva' AND stopped=1 AND downtime_start IS NOT NULL",recordId);
-   if(freezing)await lockEquipment(tx,freezing.equipment_id);
+   // Ordem de travas: equipamento → registro → impedimento. O equipamento serializa as horas congeladas e as liberações (e o aviso de liberado).
+   await lockEquipmentOf(tx,recordId);
    const r=await lockRecord(tx,recordId);
    if(r.status==='concluida')return {ok:true,repeated:true};
    if(r.status!=='em_andamento')throw new AppError('Este registro foi anulado.',409);
@@ -495,7 +501,9 @@ async function voidRecord(a:Actor,b:Row){
  if(!isManager(a))throw new AppError('Somente o gestor anula registros de manutenção.',403);
  const reason=required(b.reason,'Motivo da anulação',500);
  return db().tx(async tx=>{
-  const r=await lockRecord(tx,idOf(b.id,'Registro'));
+  const recordId=idOf(b.id,'Registro');
+  await lockEquipmentOf(tx,recordId);
+  const r=await lockRecord(tx,recordId);
   if(r.status==='anulada')return {ok:true,repeated:true};
   await tx.run("UPDATE maintenance_records SET status='anulada',voided_at=?,voided_by=?,voided_by_name=?,void_reason=? WHERE id=?",now(),a.id,a.name,reason,r.id);
   if(r.impediment_id)await release(tx,a,r.impediment_id,'Registro de manutenção anulado: '+reason,`Registro de manutenção ${r.id.slice(0,8)}`);
