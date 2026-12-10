@@ -1,8 +1,9 @@
 // Portal do cliente · API v1: leituras e ações do usuário do portal.
 // A org vem sempre da sessão (s.user.org_id), nunca do corpo ou da URL; recurso de outra org responde 404.
 import {after} from 'next/server';
-import {db,env,type Row} from './db';
-import {AppError} from './domain';
+import {db,env,type Row,type Executor} from './db';
+import {AppError,required} from './domain';
+import {defaultBar} from './registry';
 import {changePortalPassword,type PortalSession} from './portal-auth';
 import {listVessels} from './vessels';
 import {listServices} from './portal-services';
@@ -21,6 +22,33 @@ const INVALID='Dados inválidos.';
 export function trustedOrigin():string|null{
  const app=(env().APP_URL||'').trim();
  return app?app.replace(/\/+$/,''):null;
+}
+
+/** Base dos links de senha: só APP_URL. Sem ela, nada é gerado (nem o usuário). */
+export function linkBase():string{
+ const base=trustedOrigin();
+ if(!base)throw new AppError('Endereço do portal não configurado no servidor (APP_URL). Fale com o suporte.',503);
+ return base;
+}
+export const linkOf=(base:string,purpose:'convite'|'senha',token:string)=>`${base}/portal/${purpose}/${token}`;
+
+/** Empresa nova vinda do Comercial: nome (até 120), sigla (até 12, maiúsculas) e cor opcional da etiqueta. */
+const ACRONYM_RE=/^[A-Z0-9][A-Z0-9 ._-]{0,11}$/,COLOR_RE=/^#[0-9A-F]{6}$/,DEFAULT_COLOR='#1F6F8B';
+export type NewOrg={name:string;acronym:string;color:string};
+export function newOrgFields(v:unknown):NewOrg{
+ if(!v||typeof v!=='object'||Array.isArray(v))throw new AppError('Informe o nome e a sigla da empresa.');
+ const o=v as Row,name=required(o.name,'Nome da empresa',120).replace(/\s+/g,' ');
+ const acronym=required(o.acronym,'Sigla',12).toUpperCase();
+ if(!ACRONYM_RE.test(acronym))throw new AppError('Sigla deve ter até 12 letras ou números.');
+ const color=o.color==null||o.color===''?DEFAULT_COLOR:(typeof o.color==='string'?o.color:'').trim().toUpperCase();
+ if(!COLOR_RE.test(color))throw new AppError('Cor inválida. Use o formato #RRGGBB.');
+ return {name,acronym,color};
+}
+/** Insere a empresa como Cliente ativa (nome e sigla únicos: 409 com a orientação). Quem chama abre o portal e audita. */
+export async function insertClientOrg(tx:Executor,org:NewOrg,orgId:string,t:string){
+ if(await tx.first('SELECT 1 FROM requester_orgs WHERE lower(name)=lower(?)',org.name))throw new AppError('Já existe uma empresa com este nome. Escolha-a em “Empresa de Solicitantes”.',409);
+ if(await tx.first('SELECT 1 FROM requester_orgs WHERE acronym=?',org.acronym))throw new AppError('Já existe uma empresa com esta sigla. Use outra.',409);
+ await tx.run("INSERT INTO requester_orgs(id,name,acronym,category,color,active,created_at,updated_at,bar) VALUES(?,?,?,'cliente',?,1,?,?,?)",orgId,org.name,org.acronym,org.color,t,t,defaultBar(org.name,org.acronym));
 }
 
 /** Depois da resposta (after() do Next). Fora de uma requisição do Next (testes), roda na hora.
@@ -79,7 +107,7 @@ export const PORTAL_GET:Readonly<Record<string,Get>>=reads;
 export const PORTAL_POST:Readonly<Record<string,Post>>=actions;
 /** Rotas sem sessão (tratadas na própria rota: cookie, limite por endereço). */
 export const PUBLIC_GET=['invite'] as const;
-export const PUBLIC_POST=['auth/login','auth/logout','auth/password/forgot','auth/invite/accept'] as const;
+export const PUBLIC_POST=['auth/login','auth/logout','auth/password/forgot','auth/invite/accept','signup'] as const;
 /** Tudo o que a rota atende. Qualquer outro caminho responde 404 antes de qualquer outra coisa. */
 export const PORTAL_ROUTES:{GET:readonly string[];POST:readonly string[]}={
  GET:[...PUBLIC_GET,...Object.keys(reads)],

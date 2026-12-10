@@ -15,7 +15,7 @@ import type {Member} from '../lib/permissions';
 // Isolamento: acesso a dado de outro cliente devolve 404, nunca 403 e nunca o dado.
 // Toda rota nova do portal obriga a atualizar as listas abaixo e, com isso, a pensar no isolamento dela.
 const GET_ROUTES=['availability','bookings','invite','me','services','vessels'];
-const POST_ROUTES=['account/password','auth/invite/accept','auth/login','auth/logout','auth/password/forgot','bookings/answer','bookings/submit'];
+const POST_ROUTES=['account/password','auth/invite/accept','auth/login','auth/logout','auth/password/forgot','bookings/answer','bookings/submit','signup'];
 
 let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database,actor:Member,serviceId:string;
 before(async()=>{

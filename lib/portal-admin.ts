@@ -12,8 +12,9 @@ import {saveService,listServices} from './portal-services';
 import {listEquipmentPrices,saveEquipmentPrices,setClientClass,saveClientPrice,removeClientPrice} from './commercial-prices';
 import {proposeBooking,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
 import {cancelOrder} from './cancel';
-import {afterResponse,trustedOrigin} from './portal';
-import {audit,defaultBar} from './registry';
+import {afterResponse,linkBase,linkOf,newOrgFields,insertClientOrg} from './portal';
+import {pendingSignups,listSignups,signupDetail,approveSignup,refuseSignup,reopenSignup,sendApprovalMail,sendRefusalMail} from './portal-signup';
+import {audit} from './registry';
 import {saoPauloDate} from './sp-date';
 
 type Get=(url:URL,member:Member)=>Promise<unknown>;
@@ -33,25 +34,6 @@ function pricesOf(v:unknown){
  return {spotCents:o.spotCents,recorrenteCents:o.recorrenteCents,fixoCents:o.fixoCents};
 }
 const DAY_RE=/^\d{4}-\d{2}-\d{2}$/;
-
-/** Empresa nova vinda do Comercial: nome (até 120), sigla (até 12, maiúsculas) e cor opcional da etiqueta. */
-const ACRONYM_RE=/^[A-Z0-9][A-Z0-9 ._-]{0,11}$/,COLOR_RE=/^#[0-9A-F]{6}$/,DEFAULT_COLOR='#1F6F8B';
-function newOrgFields(v:unknown){
- if(!v||typeof v!=='object'||Array.isArray(v))throw new AppError('Informe o nome e a sigla da empresa.');
- const o=v as Row,name=required(o.name,'Nome da empresa',120).replace(/\s+/g,' ');
- const acronym=required(o.acronym,'Sigla',12).toUpperCase();
- if(!ACRONYM_RE.test(acronym))throw new AppError('Sigla deve ter até 12 letras ou números.');
- const color=o.color==null||o.color===''?DEFAULT_COLOR:str(o.color).trim().toUpperCase();
- if(!COLOR_RE.test(color))throw new AppError('Cor inválida. Use o formato #RRGGBB.');
- return {name,acronym,color};
-}
-/** Base dos links de senha: só APP_URL. Sem ela, nada é gerado (nem o usuário). */
-function linkBase(){
- const base=trustedOrigin();
- if(!base)throw new AppError('Endereço do portal não configurado no servidor (APP_URL). Fale com o suporte.',503);
- return base;
-}
-const linkOf=(base:string,purpose:'convite'|'senha',token:string)=>`${base}/portal/${purpose}/${token}`;
 
 async function loadUser(ex:Executor,userId:string){
  const u=await ex.first('SELECT u.id,u.org_id,u.active,(u.password_hash IS NOT NULL) has_password,c.active client_active FROM portal_users u JOIN portal_clients c ON c.org_id=u.org_id WHERE u.id=?',userId);
@@ -141,7 +123,16 @@ const reads:Record<string,Get>={
   const b=await bookingDetail(db(),param(url,'id','Pedido'));
   return freeBerths(db(),b.starts_at,b.ends_at);
  },
- 'commercial/counts':()=>bookingCounts(db()),
+ async 'commercial/counts'(){
+  const [b,signups]=await Promise.all([bookingCounts(db()),pendingSignups(db())]);
+  return {...b,signups};
+ },
+ 'commercial/signups':url=>{
+  const status=url.searchParams.get('status')||'em_analise';
+  if(status!=='em_analise'&&status!=='recusado')throw new AppError('Situação inválida.');
+  return listSignups(db(),status);
+ },
+ 'commercial/signup':url=>signupDetail(db(),param(url,'id','Cadastro')),
 };
 
 const actions:Record<string,Post>={
@@ -154,9 +145,7 @@ const actions:Record<string,Post>={
   return db().tx(async tx=>{
    const t=new Date().toISOString();
    if(org){
-    if(await tx.first('SELECT 1 FROM requester_orgs WHERE lower(name)=lower(?)',org.name))throw new AppError('Já existe uma empresa com este nome. Escolha-a em “Empresa de Solicitantes”.',409);
-    if(await tx.first('SELECT 1 FROM requester_orgs WHERE acronym=?',org.acronym))throw new AppError('Já existe uma empresa com esta sigla. Use outra.',409);
-    await tx.run("INSERT INTO requester_orgs(id,name,acronym,category,color,active,created_at,updated_at,bar) VALUES(?,?,?,'cliente',?,1,?,?,?)",orgId,org.name,org.acronym,org.color,t,t,defaultBar(org.name,org.acronym));
+    await insertClientOrg(tx,org,orgId,t);
    }else{
     if(!await tx.first("SELECT 1 FROM requester_orgs WHERE id=? AND category='cliente' AND active=1",orgId))throw new AppError('Escolha uma empresa cliente ativa.');
     if(await tx.first('SELECT 1 FROM portal_clients WHERE org_id=?',orgId))throw new AppError('Este cliente já tem portal.',409);
@@ -178,6 +167,7 @@ const actions:Record<string,Post>={
    if(!c)throw new AppError(NOT_FOUND,404);
    if(!c.active)throw new AppError('Reative o cliente antes de criar usuários.',409);
    if(await tx.first('SELECT 1 FROM portal_users WHERE lower(email)=?',mail))throw new AppError('Este e-mail já tem acesso ao portal.',409);
+   if(await tx.first("SELECT 1 FROM portal_signups WHERE email=? AND status='em_analise'",mail))throw new AppError('Este e-mail tem um cadastro em análise. Analise-o na aba Cadastros.',409);
    const id=crypto.randomUUID();
    await tx.run('INSERT INTO portal_users(id,org_id,name,email,created_at,created_by) VALUES(?,?,?,?,?,?)',id,orgId,name,mail,new Date().toISOString(),m.id);
    return {userId:id,link:linkOf(base,'convite',await createInvite(tx,id,'convite',m.id))};
@@ -213,6 +203,18 @@ const actions:Record<string,Post>={
  'commercial/client-prices/save':(b,m)=>saveClientPrice(db(),m,{orgId:b.orgId,kind:b.kind as 'servico'|'equipamento',itemId:b.itemId,hourlyCents:b.hourlyCents}),
  'commercial/client-prices/remove':(b,m)=>removeClientPrice(db(),m,{id:b.id}),
  'commercial/equipment-prices/save':(b,m)=>saveEquipmentPrices(db(),m,{id:b.id,updatedAt:b.updatedAt,prices:pricesOf(b.prices)}),
+ // Aprovar e recusar avisam a pessoa por e-mail depois da resposta (só com o e-mail ligado); o link também volta ao Comercial.
+ async 'commercial/signups/approve'(b,m){
+  const {mail,...rest}=await approveSignup(db(),m,{id:b.id,version:b.version,mode:b.mode as 'nova'|'vincular'|undefined,orgId:b.orgId,newOrg:b.newOrg,clientClass:b.clientClass});
+  if(portalMailer().available())await afterResponse(()=>sendApprovalMail(mail),'portal: falha ao enviar o e-mail de cadastro aprovado');
+  return rest;
+ },
+ async 'commercial/signups/refuse'(b,m){
+  const {mail,...rest}=await refuseSignup(db(),m,{id:b.id,version:b.version,reason:b.reason});
+  if(portalMailer().available())await afterResponse(()=>sendRefusalMail(mail),'portal: falha ao enviar o e-mail de cadastro recusado');
+  return rest;
+ },
+ 'commercial/signups/reopen':(b,m)=>reopenSignup(db(),m,{id:b.id,version:b.version}),
  'commercial/bookings/propose':(b,m)=>withMail('proposta',proposeBooking(db(),m,{id:b.id,proposedCents:b.proposedCents,proposalText:b.proposalText,internalNote:b.internalNote,version:b.version})),
  'commercial/bookings/refuse':(b,m)=>withMail('recusado',refuseBooking(db(),m,{id:b.id,reason:b.reason,version:b.version})),
  'commercial/bookings/confirm':(b,m)=>withMail('confirmado',confirmBooking(db(),m,{id:b.id,berthId:b.berthId,version:b.version})),

@@ -2,6 +2,8 @@
 // da própria requisição e da resposta. O token só vai no Set-Cookie, nunca no corpo. Todo POST passa por sameOrigin.
 import {createHash} from 'node:crypto';
 import {AppError} from '@/lib/domain';
+import {db} from '@/lib/db';
+import {submitSignup} from '@/lib/portal-signup';
 import {json,error} from '@/lib/api-error';
 import {boundedJSON,sameOrigin,rateLimit,clientKey,ipOf} from '@/lib/security';
 import {portalMailer} from '@/lib/portal-mail';
@@ -38,8 +40,9 @@ async function publicPost(req:Request,path:string){
   await portalLogout(tokenOf(req),ipOf(req));
   return withCookie(req,json({ok:true}),'',0);
  }
- await rateLimit(clientKey(req),'portal_login');
+ await rateLimit(clientKey(req),path==='signup'?'portal_signup':'portal_login');
  const body=await boundedJSON(req),ip=ipOf(req);
+ if(path==='signup')return json(await submitSignup(db(),body));
  if(path==='auth/login'){
   const {token}=await portalLogin(body.email,body.password,ip);
   return withCookie(req,json({ok:true}),token,PORTAL_MAX_MS/1000);
