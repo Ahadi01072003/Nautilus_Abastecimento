@@ -35,7 +35,7 @@ test('targetFor: abastecimento segue quem agenda e quem registra',()=>{
 });
 
 test('catálogo: rótulos, módulos e ordem da tabela 7.1',()=>{
- assert.deepEqual(ALERT_ORDER.map(t=>ALERT_TYPES[t].label),['NC crítica','Corretiva aberta','Equipamento liberado','Preventiva atrasada','OS lançada','OS cancelada','Impacto que pausa a OS','Nova solicitação de abastecimento','Abastecimento agendado','Estoque mínimo']);
+ assert.deepEqual(ALERT_ORDER.map(t=>ALERT_TYPES[t].label),['NC crítica','Corretiva aberta','Equipamento liberado','Preventiva atrasada','OS lançada','OS cancelada','Impacto que pausa a OS','Nova solicitação de abastecimento','Abastecimento agendado','Estoque mínimo','Documento vencendo','Documento vencido']);
  assert.deepEqual(MODULE_LABEL,{manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento'});
  assert.equal(ALERT_TYPES.nc_critica.severity,'critico');
  assert.equal(ALERT_TYPES.equipamento_liberado.severity,'ok');

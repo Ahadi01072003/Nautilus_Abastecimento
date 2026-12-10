@@ -93,7 +93,7 @@ export default function Workspace({identity}:{identity:Identity}){
  // `osN` entra na chave de Apontamentos: abrir outra OS estando já ali (aviso do sino) remonta a tela, que lê `?os=` ao montar.
  const openOrder=useCallback((id:string)=>{setView('op-os');setOsN(n=>n+1);setRegistroId(null);history.pushState(null,'','/?modulo=op-os&os='+encodeURIComponent(id));window.scrollTo({top:0})},[]);
  // Destino de um aviso (sino e pop-up): OS nos Apontamentos, corretiva aberta no registro, senão a tela.
- const openLink=useCallback((l:AlertLink)=>{if(l.os){openOrder(l.os);return}if(l.registro){setView('man-corretivas');setRegistroId(l.registro);setRegistroN(n=>n+1);history.pushState(null,'','/?modulo=man-corretivas&registro='+encodeURIComponent(l.registro));window.scrollTo({top:0});return}
+ const openLink=useCallback((l:AlertLink)=>{if(l.os){openOrder(l.os);return}if(l.filtro){setView('man-documentos');history.pushState(null,'','/?modulo=man-documentos&situacao='+encodeURIComponent(l.filtro));window.scrollTo({top:0});return}if(l.registro){setView('man-corretivas');setRegistroId(l.registro);setRegistroN(n=>n+1);history.pushState(null,'','/?modulo=man-corretivas&registro='+encodeURIComponent(l.registro));window.scrollTo({top:0});return}
   // Já na tela de destino: recarrega a lista (o item novo aparece na hora, sem esperar o ciclo de 45 s).
   if(l.view===view){void refresh();setRegistryTick(t=>t+1);window.scrollTo({top:0});return}
   navigate(l.view)},[openOrder,navigate,view,refresh]);

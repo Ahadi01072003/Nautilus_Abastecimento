@@ -1,14 +1,14 @@
-// Notificações: catálogo dos 10 tipos (rótulo, módulo, gravidade), padrão por perfil e regra de quem recebe e para
+// Notificações: catálogo dos 12 tipos (rótulo, módulo, gravidade), padrão por perfil e regra de quem recebe e para
 // onde o aviso leva. Sem dependências de servidor (usa só as regras puras de `access.ts`): usado nas telas e no servidor.
 import {AppError} from './domain';
 import {canPlan,canRecord,canSeeOrders,effectiveCaps,has,isManager,modules,type Member,type Profile} from './access';
 
-export type AlertType='nc_critica'|'corretiva_aberta'|'equipamento_liberado'|'preventiva_atrasada'|'os_lancada'|'os_cancelada'|'os_impacto'|'abast_solicitacao'|'abast_agendado'|'estoque_minimo';
+export type AlertType='nc_critica'|'corretiva_aberta'|'equipamento_liberado'|'preventiva_atrasada'|'os_lancada'|'os_cancelada'|'os_impacto'|'abast_solicitacao'|'abast_agendado'|'estoque_minimo'|'doc_vencendo'|'doc_vencido';
 export type AlertSeverity='critico'|'atencao'|'info'|'ok';
 export type AlertModule='manutencao'|'os'|'abastecimento';
 /** Ids de que o link precisa e ids do item cuja situação define a causa do aviso (a checagem de causa aberta usa `occurrence`, `appointment` e `request`). */
-export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string;occurrence?:string;appointment?:string;request?:string};
-export type AlertLink={view:string;os?:string;registro?:string};
+export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string;occurrence?:string;appointment?:string;request?:string;filtro?:'vencendo'|'vencido'};
+export type AlertLink={view:string;os?:string;registro?:string;filtro?:string};
 
 /** `repeats`: o aviso volta de hora em hora até a causa ser resolvida, só para quem resolve (`canResolve`, desenho 7.9). */
 export const ALERT_TYPES:Record<AlertType,{label:string;module:AlertModule;severity:AlertSeverity;repeats:boolean}>={
@@ -21,18 +21,20 @@ export const ALERT_TYPES:Record<AlertType,{label:string;module:AlertModule;sever
  os_impacto:{label:'Impacto que pausa a OS',module:'os',severity:'critico',repeats:true},
  abast_solicitacao:{label:'Nova solicitação de abastecimento',module:'abastecimento',severity:'info',repeats:true},
  abast_agendado:{label:'Abastecimento agendado',module:'abastecimento',severity:'info',repeats:false},
- estoque_minimo:{label:'Estoque mínimo',module:'abastecimento',severity:'atencao',repeats:true}
+ estoque_minimo:{label:'Estoque mínimo',module:'abastecimento',severity:'atencao',repeats:true},
+ doc_vencendo:{label:'Documento vencendo',module:'manutencao',severity:'atencao',repeats:false},
+ doc_vencido:{label:'Documento vencido',module:'manutencao',severity:'critico',repeats:false}
 };
 /** Ordem da tabela de tipos (desenho 7.1): é a ordem da tela e das listas gravadas. */
-export const ALERT_ORDER:AlertType[]=['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','os_lancada','os_cancelada','os_impacto','abast_solicitacao','abast_agendado','estoque_minimo'];
+export const ALERT_ORDER:AlertType[]=['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','os_lancada','os_cancelada','os_impacto','abast_solicitacao','abast_agendado','estoque_minimo','doc_vencendo','doc_vencido'];
 export const MODULE_LABEL:Record<AlertModule,string>={manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento'};
 
 /** Padrão por perfil (desenho 7.2). As sementes de `0041_notificacoes.sql` são iguais; o teste da migração confere. */
 export const DEFAULT_PROFILE_TYPES:Record<Profile,AlertType[]>={
- manager:['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','os_cancelada','os_impacto','abast_solicitacao','estoque_minimo'],
+ manager:['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','os_cancelada','os_impacto','abast_solicitacao','estoque_minimo','doc_vencendo','doc_vencido'],
  planner:['nc_critica','equipamento_liberado','os_cancelada','os_impacto','abast_solicitacao'],
  operator:['nc_critica','equipamento_liberado','os_lancada','os_cancelada'],
- maintainer:['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada'],
+ maintainer:['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','doc_vencendo','doc_vencido'],
  fueler:['abast_agendado'],
  almoxarife:[]
 };
@@ -55,11 +57,13 @@ export function targetFor(type:AlertType,a:Member,refs:AlertRefs):AlertLink|null
   case 'abast_solicitacao':if(!canPlan(a))return null;view=first('solicitacoes');break;
   case 'abast_agendado':if(!canRecord(a))return null;view=first('solicitacoes');break;
   case 'estoque_minimo':if(!isManager(a))return null;view=first('alertas');break;
+  case 'doc_vencendo':case 'doc_vencido':if(!has(a,'manutencao'))return null;view=first('man-documentos');break;
  }
  if(!view)return null;
  const link:AlertLink={view};
  if(view==='man-corretivas'&&refs.registro)link.registro=refs.registro;
  if(view==='op-os'&&refs.os)link.os=refs.os;
+ if(view==='man-documentos'&&refs.filtro)link.filtro=refs.filtro;
  return link;
 }
 
