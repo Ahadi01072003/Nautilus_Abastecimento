@@ -7,8 +7,8 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Skeleton} from '@/components/ui/skeleton';
 import {load} from './kit';
-import {MacroArt,Ring,Bars,useReducedMotion,type BarItem} from './kpi-visuals';
-import {Count,Var,JornadaDialog,Ranking,AllTable,NcList,NowList,rowsOf,reading,mttrRaw,failuresText,int,pct1,money,reais,hoursText,plural,dmy,hh,macroName,type Data,type Rank,type Sort,type SortKey} from './maintenance-kpis-parts';
+import {MacroArt,OceanPactMark,Ring,Bars,useReducedMotion,type BarItem} from './kpi-visuals';
+import {Count,Var,toneOf,JornadaDialog,Ranking,AllTable,NcList,NowList,rowsOf,reading,mttrRaw,failuresText,int,pct1,money,reais,hoursText,plural,dmy,hh,macroName,type Data,type Rank,type Sort,type SortKey} from './maintenance-kpis-parts';
 import {EquipmentKpis} from './maintenance-kpis-equipment';
 import {MACRO_TYPES,MACRO_LABEL,fmtHours,type MacroType} from '@/lib/maintenance-macro';
 import {ncTop} from '@/lib/maintenance-kpis-nc';
@@ -65,7 +65,8 @@ export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onG
   let heavy='';if(peak>=0)for(const [id,c] of by[peak])if(!heavy||c>(by[peak].get(heavy)??0))heavy=id;
   const topValue=[...rows].sort((a,b)=>b.cents-a.cents)[0];
   return {present,hasOther,list,ids,curT,prevT,k,kp,cmp,small,rows,cents,peak,heavyTag:heavy?tagOf.get(heavy)??'':'',tagOf,nc:ncTop(data.ncs,list),
-   now:data.now.filter(n=>ids.has(n.equipmentId)),art:topValue&&topValue.cents>0?topValue.macro:s.macro!=='todos'&&s.macro!=='outros'?s.macro:null};
+   now:data.now.filter(n=>ids.has(n.equipmentId)),art:topValue&&topValue.cents>0?topValue.macro:s.macro!=='todos'&&s.macro!=='outros'?s.macro:null,
+   logo:s.macro==='todos'};
  },[data,s.macro]);
 
  const open=(id:string)=>patch({equipmentId:id});
@@ -78,6 +79,7 @@ export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onG
  const mtbf=reading(curT,small);
  const util=k.utilization,noOp=util!=null&&curT.validOpH===0,issue=s.days==null?rangeIssue(draft.from,draft.to):'';
  const total=curT.partsCents+curT.laborCents+curT.lostCents,seg=(c:number)=>total>0?c/total*100:0;
+ const valueVar=cmp?variation(k.valueCents,kp.valueCents,'down'):null;
  const bars:BarItem[]=data.buckets.labels.map((label,i)=>({label,value:v.cents[i],highlight:i===v.peak,top:money(v.cents[i],true)}));
  const unitText={dia:'por dia',semana:'por semana',mes:'por mês'}[data.buckets.unit];
  const peakWhere=data.buckets.unit==='semana'?`na semana de ${data.buckets.labels[v.peak]}`:`em ${data.buckets.labels[v.peak]}`;
@@ -112,9 +114,9 @@ export default function MaintenanceKpis({refreshKey,onGo}:{refreshKey:number,onG
   <section className="kpi-grid" aria-label="Indicadores principais">
    <article className="kpi-card is-dark" style={{['--i' as string]:0}}>
     <div className="kpi-head"><h3 className="kpi-title">Valor das corretivas</h3><span className="kpi-eyebrow">{s.macro==='todos'?'Frota toda':macroName(s.macro==='outros'?null:s.macro)}</span></div>
-    <div className="kpi-art"><MacroArt macro={v.art} size={168} ink="var(--on-abyss)" body="var(--abyss-3)" accent="var(--orange)"/></div>
+    <div className="kpi-art">{v.logo?<OceanPactMark size={168} ink="var(--on-abyss)"/>:<MacroArt macro={v.art} size={168} ink="var(--on-abyss)" body="var(--abyss-3)" accent="var(--orange)"/>}</div>
     <div className="kpi-num"><Count v={k.valueCents} k={runKey} fmt={x=>reais(x)}/></div>
-    <p className="kpi-sub">{cmp?<><Var v={variation(k.valueCents,kp.valueCents,'down')}/> {variation(k.valueCents,kp.valueCents,'down')?'em relação aos':'sem base nos'} {int(p.days)} dias anteriores</>:'sem dado para comparar'}</p>
+    <p className="kpi-sub">{cmp?<><Var v={valueVar}/> <span className={toneOf(valueVar)}>{valueVar?'em relação aos':'sem base nos'} {int(p.days)} dias anteriores</span></>:'sem dado para comparar'}</p>
     <div className="kpi-split" aria-hidden="true"><span style={{width:`${seg(curT.partsCents)}%`,background:'var(--signal)'}}/><span style={{width:`${seg(curT.laborCents)}%`,background:'var(--orange)'}}/><span style={{width:`${seg(curT.lostCents)}%`,background:'var(--live)'}}/></div>
     <dl className="kpi-dl">
      <dt><i style={{background:'var(--signal)'}}/>Peças</dt><dd>{reais(curT.partsCents)}</dd>
