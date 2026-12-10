@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS alert_receipts (
   PRIMARY KEY (alert_id, member_id)
 );
 CREATE INDEX IF NOT EXISTS alert_receipts_member_idx ON alert_receipts (member_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS alert_receipts_unread_idx ON alert_receipts (member_id) WHERE read_at IS NULL;
 
 -- Rotina diária: o dia (São Paulo) em que já rodou, e as preventivas (plano + ciclo) que já avisou.
 CREATE TABLE IF NOT EXISTS alert_sweeps (
