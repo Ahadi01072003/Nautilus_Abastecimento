@@ -346,7 +346,12 @@ export async function operationMutate(path:string,b:Row,member:Member){
     await closeInterval(tx,r.id,ev,from);await openInterval(tx,r.id,'interrompido',ev,from);
     await tx.run("UPDATE os_steps SET status='pausada' WHERE id=?",r.id);
    }
-   if(pausesOs)await emitAlert(tx,{type:'os_impacto',dedupeKey:'os_impacto:'+oid,title:`${osNumber(wo.number)} pausada por impacto`,detail:`${await orderContext(tx,wo.id)} · ${category!.name}: ${description}`,refs:{os:wo.id,occurrence:oid},orgId:wo.org_id,actorId:a.id});
+   if(kind==='impacto'){
+    // Todo impacto apontado avisa; no que pausa, quem já recebe "OS pausada por impacto" fica só com ele (`skipIfGets`). O marcador vai antes da descrição, que o corte dos 240 caracteres pode encurtar.
+    const ctx=await orderContext(tx,wo.id),what=`${category?category.name+': ':''}${description}`;
+    if(pausesOs)await emitAlert(tx,{type:'os_impacto',dedupeKey:'os_impacto:'+oid,title:`${osNumber(wo.number)} pausada por impacto`,detail:`${ctx} · ${category!.name}: ${description}`,refs:{os:wo.id,occurrence:oid},orgId:wo.org_id,actorId:a.id});
+    await emitAlert(tx,{type:'os_impacto_apontado',dedupeKey:'os_impacto_apontado:'+oid,title:`Impacto apontado na ${osNumber(wo.number)}`,detail:`${ctx} · ${pausesOs?'pausou a OS · ':impactEnd?'':'em aberto · '}${what}`,refs:{os:wo.id,occurrence:oid},orgId:wo.org_id,actorId:a.id,skipIfGets:pausesOs?'os_impacto':undefined});
+   }
    await audit(tx,a,`Operação: ${kind==='bloqueio'?'bloqueio registrado':pausesOs?'impacto que pausa a OS registrado':kind==='impacto'?'impacto registrado':'ocorrência registrada'}`,wo.id,{number:wo.number,step:s.step_key,occurrence:oid,late:!!late,...(kind==='impacto'?{impactEnd}:{}),...(pausesOs?{paused:running.map(r=>r.step_key)}:{})});
    return {ok:true,id:oid,message:blocking?`${label} bloqueada. O tempo efetivo parou; o prazo continua correndo.`:pausesOs?(running.length?`OS pausada por impacto: ${running.length} etapa(s) pausada(s).`:'Impacto registrado. A OS continua pausada.'):kind==='impacto'&&!impactEnd?'Impacto registrado em aberto. Registre a solução quando ele terminar.':'Apontamento registrado.'};
   }
