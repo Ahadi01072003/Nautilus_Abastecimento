@@ -48,7 +48,7 @@ body:has(.portal){background:#EEF2F6}
 .ps-who-text{text-align:right;line-height:1.25}
 .ps-who-text b{display:block;font-weight:600;font-size:.9375rem}
 .ps-who-text span{font-size:.8125rem;color:var(--p-on-navy-2)}
-.ps-out{background:transparent;color:var(--p-on-navy);border:1px solid var(--p-on-navy-2);border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;font-size:.875rem;cursor:pointer}
+.ps-out{background:transparent;color:var(--p-on-navy);border:1px solid var(--p-on-navy-2);border-radius:8px;padding:8px 14px;min-height:44px;font:inherit;font-weight:600;font-size:.875rem;cursor:pointer}
 .ps-out:hover{background:var(--p-navy-2)}
 .ps-out:disabled{opacity:.7;cursor:wait}
 

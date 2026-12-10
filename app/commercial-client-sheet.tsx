@@ -64,7 +64,7 @@ export function ClientSheetSections({detail,classOpen,onClassClose,onChanged}:{d
  return <>
   <Panel title="Preços especiais" subtitle={`Valor por hora só deste cliente. Sem preço especial, vale a tabela da classe ${CLASS_LABEL[cls]}.`}
    action={<Button className="primary-action" onClick={()=>void openPrice()}><Plus size={16}/> Preço especial</Button>}>
-   {prices.length?<div className="table-scroll cm-cards"><Table><TableHeader><TableRow><TableHead>Item</TableHead><TableHead>Tipo</TableHead><TableHead className="text-right">Valor da classe</TableHead><TableHead className="text-right">Especial</TableHead><TableHead/></TableRow></TableHeader><TableBody>
+   {prices.length?<div className="table-scroll cm-cards cm-cards-lg"><Table><TableHeader><TableRow><TableHead>Item</TableHead><TableHead>Tipo</TableHead><TableHead className="text-right">Valor da classe</TableHead><TableHead className="text-right">Especial</TableHead><TableHead/></TableRow></TableHeader><TableBody>
     {prices.map(p=><TableRow key={p.id}>
      <TableCell className="cm-wrap"><b>{p.item_name}</b></TableCell>
      <TableCell data-label="Tipo">{KIND_LABEL[p.kind]}</TableCell>

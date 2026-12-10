@@ -114,7 +114,7 @@ export default function CommercialClients({refreshKey,initialTab,onChanged}:{ref
 
    <Panel title="Usuários" subtitle="Cada usuário recebe um link para definir a senha. O portal não envia e-mail: entregue o link por um canal confiável."
     action={c.active?<Button className="primary-action" onClick={()=>open({kind:'user'})}><Plus size={16}/> Novo usuário</Button>:undefined}>
-    {detail!.users.length?<div className="table-scroll cm-cards"><Table><TableHeader><TableRow><TableHead>Nome</TableHead><TableHead>E-mail</TableHead><TableHead>Acesso</TableHead><TableHead>Último acesso</TableHead><TableHead/></TableRow></TableHeader><TableBody>
+    {detail!.users.length?<div className="table-scroll cm-cards cm-cards-lg"><Table><TableHeader><TableRow><TableHead>Nome</TableHead><TableHead>E-mail</TableHead><TableHead>Acesso</TableHead><TableHead>Último acesso</TableHead><TableHead/></TableRow></TableHeader><TableBody>
      {detail!.users.map((u:R)=><TableRow key={u.id}><TableCell><b>{u.name}</b></TableCell><TableCell className="cm-wrap" data-label="E-mail">{u.email}</TableCell>
       <TableCell data-label="Acesso">{!u.active?<Badge>Inativo</Badge>:isLocked(u)?<Badge tone="danger">Bloqueado 15 min</Badge>:u.has_password?<Badge tone="success">Ativo</Badge>:<Badge tone="warning">Senha não definida</Badge>}</TableCell>
       <TableCell data-label="Último acesso">{u.last_login_at?fmt(u.last_login_at):'—'}</TableCell>

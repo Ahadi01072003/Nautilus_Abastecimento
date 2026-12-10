@@ -58,7 +58,7 @@ export function SignupList({status,refreshKey,onAnalyze,onChanged}:{status:'em_a
  if(!rows)return <div className="loading-grid"><Skeleton className="h-64 rounded-xl"/></div>;
  const open=status==='em_analise';
  return <Panel title={open?'Cadastros em análise':'Cadastros recusados'} subtitle={open?'Pedidos feitos pelo próprio cliente no portal, dos mais antigos para os mais novos.':'Os mais recentes primeiro. Reabra a análise se a recusa foi um engano.'}>
-  {rows.length?<div className="table-scroll cm-cards"><Table><TableHeader><TableRow><TableHead>Empresa</TableHead><TableHead>{open?'Recebido em':'Recusado em'}</TableHead><TableHead>Tipo</TableHead><TableHead>Pessoa</TableHead>{!open&&<TableHead>Motivo</TableHead>}<TableHead/></TableRow></TableHeader><TableBody>
+  {rows.length?<div className="table-scroll cm-cards cm-cards-xl"><Table><TableHeader><TableRow><TableHead>Empresa</TableHead><TableHead>{open?'Recebido em':'Recusado em'}</TableHead><TableHead>Tipo</TableHead><TableHead>Pessoa</TableHead>{!open&&<TableHead>Motivo</TableHead>}<TableHead/></TableRow></TableHeader><TableBody>
    {rows.map(s=><TableRow key={s.id}>
     <TableCell className="cm-wrap"><b>{s.legal_name}</b><small className="cm-sub">{formatCnpj(s.cnpj)}{s.kind==='acesso'&&s.target_org_name?` · ${s.target_org_name}`:''}</small></TableCell>
     <TableCell data-label={open?'Recebido em':'Recusado em'}>{fmt(open?s.created_at:s.decided_at)}{!open&&<small className="cm-sub">{s.decided_by_name||'—'}</small>}</TableCell>
