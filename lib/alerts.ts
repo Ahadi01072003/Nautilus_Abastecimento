@@ -28,7 +28,7 @@ export async function orderContext(ex:Executor,workOrderId:string):Promise<strin
 }
 
 /** Grava o aviso e um recibo por destinatário. Devolve o id, ou `null` se a `dedupeKey` já existia.
- * Quem fez a ação não recebe o pop-up; mas, se o tipo repete e ele resolve a causa, ganha o recibo já lido e já "mostrado" (`shown_at` = `created_at`):
+ * Quem fez a ação não recebe o pop-up; mas, se o tipo repete e ele resolve a causa, ganha o recibo oculto (`hidden`), já lido e já "mostrado":
  * não aparece na hora, nem no sino, e volta como lembrete 1 h depois se a causa seguir aberta (7.9). */
 export async function emitAlert(tx:Executor,input:AlertInput):Promise<string|null>{
  // Ponto de salvamento: um erro do aviso (tabela ausente, trava, tempo limite) não pode abortar a transação da ação (anti-objetivo 4 do desenho).
@@ -48,7 +48,7 @@ async function insertAlert(tx:Executor,input:AlertInput):Promise<string|null>{
  const to=members.filter(m=>m.id!==input.actorId&&gets(m)).map(m=>m.id);
  if(to.length)await tx.run('INSERT INTO alert_receipts(alert_id,member_id,created_at) SELECT ?,unnest(?::text[]),?',id,to,at);
  const author=members.find(m=>m.id===input.actorId);
- if(author&&gets(author)&&canResolve(input.type,asMember(author)))await tx.run('INSERT INTO alert_receipts(alert_id,member_id,created_at,read_at,shown_at) VALUES(?,?,?,?,?)',id,author.id,at,at,at);
+ if(author&&gets(author)&&canResolve(input.type,asMember(author)))await tx.run('INSERT INTO alert_receipts(alert_id,member_id,created_at,read_at,shown_at,hidden) VALUES(?,?,?,?,?,true)',id,author.id,at,at,at);
  return id;
 }
 const asMember=(m:Row)=>({id:m.id,profile:m.profile,name:'',capabilities:effectiveCaps(m.profile,m.capabilities),org_scope:m.org_scope||[]}) as Member;
@@ -65,36 +65,44 @@ export async function equipmentReleased(tx:Executor,a:Member,equipmentId:string,
  await emitAlert(tx,{type:'equipamento_liberado',dedupeKey:'equipamento_liberado:'+impedimentId,title:`${e.tag} liberado`,detail:`Liberado por ${a.name}: ${reason}`,refs:{equipment:equipmentId,impediment:impedimentId},actorId:a.id});
 }
 
-/** O que a pessoa pode ver hoje no cadastro atual: tipo conhecido, organização no escopo e tela de destino aberta. */
-const seeable=(me:Member&{org_scope:string[]})=>(r:Row)=>r.type in ALERT_TYPES&&inScope(r.org_id,me)&&targetFor(r.type,me,{})!==null;
-/** Recibo do autor que resolve (ver `emitAlert`): fica fora do sino e da consulta até o primeiro lembrete (que muda `shown_at`). */
-const hidden=(r:Row)=>r.shown_at===r.created_at&&r.read_at===r.created_at;
-
-/** Avisos que a pessoa ainda pode ver hoje (acesso e escopo atuais), do mais novo ao mais antigo. Só colunas leves: texto e refs vêm depois, só da página (`build`). */
-async function visible(member:Member){
- const me=await loadAccess(member) as Member&{org_scope:string[]};
- const since=new Date(Date.now()-KEEP_DAYS*86400000).toISOString();
- const rows=await db().all<Row>('SELECT a.id,a.type,a.org_id,r.created_at,r.read_at,r.shown_at FROM alert_receipts r JOIN alerts a ON a.id=r.alert_id WHERE r.member_id=? AND r.created_at>=?',me.id,since);
- // Ordem em JS (mesma comparação do cursor), não na collation do banco. As refs só mudam o link, não a decisão de ver.
- return {me,rows:rows.sort((x,y)=>cursorOf(y)<cursorOf(x)?-1:1).filter(r=>seeable(me)(r)&&!hidden(r))};
+export type Access=Member&{org_scope:string[]};
+/** Tipos que a pessoa pode abrir hoje (cadastro atual): `targetFor` é a regra única de acesso, na emissão, na leitura e no cadastro. */
+const openTypes=(me:Access)=>ALERT_ORDER.filter(t=>targetFor(t,me,{})!==null);
+/** Condições 1, 3 e 4 do desenho 7.2, conferidas a cada consulta no SQL: recibo da pessoa (fora o oculto do autor, salvo `withHidden`), tipo que o acesso atual abre e escopo de organizações atual (a Gestão passa por cima). */
+function readable(me:Access,types:AlertType[],withHidden=false){
+ const scope=isManager(me)?[]:me.org_scope;
+ return {sql:(withHidden?'':'NOT r.hidden AND ')+'r.member_id=? AND a.type=ANY(?::text[]) AND (a.org_id IS NULL OR cardinality(?::text[])=0 OR a.org_id=ANY(?::text[]))',args:[me.id,types,scope,scope] as unknown[]};
 }
+const sinceIso=()=>new Date(Date.now()-KEEP_DAYS*86400000).toISOString();
+const FROM='FROM alert_receipts r JOIN alerts a ON a.id=r.alert_id WHERE ';
+// Ordem do cursor (`created_at|id`) no banco: bytes, como a comparação de texto do JavaScript, e não a collation do banco.
+const ORDER='ORDER BY r.created_at DESC, a.id COLLATE "C" DESC';
+const CURSOR='(r.created_at||\'|\'||a.id) COLLATE "C"';
+const COLS='a.id,a.type,a.org_id,a.severity,a.title,a.detail,a.refs,r.created_at,r.read_at,r.shown_at';
+/** Cadastro atual da pessoa (perfil, acessos e escopo); a rota lê uma vez por requisição e passa a `pollAlerts` e `dueReminders`. */
+export const alertAccess=async(member:Member)=>await loadAccess(member) as Access;
+const access=async(member:Member,me?:Access)=>me??await alertAccess(member);
 
 /** Candidatos a lembrete (7.9): recibos da pessoa de tipo que repete, aviso sem `resolved_at`, mostrado há 1 h ou mais (ou nunca), visíveis pela mesma regra do sino
  * e ainda com o tipo marcado (lista da pessoa ou padrão do perfil) e `canResolve`. Sem a guarda de 90 dias: aviso com causa aberta continua lembrando. */
-export async function reminderCandidates(member:Member,now:Date){
- const me=await loadAccess(member) as Member&{org_scope:string[]};
- const [mine,def]=await Promise.all([db().first<{alert_types:string[]|null}>('SELECT alert_types FROM members WHERE id=?',me.id),db().first<{types:string[]}>('SELECT types FROM alert_profile_defaults WHERE profile=?',me.profile)]);
- const marked=new Set(effectiveTypes(mine?.alert_types,def?.types||[]));
- const rows=await db().all<Row>('SELECT a.id,a.type,a.org_id,r.created_at,r.read_at,r.shown_at FROM alert_receipts r JOIN alerts a ON a.id=r.alert_id WHERE r.member_id=? AND a.resolved_at IS NULL AND a.type=ANY(?::text[]) AND (r.shown_at IS NULL OR r.shown_at<=?)',
-  me.id,REPEATING,new Date(now.getTime()-REMIND_MS).toISOString());
- return {me,rows:rows.filter(r=>marked.has(r.type)&&seeable(me)(r)&&canResolve(r.type,me))};
+export async function reminderCandidates(member:Member,now:Date,loaded?:Access){
+ const me=await access(member,loaded);
+ const mine=await db().first<{alert_types:string[]|null;types:string[]|null}>('SELECT m.alert_types,d.types FROM members m LEFT JOIN alert_profile_defaults d ON d.profile=m.profile WHERE m.id=?',me.id);
+ const marked=new Set(effectiveTypes(mine?.alert_types,mine?.types||[]));
+ const types=openTypes(me).filter(t=>marked.has(t)&&REPEATING.includes(t)&&canResolve(t,me));
+ const q=readable(me,types,true);// o recibo oculto do autor também volta como lembrete (e então deixa de ser oculto)
+ const rows=await db().all<Row>(`SELECT a.id,a.type,a.org_id,r.created_at,r.read_at,r.shown_at,r.hidden ${FROM}${q.sql} AND a.resolved_at IS NULL AND (r.shown_at IS NULL OR r.shown_at<=?)`,
+  ...q.args,new Date(now.getTime()-REMIND_MS).toISOString());
+ return {me,rows};
 }
 const cursorOf=(r:Row)=>r.created_at+'|'+r.id;
 
-/** Monta os itens da página (linhas leves); título, detalhe e refs vêm numa consulta só. NC crítica e equipamento liberado sem registro apontam a corretiva do impedimento (outra consulta). */
+/** Monta os itens da página; título, detalhe e refs vêm na própria linha, ou numa consulta só para as linhas leves. NC crítica e equipamento liberado sem registro apontam a corretiva do impedimento (outra consulta). */
 export async function build(me:Member,light:Row[]):Promise<AlertItem[]>{
  if(!light.length)return [];
- const full=new Map((await db().all<Row>('SELECT id,severity,title,detail,refs FROM alerts WHERE id=ANY(?::text[])',light.map(r=>r.id))).map(a=>[a.id,a]));
+ // Linhas da página já trazem o texto; só as dos lembretes (leves) buscam.
+ const need=light.filter(r=>r.title===undefined).map(r=>r.id);
+ const full=new Map((need.length?await db().all<Row>('SELECT id,severity,title,detail,refs FROM alerts WHERE id=ANY(?::text[])',need):[]).map(a=>[a.id,a]));
  const rows=light.map(r=>({...r,...full.get(r.id)}));
  const imps=[...new Set(rows.filter(r=>!r.refs?.registro&&r.refs?.impediment&&['nc_critica','equipamento_liberado'].includes(r.type)).map(r=>r.refs.impediment as string))];
  const byImp=new Map<string,string>();
@@ -107,27 +115,40 @@ export async function build(me:Member,light:Row[]):Promise<AlertItem[]>{
 }
 
 const OVERLAP_MS=60000;
+/** `more`: quantos avisos novos além dos 10 devolvidos (a tela fecha a fila com "e mais k no sino"). */
+export type PollFeed=AlertFeed&{more?:number};
 /**
  * Sem cursor (`null`): só o contador e o cursor do aviso mais novo (`''` se não há nenhum).
  * Com cursor (inclusive `''`, em que tudo o que existe é novo): os 10 avisos MAIS NOVOS com (created_at, id) acima do
- * cursor recuado 60 s, do mais antigo ao mais novo, e o cursor do mais novo devolvido (ou o mesmo, se nada vier).
+ * cursor recuado 60 s, do mais antigo ao mais novo, e o cursor do mais novo devolvido (ou o mesmo, se nada vier); `more` conta os que ficaram de fora.
  * A sobreposição de 60 s cobre transações que confirmam depois de outra mais nova; a tela descarta os ids já mostrados.
+ * `loaded`: o cadastro já lido nesta requisição (um `loadAccess` só por requisição).
  */
-export async function pollAlerts(member:Member,afterCursor:string|null):Promise<AlertFeed>{
- const {me,rows}=await visible(member),unread=rows.filter(r=>!r.read_at).length;
- if(afterCursor===null)return {unread,items:[],cursor:rows[0]?cursorOf(rows[0]):''};
+export async function pollAlerts(member:Member,afterCursor:string|null,loaded?:Access):Promise<PollFeed>{
+ const me=await access(member,loaded),q=readable(me,openTypes(me)),since=sinceIso();
+ if(afterCursor===null){
+  const r=(await db().first<{unread:number;cursor:string|null}>(`SELECT (count(*) FILTER (WHERE r.read_at IS NULL))::int unread, max(${CURSOR}) cursor ${FROM}${q.sql} AND r.created_at>=?`,...q.args,since))!;
+  return {unread:r.unread,items:[],cursor:r.cursor??''};
+ }
+ const unread=(await db().first<{n:number}>(`SELECT count(*)::int n ${FROM}${q.sql} AND r.created_at>=? AND r.read_at IS NULL`,...q.args,since))!.n;
  const ms=Date.parse(afterCursor.split('|')[0]),floor=Number.isNaN(ms)?afterCursor:new Date(ms-OVERLAP_MS).toISOString()+'|';
- const news=rows.filter(r=>cursorOf(r)>floor).slice(0,POLL_MAX).reverse();
+ const from=!Number.isNaN(ms)&&floor.slice(0,-1)>since?floor.slice(0,-1):since;
+ const rows=await db().all<Row>(`SELECT ${COLS},count(*) OVER ()::int total ${FROM}${q.sql} AND r.created_at>=? AND ${CURSOR}>? ${ORDER} LIMIT ${POLL_MAX}`,...q.args,from,floor);
+ const news=rows.reverse();
  const items=await build(me,news);
  // Os novos devolvidos contam como mostrados: o lembrete deles só vence 1 h depois (a sobreposição de 60 s não renova a hora).
  if(news.length)await db().run('UPDATE alert_receipts SET shown_at=? WHERE member_id=? AND shown_at IS NULL AND alert_id=ANY(?::text[])',new Date().toISOString(),me.id,news.map(r=>r.id));
- return {unread,items,cursor:news.length?cursorOf(news[news.length-1]):afterCursor};
+ const more=news.length?news[0].total-news.length:0;
+ return {unread,items,cursor:news.length?cursorOf(news[news.length-1]):afterCursor,...(more>0?{more}:{})};
 }
 /** Os 50 mais recentes, do mais novo ao mais antigo. */
 export async function listAlerts(member:Member):Promise<AlertFeed>{
- const {me,rows}=await visible(member);
- return {unread:rows.filter(r=>!r.read_at).length,items:await build(me,rows.slice(0,LIST_MAX)),cursor:rows[0]?cursorOf(rows[0]):''};
+ const me=await access(member),q=readable(me,openTypes(me));
+ const rows=await db().all<Row>(`SELECT ${COLS},(count(*) FILTER (WHERE r.read_at IS NULL) OVER ())::int unread ${FROM}${q.sql} AND r.created_at>=? ${ORDER} LIMIT ${LIST_MAX}`,...q.args,sinceIso());
+ if(!rows.length)return {unread:await unreadOf(me),items:[],cursor:''};
+ return {unread:rows[0].unread,items:await build(me,rows),cursor:cursorOf(rows[0])};
 }
+const unreadOf=async(me:Access)=>{const q=readable(me,openTypes(me));return (await db().first<{n:number}>(`SELECT count(*)::int n ${FROM}${q.sql} AND r.created_at>=? AND r.read_at IS NULL`,...q.args,sinceIso()))!.n;};
 /** Marca como lidos só os recibos da própria pessoa; ids de outras pessoas ou inexistentes são ignorados. */
 export async function markAlertsRead(member:Member,body:Row):Promise<{ok:true;unread:number}>{
  const now=new Date().toISOString();
@@ -137,5 +158,5 @@ export async function markAlertsRead(member:Member,body:Row):Promise<{ok:true;un
   if(!Array.isArray(ids)||ids.length>READ_MAX||!ids.every(i=>typeof i==='string'))throw new AppError('Lista de avisos inválida.');
   if(ids.length)await db().run('UPDATE alert_receipts SET read_at=? WHERE member_id=? AND read_at IS NULL AND alert_id=ANY(?::text[])',now,member.id,ids);
  }
- return {ok:true,unread:(await visible(member)).rows.filter(r=>!r.read_at).length};
+ return {ok:true,unread:await unreadOf(await access(member))};
 }

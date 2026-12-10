@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS alert_receipts (
   read_at text,
   -- Última vez que o pop-up foi mostrado à pessoa: o lembrete volta 1 h depois.
   shown_at text,
+  -- Recibo do autor que resolve a causa: nasce já lido, fora do sino e do pop-up, até o primeiro lembrete (que o torna visível).
+  hidden boolean NOT NULL DEFAULT false,
   PRIMARY KEY (alert_id, member_id)
 );
 CREATE INDEX IF NOT EXISTS alert_receipts_member_idx ON alert_receipts (member_id, created_at DESC);
@@ -60,6 +62,14 @@ CREATE TABLE IF NOT EXISTS alert_preventive_seen (
   created_at text NOT NULL,
   PRIMARY KEY (plan_id, cycle)
 );
+
+-- Defesa: um ambiente que tenha recebido uma versão anterior desta migração ganha as colunas sem erro.
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS resolved_at text;
+ALTER TABLE alert_receipts ADD COLUMN IF NOT EXISTS shown_at text;
+ALTER TABLE alert_receipts ADD COLUMN IF NOT EXISTS hidden boolean NOT NULL DEFAULT false;
+ALTER TABLE alert_preventive_seen ADD COLUMN IF NOT EXISTS alert_id text;
+-- A página de corretivas e o aviso de NC crítica / liberação procuram a corretiva pelo impedimento.
+CREATE INDEX IF NOT EXISTS maintenance_records_impediment_idx ON maintenance_records (impediment_id);
 
 DO $$ DECLARE t text; r text; BEGIN
   FOREACH t IN ARRAY ARRAY['alert_profile_defaults','alerts','alert_receipts','alert_sweeps','alert_preventive_seen'] LOOP

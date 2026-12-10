@@ -1,15 +1,15 @@
 // Rotinas diárias das notificações. Fica no topo do grafo de imports (importa alerts e maintenance; só as rotas importam este arquivo).
 import {db,type Executor,type Row} from './db';
 import {dayOf} from './days';
-import {emitAlert,reminderCandidates,build,REPEATING,KEEP_DAYS,REMIND_MS,type AlertItem} from './alerts';
+import {emitAlert,reminderCandidates,build,REPEATING,KEEP_DAYS,REMIND_MS,type AlertItem,type Access} from './alerts';
 import {ALERT_TYPES,type AlertType,type AlertRefs} from './alert-types';
 import {preventiveRows} from './maintenance';
 import type {Member} from './permissions';
 
 const SWEEP_HOUR=8,LABELS=3,SWEEP_LOCK=7420901,RETRY_MS=600000,REMIND_MAX=20;
-let lastFailure=0;
-/** Só para teste: zera o freio de falha de sweepIfDue. */
-export function resetSweepBrake(){lastFailure=0;}
+let lastFailure=0,sweptDay='';
+/** Só para teste: zera o freio de falha e o dia em memória de sweepIfDue. */
+export function resetSweepBrake(){lastFailure=0;sweptDay='';}
 const hourBR=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'});
 
 /** "A, B e C"; acima de 3 etiquetas, "A, B, C e mais k". */
@@ -46,9 +46,11 @@ export async function runDailySweep(now=new Date()):Promise<{ran:boolean;overdue
  * depois de uma falha esta instância espera 10 minutos antes de tentar de novo (o cron não usa o freio). */
 export async function sweepIfDue(now=new Date()):Promise<void>{
  try{
-  if(Number(hourBR.format(now))<SWEEP_HOUR||now.getTime()-lastFailure<RETRY_MS)return;
-  if(await db().first('SELECT 1 FROM alert_sweeps WHERE day=?',dayOf(now)))return;
-  await runDailySweep(now);
+  const day=dayOf(now);
+  // O dia que já rodou fica em memória por instância: a consulta ao banco só acontece até o dia constar (uma vez por instância e por dia).
+  if(sweptDay===day||Number(hourBR.format(now))<SWEEP_HOUR||now.getTime()-lastFailure<RETRY_MS)return;
+  if(await db().first('SELECT 1 FROM alert_sweeps WHERE day=?',day)){sweptDay=day;return;}
+  if((await runDailySweep(now)).ran)sweptDay=day;
  }catch(e){lastFailure=now.getTime();console.error('[alertas] rotina diária falhou:',e instanceof Error?e.message:e);}
 }
 
@@ -96,8 +98,8 @@ export const checkOpenCauses=(now=new Date())=>checkIn(db(),now);
 /** Lembretes vencidos da pessoa (7.9): confere a causa dos candidatos (resolvida grava `resolved_at` e sai) e "pega" cada um com um UPDATE condicional em `shown_at`,
  * de modo que duas consultas simultâneas (duas abas) entreguem o lembrete uma vez. Crítico primeiro, depois do mais antigo ao mais novo; no máximo 20.
  * `reminder` diz que o aviso já tinha sido mostrado antes. */
-export async function dueReminders(member:Member,now=new Date()):Promise<AlertItem[]>{
- const {me,rows}=await reminderCandidates(member,now);
+export async function dueReminders(member:Member,now=new Date(),loaded?:Access):Promise<AlertItem[]>{
+ const {me,rows}=await reminderCandidates(member,now,loaded);
  if(!rows.length)return [];
  const full=await db().all<Row>('SELECT id,type,refs FROM alerts WHERE id=ANY(?::text[])',rows.map(r=>r.id));
  const open=await openCauses(db(),full as {id:string;type:AlertType;refs:AlertRefs}[]);
@@ -106,7 +108,7 @@ export async function dueReminders(member:Member,now=new Date()):Promise<AlertIt
  const due=rows.filter(r=>open.has(r.id)).sort((x,y)=>crit(x.type)-crit(y.type)||(x.created_at<y.created_at?-1:x.created_at>y.created_at?1:0)).slice(0,REMIND_MAX);
  if(!due.length)return [];
  const iso=now.toISOString();
- const won=new Set((await db().all<{alert_id:string}>('UPDATE alert_receipts SET shown_at=? WHERE member_id=? AND alert_id=ANY(?::text[]) AND (shown_at IS NULL OR shown_at<=?) RETURNING alert_id',
+ const won=new Set((await db().all<{alert_id:string}>('UPDATE alert_receipts SET shown_at=?,hidden=false WHERE member_id=? AND alert_id=ANY(?::text[]) AND (shown_at IS NULL OR shown_at<=?) RETURNING alert_id',
   iso,me.id,due.map(r=>r.id),new Date(now.getTime()-REMIND_MS).toISOString())).map(r=>r.alert_id));
  const mine=due.filter(r=>won.has(r.id));
  const items=await build(me,mine);

@@ -9,7 +9,7 @@ import {realizeActivity,validateRealized,recoverableEquipment} from '@/lib/reali
 import {financeConfig,financeRequestsMutate,requestDetail,requestList} from '@/lib/finance-requests';
 import {uploadAttachment,downloadAttachment,readAttachmentBody} from '@/lib/finance-files';
 import {centralState} from '@/lib/central';
-import {pollAlerts,listAlerts,markAlertsRead} from '@/lib/alerts';
+import {pollAlerts,listAlerts,markAlertsRead,alertAccess} from '@/lib/alerts';
 import {runDailySweep,sweepIfDue,dueReminders} from '@/lib/alert-jobs';
 import {profileDefaults,saveProfileDefaults} from '@/lib/alert-config';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
@@ -78,7 +78,8 @@ export async function GET(req:Request){try{
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
  if(path==='alerts/poll'){await rateLimit(member.id,'alerts');after(()=>sweepIfDue());// Primeiro os novos (já marcados como mostrados), depois os lembretes: o mesmo aviso não volta nas duas listas.
-  const feed=await pollAlerts(member,url.searchParams.get('after'));return json({...feed,remind:await dueReminders(member)});}
+  const me=await alertAccess(member);// um só cadastro lido por requisição
+  const feed=await pollAlerts(member,url.searchParams.get('after'),me);return json({...feed,remind:await dueReminders(member,new Date(),me)});}
  if(path==='alerts'){await rateLimit(member.id,'read');return json(await listAlerts(member));}
  if(path==='alerts/profile-defaults'){await rateLimit(member.id,'read');return json(await profileDefaults(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}
