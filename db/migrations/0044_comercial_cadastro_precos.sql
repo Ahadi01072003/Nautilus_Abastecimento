@@ -106,9 +106,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS portal_client_prices_service_key ON portal_cli
 CREATE UNIQUE INDEX IF NOT EXISTS portal_client_prices_type_key ON portal_client_prices (org_id, equipment_type_id) WHERE equipment_type_id IS NOT NULL;
 
 -- Classe do cliente no momento do pedido (a fila usa Fixo > Recorrente > Spot, depois quem pediu primeiro). Os pedidos antigos
--- recebem a classe atual da empresa.
+-- ficam Spot (DEFAULT); a classe congelada nunca é reescrita numa reaplicação.
 ALTER TABLE berth_bookings ADD COLUMN IF NOT EXISTS client_class text NOT NULL DEFAULT 'spot';
-UPDATE berth_bookings b SET client_class = c.client_class FROM portal_clients c WHERE c.org_id = b.org_id AND b.client_class IS DISTINCT FROM c.client_class;
 ALTER TABLE berth_bookings DROP CONSTRAINT IF EXISTS berth_bookings_client_class_check;
 ALTER TABLE berth_bookings ADD CONSTRAINT berth_bookings_client_class_check CHECK (client_class IN ('spot','recorrente','fixo'));
 

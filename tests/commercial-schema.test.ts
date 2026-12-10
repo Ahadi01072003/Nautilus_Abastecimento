@@ -40,7 +40,7 @@ test('migração 0044: preenchimento dos preços derivados e reaplicação',asyn
    await db.run('INSERT INTO portal_services(id,name,hourly_cents,activity_type_id,created_at,updated_at) VALUES(?,?,?,?,?,?)',id,'Serviço '+id,h,at,NOW,NOW);
   await db.run('INSERT INTO equipment_types(id,name,hourly_cents,created_at,updated_at) VALUES(?,?,?,?,?)','e1','Tipo e1',25000,NOW,NOW);
   await db.run('INSERT INTO equipment_types(id,name,created_at,updated_at) VALUES(?,?,?,?)','e2','Tipo e2',NOW,NOW);
-  // Pedido antigo (criado como Spot) recebe a classe atual da empresa na reaplicação.
+  // Pedido antigo (Spot) mantém a classe congelada: reaplicar a migração não a sobrescreve com a classe atual da empresa.
   const bk=await seedBooking(db,{startsAt:'2027-01-05T10:00:00Z',endsAt:'2027-01-05T12:00:00Z'});
   await db.run("UPDATE portal_clients SET client_class='fixo' WHERE org_id=?",bk.orgId);
   // O arquivo tem vários comandos: conexão própria (protocolo simples), no mesmo banco do teste.
@@ -51,7 +51,7 @@ test('migração 0044: preenchimento dos preços derivados e reaplicação',asyn
   assert.deepEqual(sv,{s1:[59000,52000],s2:[14000,12000],s3:[135000,120000]});
   const ty=Object.fromEntries((await db.all("SELECT id,recorrente_cents,fixo_cents FROM equipment_types WHERE id IN ('e1','e2')")).map(r=>[r.id,[r.recorrente_cents,r.fixo_cents]]));
   assert.deepEqual(ty,{e1:[23000,20000],e2:[null,null]});
-  assert.equal((await db.first('SELECT client_class FROM berth_bookings WHERE id=?',bk.id))?.client_class,'fixo');
+  assert.equal((await db.first('SELECT client_class FROM berth_bookings WHERE id=?',bk.id))?.client_class,'spot');
   assert.equal(await code(db.run("UPDATE equipment_types SET hourly_cents=1000 WHERE id='e2'")),'23514');
  }finally{await t.drop();}
 });
