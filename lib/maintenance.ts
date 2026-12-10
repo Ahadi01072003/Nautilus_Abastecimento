@@ -7,7 +7,8 @@ import {db,type Executor,type Row} from './db';
 import {AppError,required,text,isoDay} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
 import {audit,hourlyCents} from './registry';
-import {emitAlert,equipmentReleased} from './alerts';
+import {emitAlert,equipmentReleased,equipmentBlocked} from './alerts';
+import type {AlertType} from './alert-types';
 import {reaisToCents} from './finance-requests';
 import {macroOf,ORIGIN_LABEL,type Origin} from './maintenance-macro';
 import {exclusiveHours,frozenOf,lostCents,lostOf,type LostRow,type Span} from './maintenance-cost';
@@ -218,10 +219,12 @@ export const when=(value:unknown,label:string)=>{const v=instant(value,label);if
 /** Como `when`, mas vazio fica em branco. */
 const whenOptional=(value:unknown,label:string)=>value==null||value===''?null:when(value,label);
 
-/** Para a operação: o equipamento fica bloqueado para reservas e início de etapas até o fim da manutenção. */
-async function stopEquipment(tx:Executor,a:Member,equipmentId:string,reason:string,ref:string){
+/** Para a operação: o equipamento fica bloqueado para reservas e início de etapas até o fim da manutenção. Avisa "equipamento bloqueado";
+ * a corretiva passa `'corretiva_aberta'` (quem recebe o aviso dela, que já diz "equipamento parado", não recebe os dois). */
+async function stopEquipment(tx:Executor,a:Member,equipmentId:string,reason:string,ref:string,skipIfGets?:AlertType){
  const iid=id();
  await tx.run("INSERT INTO equipment_impediments(id,equipment_id,kind,reason,source_ref,opened_at,opened_by,opened_by_name) VALUES(?,?,'manutencao',?,?,?,?,?)",iid,equipmentId,reason,ref,now(),a.id,a.name);
+ await equipmentBlocked(tx,a,equipmentId,iid,reason,skipIfGets);
  return iid;
 }
 /** Liberação técnica do impedimento pela Manutenção: a parada das corretivas abertas ligadas a ele termina aqui. */
@@ -287,7 +290,7 @@ export async function openCorrective(tx:Executor,a:Member,o:{equipmentId:string,
  const rid=id(),t=now(),startedAt=o.startedAt||o.downtimeStart||t;
  const downtimeStart=o.stopped?o.downtimeStart||startedAt:null,downtimeEnd=o.stopped?o.downtimeEnd||null:null;
  const impediment=!o.stopped?null:'impedimentId' in o?o.impedimentId??null
-  :await stopEquipment(tx,a,e.id,`Em manutenção corretiva${o.failure?': '+o.failure.slice(0,200):''}`,rid);
+  :await stopEquipment(tx,a,e.id,`Em manutenção corretiva${o.failure?': '+o.failure.slice(0,200):''}`,rid,'corretiva_aberta');
  await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,responsible_name,reading,reading_kind,failure,stopped,impediment_id,origin,checklist_instance_id,checklist_question_id,downtime_start,downtime_end,operation_key,created_at,created_by,created_by_name)
   VALUES(?,'corretiva',?,'em_andamento',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,rid,e.id,startedAt,a.name,o.reading,o.reading==null?null:'horimetro',o.failure,o.stopped?1:0,impediment,
   o.origin,o.checklistInstanceId??null,o.checklistQuestionId??null,downtimeStart,downtimeEnd,o.operationKey,t,a.id,a.name);
@@ -345,7 +348,7 @@ async function createCorrective(a:Actor,b:Row){
   return await db().tx(async tx=>{
    const rid=id(),t=now();
    if(endedAt)await lockEquipment(tx,equipment.id);// concluída: congela horas e libera impedimentos (equipamento → registro → impedimento)
-   const impediment=stopped&&!endedAt?await stopEquipment(tx,a,equipment.id,`Em manutenção corretiva${failure?': '+failure.slice(0,200):''}`,rid):null;
+   const impediment=stopped&&!endedAt?await stopEquipment(tx,a,equipment.id,`Em manutenção corretiva${failure?': '+failure.slice(0,200):''}`,rid,'corretiva_aberta'):null;
    const loss=downtimeEnd?await frozenLoss(tx,equipment.id,{id:rid,start:downtimeStart!,end:downtimeEnd}):null;
    await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,ended_at,responsible_id,responsible_name,team_ids,reading,reading_kind,items,notes,failure,stopped,impediment_id,late,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name,
     origin,downtime_start,downtime_end,parts_cents,labor_cents,lost_hours,lost_cents)

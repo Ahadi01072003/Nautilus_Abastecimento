@@ -6,7 +6,8 @@ import {loadAccess,effectiveCaps,isManager,type Member} from './permissions';
 import {ALERT_TYPES,ALERT_ORDER,targetFor,canResolve,effectiveTypes,type AlertType,type AlertSeverity,type AlertModule,type AlertRefs,type AlertLink} from './alert-types';
 
 export type AlertInput={type:AlertType;dedupeKey:string;title:string;detail?:string;refs?:AlertRefs;orgId?:string|null;actorId?:string|null;at?:string;
- /** Quem também receberia este outro tipo (mesmos tipos efetivos, escopo e destino) fica só com ele: um pop-up por fato. */skipIfGets?:AlertType};
+ /** Quem também receberia este outro tipo (mesmos tipos efetivos, escopo e destino) fica só com ele: um pop-up por fato. */
+ skipIfGets?:AlertType};
 export type AlertItem={id:string;type:AlertType;severity:AlertSeverity;module:AlertModule;title:string;detail:string;createdAt:string;read:boolean;link:AlertLink;reminder?:boolean};
 export type AlertFeed={unread:number;items:AlertItem[];cursor:string};
 /** Guarda de 90 dias do sino e da limpeza; intervalo do lembrete (1 h). Um lugar só: a rotina e o sino têm de concordar. */
@@ -71,6 +72,18 @@ export async function equipmentReleased(tx:Executor,a:Member,equipmentId:string,
  const e=await tx.first<{tag:string}>('SELECT tag FROM equipment WHERE id=?',equipmentId);
  if(!e)return;
  await emitAlert(tx,{type:'equipamento_liberado',dedupeKey:'equipamento_liberado:'+impedimentId,title:`${e.tag} liberado`,detail:`Liberado por ${a.name}: ${reason}`,refs:{equipment:equipmentId,impediment:impedimentId},actorId:a.id});
+}
+
+/** Equipamento bloqueado (impedimento manual ou parada por manutenção). O detalhe abre com as OS lançadas afetadas (reservas não liberadas que terminam no futuro, as mesmas da tela de Condição técnica),
+ * para o corte dos 240 caracteres não as esconder. `skipIfGets`: na corretiva com parada, quem já recebe "Corretiva aberta" fica só com ela. Número da OS formatado aqui (como `osNumber`): `planning` importa `alerts`. */
+export async function equipmentBlocked(tx:Executor,a:Member,equipmentId:string,impedimentId:string,reason:string,skipIfGets?:AlertType):Promise<void>{
+ const e=await tx.first<{tag:string}>('SELECT tag FROM equipment WHERE id=?',equipmentId);
+ if(!e)return;
+ const os=await tx.all<{number:number;step_name:string}>(`SELECT DISTINCT w.number,s.name step_name FROM reservations r JOIN plan_steps s ON s.id=r.plan_step_id AND s.plan_id=r.plan_id
+  JOIN work_orders w ON w.current_plan_id=r.plan_id WHERE r.equipment_id=? AND r.status<>'liberada' AND r.end_at::timestamptz>now() AND w.status IN ('programada','em_andamento') ORDER BY w.number,s.name`,equipmentId);
+ const itens=os.map(r=>`OS ${String(r.number).padStart(6,'0')} (${r.step_name})`);
+ await emitAlert(tx,{type:'equipamento_bloqueado',dedupeKey:'equipamento_bloqueado:'+impedimentId,title:`${e.tag} bloqueado`,detail:`${itens.length?`Afeta ${labels(itens,2)} · `:''}${reason} · por ${a.name}`,
+  refs:{equipment:equipmentId,impediment:impedimentId},actorId:a.id,skipIfGets});
 }
 
 export type Access=Member&{org_scope:string[]};

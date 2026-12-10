@@ -6,7 +6,7 @@ import {type Member,isManager,requireAny} from './permissions';
 import {audit} from './registry';
 import {period,osNumber} from './planning';
 import {endDowntime} from './maintenance';
-import {equipmentReleased} from './alerts';
+import {equipmentReleased,equipmentBlocked} from './alerts';
 
 const id=()=>crypto.randomUUID();
 const now=()=>new Date().toISOString();
@@ -39,6 +39,7 @@ export async function conditionMutate(path:string,b:Row,member:Member){
   await db().tx(async tx=>{
    await tx.run("INSERT INTO equipment_impediments(id,equipment_id,kind,reason,opened_at,opened_by,opened_by_name) VALUES(?,?,'manual',?,?,?,?)",iid,e.id,reason,now(),a.id,a.name);
    await audit(tx,a,'Condição técnica: impedimento registrado',e.id,{tag:e.tag,reason,impediment:iid});
+   await equipmentBlocked(tx,a,e.id,iid,reason);
   });
   return {id:iid,message:`${e.tag} bloqueado. Novas reservas e lançamentos com este equipamento ficam impedidos até a liberação técnica.`};
  }
