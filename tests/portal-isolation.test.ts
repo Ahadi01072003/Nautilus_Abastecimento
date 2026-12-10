@@ -76,6 +76,23 @@ test('nenhuma leitura de B traz dado de A',async()=>{
  assert.deepEqual(await (await get('vessels',B.token)).json(),[]);
 });
 
+test('o cliente nunca recebe classe nem preço (nem o dele)',async()=>{
+ const {A}=await w();
+ const FORBIDDEN=['client_class','clientClass','current_hourly_cents','org_class','hourly_cents','hourlyCents','recorrente','fixo','computed_cents'];
+ for(const path of ['bookings','services','me','vessels']){
+  const text=await (await get(path,A.token)).text();
+  for(const f of FORBIDDEN)assert.ok(!text.includes(f),`${path} trouxe ${f}`);
+ }
+ const mine=await (await get('bookings',A.token)).json() as Record<string,unknown>[];
+ assert.ok(mine.length>0);
+ for(const k of mine)for(const f of FORBIDDEN)assert.ok(!(f in k),f);
+ // O envio devolve só o id e o número da OS (com um cliente à parte, para não mexer nos pedidos de A).
+ const C=await signedIn('Cliente Gama');
+ const r=await post('bookings/submit',C.token,{serviceId,vessel:{name:'Barco Gamma'},startsAt:hour(50),endsAt:hour(51)});
+ assert.equal(r.status,200);
+ assert.deepEqual(Object.keys(await r.json()).sort(),['id','osNumber']);
+});
+
 test('B não responde pedido de A (404); o pedido continua com a proposta',async()=>{
  const {B,bookingId}=await w();
  for(const accept of [true,false]){

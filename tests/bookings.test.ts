@@ -7,6 +7,7 @@ import {cancelOrder} from '../lib/cancel';
 import {createDraftFrom,launchDraft} from '../lib/planning';
 import {cancelOrderAndNotify} from '../lib/portal-admin';
 import {saveService} from '../lib/portal-services';
+import {setClientClass,saveClientPrice} from '../lib/commercial-prices';
 import {flowsMutate} from '../lib/flows';
 import {setPortalMailer} from '../lib/portal-mail';
 import {audit} from '../lib/registry';
@@ -382,4 +383,54 @@ test('Comercial sem planejamento só grava as auditorias do pedido (OS lançada 
  const plain=await plainOrder();
  for(const action of ['Planejamento: OS lançada','Planejamento: OS cancelada'])
   await assert.rejects(db.tx(tx=>audit(tx,com,action,plain,{})),/Auditoria sem autorização/,action);
+});
+
+const withClass=async(klass:'spot'|'recorrente'|'fixo')=>{
+ const s=await session((await addPortalClient(db)).orgId);
+ if(klass!=='spot')await setClientClass(db,com,{orgId:s.user.org_id,clientClass:klass});
+ return s;
+};
+
+test('pedido: congela o preço da classe e a classe do envio',async()=>{
+ await reset();await berth();
+ const s=await withClass('recorrente');
+ const {id}=await submit(s,'2030-02-05T12:00:00Z','2030-02-05T15:00:00Z');
+ const rec=servicePrices(150000).recorrenteCents,fixo=servicePrices(150000).fixoCents;
+ let b=await row(id);
+ assert.equal(b.hourly_cents,rec);assert.equal(Number(b.computed_cents),3*rec);assert.equal(b.client_class,'recorrente');
+ await setClientClass(db,com,{orgId:s.user.org_id,clientClass:'fixo'});
+ b=await row(id);
+ assert.equal(b.hourly_cents,rec);assert.equal(Number(b.computed_cents),3*rec);assert.equal(b.client_class,'recorrente');
+ for(const d of [await bookingDetail(db,id),(await listBookings(db)).find(x=>x.id===id)!]){
+  assert.equal(d.current_hourly_cents,fixo);assert.equal(d.org_class,'fixo');assert.equal(d.client_class,'recorrente');assert.equal(d.hourly_cents,rec);
+ }
+ // Preço especial vale no envio seguinte e no preço de hoje.
+ await saveClientPrice(db,com,{orgId:s.user.org_id,kind:'servico',itemId:service,hourlyCents:111000});
+ assert.equal((await bookingDetail(db,id)).current_hourly_cents,111000);
+ const again=await submit(s,'2030-02-06T12:00:00Z','2030-02-06T14:00:00Z');
+ b=await row(again.id);
+ assert.equal(b.hourly_cents,111000);assert.equal(Number(b.computed_cents),222000);assert.equal(b.client_class,'fixo');
+});
+
+test('pedidos: ordem Fixo > Recorrente > Spot nos que esperam o Comercial',async()=>{
+ await reset();await berth();await berth();
+ const sSpot=await withClass('spot'),sFixo=await withClass('fixo'),sRec=await withClass('recorrente');
+ const a=(await submit(sSpot,'2030-02-10T12:00:00Z','2030-02-10T13:00:00Z')).id;
+ const b=(await submit(sFixo,'2030-02-11T12:00:00Z','2030-02-11T13:00:00Z')).id;
+ const c=(await submit(sRec,'2030-02-12T12:00:00Z','2030-02-12T13:00:00Z')).id;
+ // Mais novo e já confirmado: vem depois dos que esperam.
+ const sDone=await withClass('fixo');
+ const d=(await accepted(sDone,'2030-02-13T12:00:00Z','2030-02-13T13:00:00Z')).id;
+ const berthId=(await db.first<{id:string}>('SELECT id FROM berths WHERE active=1 LIMIT 1'))!.id;
+ await confirm(d,berthId);
+ const mine=[a,b,c,d];
+ const order=(rows:Row[])=>rows.map(r=>r.id as string).filter(i=>mine.includes(i));
+ assert.deepEqual(order(await listBookings(db)),[b,c,a,d]);
+ assert.deepEqual(order(await listBookings(db,{status:'em_validacao'})),[b,c,a]);
+ // Mesma classe: quem pediu primeiro passa na frente; classe atual (não a do envio) decide.
+ const e=(await submit(sSpot,'2030-02-14T12:00:00Z','2030-02-14T13:00:00Z')).id;
+ assert.deepEqual(order(await listBookings(db,{status:'em_validacao'})),[b,c,a]);
+ await setClientClass(db,com,{orgId:sSpot.user.org_id,clientClass:'fixo'});
+ const all=(await listBookings(db,{status:'em_validacao'})).map(r=>r.id as string).filter(i=>[a,b,c,e].includes(i));
+ assert.deepEqual(all,[a,b,e,c]);
 });

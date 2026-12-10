@@ -9,7 +9,7 @@ import {normalizeEmail} from './portal-rules';
 import {listVessels} from './vessels';
 import {saveBerth,listBerths,addBlock,removeBlock,freeBerths,occupancy} from './berths';
 import {saveService,listServices} from './portal-services';
-import {listEquipmentPrices,saveEquipmentPrices} from './commercial-prices';
+import {listEquipmentPrices,saveEquipmentPrices,setClientClass,saveClientPrice,removeClientPrice} from './commercial-prices';
 import {proposeBooking,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
 import {cancelOrder} from './cancel';
 import {afterResponse,trustedOrigin} from './portal';
@@ -94,13 +94,21 @@ const reads:Record<string,Get>={
    WHERE o.category='cliente' AND (o.active=1 OR c.org_id IS NOT NULL) ORDER BY lower(o.name)`),
  async 'commercial/client'(url){
   const orgId=param(url,'orgId','Cliente');
-  const client=await db().first('SELECT o.id org_id,o.name,o.acronym,c.active,c.created_at,c.created_by_name FROM portal_clients c JOIN requester_orgs o ON o.id=c.org_id WHERE c.org_id=?',orgId);
+  const client=await db().first('SELECT o.id org_id,o.name,o.acronym,c.active,c.client_class,c.created_at,c.created_by_name FROM portal_clients c JOIN requester_orgs o ON o.id=c.org_id WHERE c.org_id=?',orgId);
   if(!client)throw new AppError(NOT_FOUND,404);
-  const [users,vessels]=await Promise.all([
+  const [users,vessels,cnpjs,classHistory,prices]=await Promise.all([
    db().all('SELECT id,name,email,active,(password_hash IS NOT NULL) has_password,locked_until,created_at,last_login_at FROM portal_users WHERE org_id=? ORDER BY lower(name)',orgId),
    listVessels(db(),orgId),
+   db().all('SELECT cnpj,created_at FROM org_cnpjs WHERE org_id=? ORDER BY created_at,cnpj',orgId),
+   db().all('SELECT id,from_class,to_class,reason,changed_at,changed_by,changed_by_name FROM portal_client_class_history WHERE org_id=? ORDER BY changed_at DESC,id DESC',orgId),
+   // Preço especial com o valor da tabela da classe atual ao lado (`class_cents`; nulo = tipo sem preço).
+   db().all(`SELECT p.id,CASE WHEN p.service_id IS NOT NULL THEN 'servico' ELSE 'equipamento' END kind,coalesce(p.service_id,p.equipment_type_id) item_id,
+     coalesce(s.name,t.name) item_name,p.hourly_cents,
+     CASE c.client_class WHEN 'fixo' THEN coalesce(s.fixo_cents,t.fixo_cents) WHEN 'recorrente' THEN coalesce(s.recorrente_cents,t.recorrente_cents) ELSE coalesce(s.hourly_cents,t.hourly_cents) END class_cents
+    FROM portal_client_prices p JOIN portal_clients c ON c.org_id=p.org_id LEFT JOIN portal_services s ON s.id=p.service_id LEFT JOIN equipment_types t ON t.id=p.equipment_type_id
+    WHERE p.org_id=? ORDER BY lower(coalesce(s.name,t.name)),p.id`,orgId),
   ]);
-  return {client,users,vessels};
+  return {client,users,vessels,cnpjs,classHistory,prices};
  },
  async 'commercial/berths'(){
   // Locais ativos (com o pai, para mostrar o caminho): o formulário do berço não depende do acesso aos Cadastros.
@@ -201,6 +209,9 @@ const actions:Record<string,Post>={
  'commercial/blocks/add':(b,m)=>addBlock(db(),m,{berthId:idOf(b.berthId,'Berço'),startsAt:str(b.startsAt),endsAt:str(b.endsAt),reason:b.reason}),
  async 'commercial/blocks/remove'(b,m){await removeBlock(db(),m,idOf(b.id,'Bloqueio'));return {ok:true};},
  'commercial/services/save':(b,m)=>saveService(db(),m,{id:optId(b.id),name:b.name,description:b.description,hourlyCents:b.hourlyCents,recorrenteCents:b.recorrenteCents,fixoCents:b.fixoCents,activityTypeId:b.activityTypeId,active:bool(b.active),version:b.version}),
+ 'commercial/clients/class':(b,m)=>setClientClass(db(),m,{orgId:b.orgId,clientClass:b.clientClass,reason:b.reason}),
+ 'commercial/client-prices/save':(b,m)=>saveClientPrice(db(),m,{orgId:b.orgId,kind:b.kind as 'servico'|'equipamento',itemId:b.itemId,hourlyCents:b.hourlyCents}),
+ 'commercial/client-prices/remove':(b,m)=>removeClientPrice(db(),m,{id:b.id}),
  'commercial/equipment-prices/save':(b,m)=>saveEquipmentPrices(db(),m,{id:b.id,updatedAt:b.updatedAt,prices:pricesOf(b.prices)}),
  'commercial/bookings/propose':(b,m)=>withMail('proposta',proposeBooking(db(),m,{id:b.id,proposedCents:b.proposedCents,proposalText:b.proposalText,internalNote:b.internalNote,version:b.version})),
  'commercial/bookings/refuse':(b,m)=>withMail('recusado',refuseBooking(db(),m,{id:b.id,reason:b.reason,version:b.version})),

@@ -46,7 +46,7 @@ async function withAppUrl<T>(value:string|undefined,fn:()=>Promise<T>):Promise<T
 
 test('lista fixa de rotas do Comercial',()=>{
  assert.deepEqual([...COMMERCIAL_ROUTES.GET].sort(),['commercial/berths','commercial/booking','commercial/booking/free-berths','commercial/bookings','commercial/client','commercial/clients','commercial/counts','commercial/equipment-prices','commercial/occupancy','commercial/services']);
- assert.deepEqual([...COMMERCIAL_ROUTES.POST].sort(),['commercial/berths/save','commercial/blocks/add','commercial/blocks/remove','commercial/bookings/cancel','commercial/bookings/confirm','commercial/bookings/propose','commercial/bookings/refuse','commercial/clients/create','commercial/clients/deactivate','commercial/clients/reactivate','commercial/equipment-prices/save','commercial/services/save','commercial/users/create','commercial/users/deactivate','commercial/users/password-link']);
+ assert.deepEqual([...COMMERCIAL_ROUTES.POST].sort(),['commercial/berths/save','commercial/blocks/add','commercial/blocks/remove','commercial/bookings/cancel','commercial/bookings/confirm','commercial/bookings/propose','commercial/bookings/refuse','commercial/client-prices/remove','commercial/client-prices/save','commercial/clients/class','commercial/clients/create','commercial/clients/deactivate','commercial/clients/reactivate','commercial/equipment-prices/save','commercial/services/save','commercial/users/create','commercial/users/deactivate','commercial/users/password-link']);
 });
 
 test('sem o acesso comercial: 403 em toda rota; rota desconhecida: 404',async()=>{

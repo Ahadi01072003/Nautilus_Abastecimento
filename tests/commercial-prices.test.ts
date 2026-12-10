@@ -1,10 +1,11 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addActivityType,priceType,seedOperation} from './helpers';
+import {freshDatabase,addMember,addActivityType,addPortalClient,priceType,seedOperation} from './helpers';
 import {registryMutate} from '../lib/registry';
 import {maintenanceMutate,maintenanceRecord} from '../lib/maintenance';
 import {commercialGet,commercialMutate} from '../lib/portal-admin';
 import {derivedPrices} from '../lib/commercial-pricing';
+import {servicePriceFor} from '../lib/commercial-prices';
 import type {Database,Row} from '../lib/db';
 import type {Member} from '../lib/permissions';
 
@@ -178,4 +179,93 @@ test('nenhum caminho de produção deriva Recorrente e Fixo por conta própria',
  const walk=(dir:string)=>{for(const f of readdirSync(dir)){const p=join(dir,f);if(statSync(p).isDirectory()){if(!['node_modules','.next'].includes(f))walk(p);}else if(/\.tsx?$/.test(f)&&/derivedPrices/.test(readFileSync(p,'utf8')))hits.push(p.replace(process.cwd()+'/',''));}};
  for(const d of ['lib'])walk(join(process.cwd(),d));
  assert.deepEqual(hits.sort(),['lib/commercial-pricing.ts']);
+});
+
+// ---------------------------------------------------------------- Classe do cliente e preço especial
+
+const detailOf=(orgId:string,m:Member)=>commercialGet('commercial/client',new URL('http://x/api/commercial/client?orgId='+orgId),m) as Promise<Row>;
+const newService=async(spot:number,rec:number,fixo:number)=>(await mut('commercial/services/save',{name:'Serviço '+(++seq),hourlyCents:spot,recorrenteCents:rec,fixoCents:fixo,activityTypeId:await addActivityType(db),active:true},com)).id as string;
+const wait=()=>new Promise(r=>setTimeout(r,5));
+
+test('classe: troca com histórico e auditoria',async()=>{
+ const {orgId}=await addPortalClient(db);
+ assert.equal((await detailOf(orgId,com)).client.client_class,'spot');
+ assert.deepEqual(await mut('commercial/clients/class',{orgId,clientClass:'recorrente',reason:'  Contrato anual  '},com),{orgId,clientClass:'recorrente'});
+ await wait();
+ await mut('commercial/clients/class',{orgId,clientClass:'fixo'},com);
+ const d=await detailOf(orgId,com);
+ assert.equal(d.client.client_class,'fixo');
+ assert.deepEqual(d.classHistory.map((h:Row)=>[h.from_class,h.to_class,h.reason,h.changed_by]),[['recorrente','fixo','',com.id],['spot','recorrente','Contrato anual',com.id]]);
+ assert.deepEqual(d.cnpjs,[]);
+ const logs=await audits('Comercial: classe do cliente alterada',orgId);
+ assert.equal(logs.length,2);assert.equal(logs[0].author_id,com.id);
+ const d0=JSON.parse(logs[0].detail);
+ assert.deepEqual([d0.before,d0.after,d0.reason],['spot','recorrente','Contrato anual']);
+ await rejects(mut('commercial/clients/class',{orgId,clientClass:'ouro'},com),400,/^Classe inválida\.$/);
+ await rejects(mut('commercial/clients/class',{orgId:'nao-existe',clientClass:'fixo'},com),404);
+});
+
+test('classe: mesma classe recusada',async()=>{
+ const {orgId}=await addPortalClient(db);
+ await rejects(mut('commercial/clients/class',{orgId,clientClass:'spot'},com),400,/^O cliente já está nesta classe\.$/);
+ assert.equal((await db.first<{n:number}>('SELECT count(*)::int n FROM portal_client_class_history WHERE org_id=?',orgId))!.n,0);
+ assert.equal((await audits('Comercial: classe do cliente alterada',orgId)).length,0);
+});
+
+test('classe: sem acesso comercial recusado',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const op=await addMember(db,'operator');
+ for(const m of [tech,op])await rejects(mut('commercial/clients/class',{orgId,clientClass:'fixo'},m),403);
+ assert.equal((await detailOf(orgId,com)).client.client_class,'spot');
+ for(const path of ['commercial/client-prices/save','commercial/client-prices/remove'])await rejects(mut(path,{},tech),403);
+});
+
+test('preço especial: serviço usa o especial; remover volta à classe',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const sv=await newService(100000,90000,80000);
+ await mut('commercial/clients/class',{orgId,clientClass:'fixo'},com);
+ assert.deepEqual(await servicePriceFor(db,orgId,sv),{hourlyCents:80000,clientClass:'fixo',source:'classe'});
+ const {id}=await mut('commercial/client-prices/save',{orgId,kind:'servico',itemId:sv,hourlyCents:70000},com);
+ assert.deepEqual(await servicePriceFor(db,orgId,sv),{hourlyCents:70000,clientClass:'fixo',source:'especial'});
+ // Salvar de novo atualiza o mesmo preço (um por item).
+ assert.equal((await mut('commercial/client-prices/save',{orgId,kind:'servico',itemId:sv,hourlyCents:71000},com)).id,id);
+ assert.equal((await db.first<{n:number}>('SELECT count(*)::int n FROM portal_client_prices WHERE org_id=?',orgId))!.n,1);
+ const p=(await detailOf(orgId,com)).prices;
+ assert.equal(p.length,1);
+ assert.equal(p[0].kind,'servico');assert.equal(p[0].item_id,sv);assert.equal(p[0].hourly_cents,71000);assert.equal(p[0].class_cents,80000);assert.ok(p[0].item_name);
+ assert.deepEqual(await mut('commercial/client-prices/remove',{id},com),{ok:true});
+ assert.deepEqual(await servicePriceFor(db,orgId,sv),{hourlyCents:80000,clientClass:'fixo',source:'classe'});
+ const logs=await audits('Comercial: preço especial alterado',orgId);
+ assert.equal(logs.length,3);assert.equal(logs[0].author_id,com.id);
+ const d=logs.map(l=>JSON.parse(l.detail));
+ assert.deepEqual([d[0].before,d[0].after.hourlyCents,d[1].before.hourlyCents,d[1].after.hourlyCents,d[2].before.hourlyCents,d[2].after],[null,70000,70000,71000,71000,null]);
+ await rejects(mut('commercial/client-prices/remove',{id},com),404);
+ await rejects(servicePriceFor(db,orgId,'nao-existe'),404);
+});
+
+test('preço especial: tipo de equipamento sem preço aceita especial; class_cents null na ficha',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const t=await newType('Plataforma');
+ const {id}=await mut('commercial/client-prices/save',{orgId,kind:'equipamento',itemId:t,hourlyCents:25000},com);
+ let p=(await detailOf(orgId,com)).prices;
+ assert.deepEqual([p[0].id,p[0].kind,p[0].item_id,p[0].hourly_cents,p[0].class_cents],[id,'equipamento',t,25000,null]);
+ await mut('commercial/clients/class',{orgId,clientClass:'recorrente'},com);
+ await priceType(db,t,100000);
+ p=(await detailOf(orgId,com)).prices;
+ assert.equal(p[0].class_cents,derivedPrices(100000).recorrenteCents);
+ assert.equal((await db.first('SELECT equipment_type_id,service_id FROM portal_client_prices WHERE id=?',id))!.service_id,null);
+});
+
+test('preço especial: valor, item e cliente inválidos',async()=>{
+ const {orgId}=await addPortalClient(db);
+ const sv=await newService(100000,90000,80000),t=await newType('Munck');
+ const base={orgId,kind:'servico',itemId:sv,hourlyCents:1000};
+ for(const v of [-1,100000001,10.5,'1000',null,undefined])await rejects(mut('commercial/client-prices/save',{...base,hourlyCents:v},com),400,/^Valor por hora inválido\.$/);
+ await mut('commercial/client-prices/save',{...base,hourlyCents:0},com);
+ await mut('commercial/client-prices/save',{...base,hourlyCents:100000000},com);
+ await rejects(mut('commercial/client-prices/save',{...base,itemId:'nao-existe'},com),404);
+ await rejects(mut('commercial/client-prices/save',{...base,itemId:t},com),404); // id de tipo em kind servico
+ await rejects(mut('commercial/client-prices/save',{...base,kind:'equipamento',itemId:sv},com),404);
+ await rejects(mut('commercial/client-prices/save',{...base,orgId:'nao-existe'},com),404);
+ await rejects(mut('commercial/client-prices/save',{...base,kind:'outro'},com),400);
 });
