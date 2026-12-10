@@ -102,6 +102,7 @@ Todas são calculadas por equipamento e somadas para o grupo. O período vai do 
    - A corretiva sem parada entra no valor, mas não no MTBF, e a tela explica isso no cartão.
 8. **Utilização** = horas de operação ÷ (horas de jornada − horas paradas). Acima de 100%, a tela mostra o valor e avisa que o equipamento operou fora da jornada. Sem hora disponível (parado o período todo), mostra "—" e "parado o período todo".
 9. **Comparação:** cada indicador também é calculado no período anterior do mesmo tamanho. A variação aparece em % com a palavra "melhor" ou "pior", e não só pela cor. Para MTTR e valor, cair é melhor.
+   - **Ajuste de 10/12:** seta, cor e palavra seguem o resultado, não o sentido do número. Melhorou é ▲ em verde ("12% melhor"); piorou é ▼ em vermelho ("12% pior"). Sempre em %, sem sinal de mais ou menos.
    - **Amostra pequena** (minha decisão): com menos de 3 falhas no período ou no anterior, MTBF, MTTR e confiabilidade aparecem como número bruto ("1 falha em 62 h de operação"), sem % de variação e sem cor.
    - Se o período anterior começa antes do primeiro registro do sistema, a tela diz "sem dado para comparar".
 10. **Corretiva e preventiva sobrepostas:** na divisão do cartão de disponibilidade, a hora em comum fica com a corretiva. As horas paradas do ranking são só das corretivas, assim a soma bate com o lucro cessante.
@@ -113,7 +114,7 @@ O mockup mostra a disposição. Na ordem:
 - **Cabeçalho:** título, período, "comparado aos N dias anteriores", "jornada das 08h às 20h" e os atalhos de período com "Escolher datas".
 - **Filtro por tipo macro:** "Todos" e um botão por tipo macro, com a ilustração e a quantidade de equipamentos. "Outros" aparece quando há tipo sem tipo macro.
 - **Cartões principais:**
-  - **valor das corretivas,** em destaque (cartão escuro), com a ilustração do tipo e a divisão em peças, mão de obra e lucro cessante;
+  - **valor das corretivas,** em destaque (cartão escuro), com a ilustração do tipo e a divisão em peças, mão de obra e lucro cessante. Com o filtro "Todos", a ilustração é o símbolo da OceanPact (ajuste de 10/12);
   - **disponibilidade física,** com o anel e as horas de jornada, de parada por corretiva e de parada por preventiva;
   - **MTBF e MTTR,** com o número de falhas e de reparos sem parada;
   - **confiabilidade de 12 h e utilização.**

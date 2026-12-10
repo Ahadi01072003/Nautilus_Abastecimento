@@ -43,11 +43,17 @@ export const macroName=(m:MacroType|null)=>m?MACRO_LABEL[m]:'Outros';
 /** Conta de 0 ao alvo; `k` reinicia a contagem (período e filtro), os cartões não remontam. */
 export function Count({v,k,fmt}:{v:number,k:string,fmt:(x:number)=>string}){return <>{fmt(useCountUp(v,k))}</>;}
 
-/** Variação contra o período anterior: seta, sinal, % e a palavra (nunca só cor). "igual" fica sem cor e sem seta. */
+/** Classe de cor do texto que acompanha a variação (a frase "em relação aos N dias anteriores"): a mesma cor da seta. */
+export const toneOf=(v:ReturnType<typeof variation>)=>!v||v.word==='igual'?'kpi-tone':`kpi-tone ${v.word==='melhor'?'is-good':'is-bad'}`;
+
+/** Variação contra o período anterior. Seta, cor e palavra dizem a mesma coisa (decisão do Thiago, 10/12): melhorou é
+ *  ▲ verde "12% melhor", piorou é ▼ vermelho "12% pior", sempre em % e sem sinal, seja qual for o sentido do número
+ *  (no MTTR e no valor, cair é melhor). "igual" fica sem cor e sem seta. */
 export function Var({v}:{v:ReturnType<typeof variation>}){
  if(!v)return null;
  if(v.word==='igual')return <span className="kpi-var">igual</span>;
- return <span className={`kpi-var ${v.word==='melhor'?'is-good':'is-bad'}`}><span aria-hidden="true">{v.pct>0?'▲':'▼'} </span>{v.pct>0?'+':'−'}{int(Math.abs(v.pct))}% {v.word}</span>;
+ const good=v.word==='melhor';
+ return <span className={`kpi-var ${good?'is-good':'is-bad'}`}><span aria-hidden="true">{good?'▲':'▼'} </span>{int(Math.abs(v.pct))}% {v.word}</span>;
 }
 
 /* ───────────── linhas por equipamento ───────────── */
