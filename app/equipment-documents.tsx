@@ -57,7 +57,14 @@ function Situation({lines}:{lines:DocLine[]}){
 export function EquipmentDocuments({refreshKey,initialStatus=null}:{refreshKey:number;initialStatus?:string|null}){
  const [data,setData]=useState<Board|null>(null),[error,setError]=useState(''),[tick,setTick]=useState(0);
  // O filtro inicial vem do aviso (?situacao=). Clicar no aviso estando na aba remonta a tela (a chave muda no workspace) e reaplica.
- const [status,setStatus]=useState<DocStatus|''>(()=>asStatus(initialStatus)),[macro,setMacro]=useState(''),[q,setQ]=useState('');
+ const [status,setStatusState]=useState<DocStatus|''>(()=>asStatus(initialStatus)),[macro,setMacro]=useState(''),[q,setQ]=useState('');
+ // Mudar ou limpar a situação reescreve ?situacao= na URL (sem criar entrada no histórico), para F5 e links não reaplicarem o filtro antigo.
+ const setStatus=useCallback((s:DocStatus|'')=>{
+  setStatusState(s);
+  const u=new URL(location.href);
+  if(s)u.searchParams.set('situacao',s);else u.searchParams.delete('situacao');
+  history.replaceState(history.state,'',u.pathname+u.search+u.hash);
+ },[]);
  const [openId,setOpenId]=useState<string|null>(null),[types,setTypes]=useState(false),[attach,setAttach]=useState<AttachTarget|null>(null);
  const refresh=useCallback(async()=>{try{setData(await load<Board>('maint/documents'));setError('')}catch(e){setError((e as Error).message)}},[]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Quadro calculado no servidor.
@@ -80,7 +87,7 @@ export function EquipmentDocuments({refreshKey,initialStatus=null}:{refreshKey:n
  if(error)return <div className="error-panel"><AlertTriangle/><h2>Documentos indisponíveis</h2><p>{error}</p><Button onClick={()=>void refresh()}>Tentar novamente</Button></div>;
  if(!data)return <Skeleton className="h-96 rounded-xl"/>;
 
- const pick=(s:DocStatus)=>setStatus(x=>x===s?'':s);
+ const pick=(s:DocStatus)=>setStatus(status===s?'':s);
  const tiles:{s:DocStatus,label:string,hint:string,color:string}[]=[
   {s:'vencido',label:'Vencidos',hint:'documentos vencidos',color:'var(--occ)'},
   {s:'vencendo',label:'Vencendo',hint:'dentro do prazo de aviso',color:'var(--mwarn)'},
@@ -123,10 +130,14 @@ export function EquipmentDocuments({refreshKey,initialStatus=null}:{refreshKey:n
  </div>;
 }
 
+/** Documento ativo de verdade: existe e não está encerrado nem faltando. */
+const activeLine=(l:DocLine)=>!!l.documentId&&l.status!=='encerrado'&&l.status!=='faltando';
+
 /** Diálogo de anexar a partir do quadro: equipamento e tipo (ativo) à escolha. */
 function AttachFlow({target,board,onClose,onSaved}:{target:AttachTarget,board:Board,onClose:()=>void,onSaved:()=>Promise<void>}){
  const list=board.types.filter(t=>t.active).map(t=>({id:t.id,name:t.name,hasExpiry:t.hasExpiry}));
- return <AttachDialog target={target} today={board.today} equipment={board.equipmentList} types={list} onClose={onClose} onSaved={onSaved}/>;
+ const actives=board.equipment.flatMap(e=>e.lines.filter(l=>activeLine(l)).map(l=>({equipmentId:e.id,typeId:l.typeId,expiresOn:l.expiresOn})));
+ return <AttachDialog target={target} today={board.today} equipment={board.equipmentList} types={list} actives={actives} onClose={onClose} onSaved={onSaved}/>;
 }
 
 /* ───────────── Ficha do equipamento ───────────── */
@@ -154,7 +165,7 @@ function Sheet({id,refreshKey,onBack}:{id:string,refreshKey:number,onBack:()=>vo
   <div className="panel-heading mt-head"><div><h2>{e.tag}{e.description?` · ${e.description}`:''}</h2><p>{e.typeName?`${e.typeName}${macro?` (${macro})`:''}`:'Sem tipo de equipamento cadastrado'}</p></div></div>
   <section className="n-panel">
    {lines.length?<ul className="docs-lines">{lines.map(l=>{
-    const hist=data.history[l.typeId]??[],open=more===l.typeId,canAttach=available.has(l.typeId),active=!!l.documentId&&l.status!=='encerrado'&&l.status!=='faltando';
+    const hist=data.history[l.typeId]??[],open=more===l.typeId,canAttach=available.has(l.typeId),active=activeLine(l);
     const text=l.status==='vencido'?`Vencido${l.expiresOn?` em ${dmy(l.expiresOn)}`:''}`
      :l.status==='vencendo'?(l.daysLeft===0?`Vence hoje · ${dmy(l.expiresOn)}`:`Vencendo · vence ${dmy(l.expiresOn)} (${inDays(l.daysLeft??0)})`)
      :l.status==='em_dia'?`Em dia · vence ${dmy(l.expiresOn)}`:l.status==='faltando'?`Faltando · exigido para ${e.typeName||'este tipo de equipamento'}`
@@ -177,7 +188,7 @@ function Sheet({id,refreshKey,onBack}:{id:string,refreshKey:number,onBack:()=>vo
    <div className="docs-sheet-foot"><Button variant="outline" disabled={!pickTypes.length} onClick={()=>setAttach({equipmentId:e.id})}><Plus size={16}/> Outro documento</Button>
     {!pickTypes.length&&<small>Todos os tipos ativos já têm documento neste equipamento.</small>}</div>
   </section>
-  {attach&&<AttachDialog target={attach} today={data.today} equipment={[{id:e.id,tag:e.tag,description:e.description}]} types={attach.update?updateTypes(attach.typeId!,lines):pickTypes} onClose={()=>setAttach(null)} onSaved={done}/>}
+  {attach&&<AttachDialog target={attach} today={data.today} equipment={[{id:e.id,tag:e.tag,description:e.description}]} types={attach.update?updateTypes(attach.typeId!,lines):pickTypes} actives={lines.filter(activeLine).map(l=>({equipmentId:e.id,typeId:l.typeId,expiresOn:l.expiresOn}))} onClose={()=>setAttach(null)} onSaved={done}/>}
   {closing&&<CloseDialog documentId={closing.documentId!} title={closing.typeName} onClose={()=>setClosing(null)} onDone={done}/>}
  </div>;
 }
@@ -192,7 +203,7 @@ function History({docs,typeName,onClose}:{docs:SheetData['history'][string],type
  return <div className="docs-history" aria-label={`Histórico de ${typeName}`}>
   {docs.map(d=><div key={d.documentId} className="docs-hist-doc">
    <b>{d.status==='ativo'?'Documento atual':`Encerrado${d.closedAt?` em ${dmy(dayOfISO(d.closedAt))}`:''}${d.closeReason?` · “${d.closeReason}”`:''}`}</b>
-   <ul>{d.versions.map(v=><li key={v.id}><span><b>{dmy(dayOfISO(v.createdAt))}</b> · {v.createdByName}{v.expiresOn?` · validade ${dmy(v.expiresOn)}`:''}</span>
+   <ul>{d.versions.map((v,i)=><li key={v.id}><span><b>{dmy(dayOfISO(v.createdAt))}</b>{d.status==='ativo'&&<> <Badge tone={i===0?'success':'muted'}>{i===0?'atual':'anterior'}</Badge></>} · {v.createdByName}{v.expiresOn?` · validade ${dmy(v.expiresOn)}`:''}</span>
     <small>{v.fileName} · {sizeText(v.sizeBytes)}{v.notes?` · ${v.notes}`:''}</small>
     <Button variant="outline" asChild><a href={download(v.id)} download aria-label={`Baixar ${v.fileName} de ${dmy(dayOfISO(v.createdAt))}`}><Download size={15}/> Baixar</a></Button></li>)}</ul></div>)}
   {onClose&&<div className="docs-hist-foot"><Button variant="outline" className="docs-close" onClick={onClose}><Ban size={15}/> Encerrar documento</Button></div>}

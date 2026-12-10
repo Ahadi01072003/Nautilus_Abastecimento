@@ -107,6 +107,16 @@ test('rotina: uma vez por dia; o vencido avisa de novo no dia seguinte',async()=
  assert.equal(a[1].detail,'A-1 Seguro (venceu 08/12)');
 });
 
+test('rotina: o ano aparece quando a validade é de outro ano que o do dia',async()=>{
+ const t=await docType('Seguro');
+ await doc(await equipment('A-1'),t,'2025-12-08');
+ await doc(await equipment('B-2'),t,'2026-12-08');
+ await doc(await equipment('C-3'),t,'2027-01-02');
+ await runDailySweep(new Date('2026-12-30T12:00:00Z'));
+ assert.equal((await one('doc_vencido'))!.detail,'A-1 Seguro (venceu 08/12/2025) e B-2 Seguro (venceu 08/12)');
+ assert.equal((await one('doc_vencendo'))!.detail,'C-3 Seguro (02/01/2027)');
+});
+
 test('rotina: sem vencimento, encerrado, tipo ou equipamento inativos não avisam',async()=>{
  const sem=await docType('Manual',{hasExpiry:false}),ok=await docType('ART'),off=await docType('Antigo',{active:0});
  await doc(await equipment('A-1'),sem,null);

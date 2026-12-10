@@ -174,7 +174,7 @@ export async function uploadDocument(member:Member,params:URLSearchParams,body:U
   if(!t)throw new AppError('Tipo de documento não encontrado.',404);
   if(t.has_expiry&&!expires)throw new AppError('Informe a validade.');
   const expiresOn=t.has_expiry?expires:null;
-  let doc=await tx.first('SELECT id FROM equipment_documents WHERE equipment_id=? AND document_type_id=? AND status=?',e.id,t.id,'ativo');
+  let doc=await tx.first('SELECT id FROM equipment_documents WHERE equipment_id=? AND document_type_id=? AND status=? FOR UPDATE',e.id,t.id,'ativo');
   const created=!doc,at=now();
   if(!doc){
    if(t.active!==1)throw new AppError('Tipo de documento inativo.');

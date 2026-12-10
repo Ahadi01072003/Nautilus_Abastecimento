@@ -84,6 +84,8 @@ test('migração 0042: avisos de documento nos padrões e nas listas personaliza
   const maint=await addMember(db,'maintainer'),planner=await addMember(db,'planner'),semLista=await addMember(db,'manager');
   await db.run("UPDATE members SET alert_types=ARRAY['nc_critica']::text[] WHERE id=?",maint.id);
   await db.run("UPDATE members SET alert_types=ARRAY['nc_critica']::text[] WHERE id=?",planner.id);
+  const vazio=await addMember(db,'maintainer');
+  await db.run("UPDATE members SET alert_types='{}'::text[] WHERE id=?",vazio.id);
   // Roda de novo só os UPDATE da migração (os de padrões e de listas personalizadas).
   const sql=readFileSync(join(import.meta.dirname,'..','db','migrations','0042_documentos.sql'),'utf8');
   const stmts=sql.match(/^UPDATE (?:alert_profile_defaults|members)[^;]*;/gm)||[];
@@ -95,6 +97,8 @@ test('migração 0042: avisos de documento nos padrões e nas listas personaliza
   assert.deepEqual((await db.first('SELECT alert_types FROM members WHERE id=?',maint.id))?.alert_types,['nc_critica','doc_vencendo','doc_vencido']);
   assert.deepEqual((await db.first('SELECT alert_types FROM members WHERE id=?',planner.id))?.alert_types,['nc_critica']);
   assert.equal((await db.first('SELECT alert_types FROM members WHERE id=?',semLista.id))?.alert_types,null);
+  // Lista vazia é "não recebo nada": a migração não liga aviso para quem desligou todos.
+  assert.deepEqual((await db.first('SELECT alert_types FROM members WHERE id=?',vazio.id))?.alert_types,[]);
   const r=await db.first("SELECT types FROM alert_profile_defaults WHERE profile='manager'");
   assert.equal(r?.types.filter((x:string)=>x==='doc_vencendo').length,1);
  }finally{await t.drop();}

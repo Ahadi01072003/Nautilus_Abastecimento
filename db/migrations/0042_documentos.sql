@@ -85,11 +85,11 @@ DO $$ DECLARE t text; r text; BEGIN
 END $$;
 
 -- Avisos de documento: acrescenta aos padrões de Gestão e Manutenção e às listas personalizadas desses perfis,
--- só quando ainda faltam (reaplicar não repete).
+-- só quando ainda faltam (reaplicar não repete). Lista vazia ('{}') é "não recebo nada" e não ganha aviso; nulo segue o perfil.
 UPDATE alert_profile_defaults SET types = types || ARRAY['doc_vencendo'] WHERE profile IN ('manager','maintainer') AND NOT ('doc_vencendo' = ANY(types));
 UPDATE alert_profile_defaults SET types = types || ARRAY['doc_vencido'] WHERE profile IN ('manager','maintainer') AND NOT ('doc_vencido' = ANY(types));
-UPDATE members SET alert_types = alert_types || ARRAY['doc_vencendo'] WHERE alert_types IS NOT NULL AND profile IN ('manager','maintainer') AND NOT ('doc_vencendo' = ANY(alert_types));
-UPDATE members SET alert_types = alert_types || ARRAY['doc_vencido'] WHERE alert_types IS NOT NULL AND profile IN ('manager','maintainer') AND NOT ('doc_vencido' = ANY(alert_types));
+UPDATE members SET alert_types = alert_types || ARRAY['doc_vencendo'] WHERE alert_types IS NOT NULL AND cardinality(alert_types) > 0 AND profile IN ('manager','maintainer') AND NOT ('doc_vencendo' = ANY(alert_types));
+UPDATE members SET alert_types = alert_types || ARRAY['doc_vencido'] WHERE alert_types IS NOT NULL AND cardinality(alert_types) > 0 AND profile IN ('manager','maintainer') AND NOT ('doc_vencido' = ANY(alert_types));
 
 -- NAUTILUS · Documentos dos equipamentos: o download do arquivo entra na auditoria como 'Exportação: documento de equipamento'.
 -- Corpo igual ao da 0039, mais essa única ação para quem tem Manutenção (as demais exportações seguem como estavam).

@@ -99,6 +99,29 @@ test('encerrar: só ativo, motivo obrigatório, anexar de novo cria outro',async
  assert.equal((await db.first('SELECT count(*)::int n FROM audits WHERE action=? AND entity_id=?','Manutenção: documento encerrado',a.documentId))!.n,1);
 });
 
+test('envio: encerrar no meio do envio faz o envio criar outro documento',async()=>{
+ const t=((await documentsMutate('maint/documents/type',{name:'Alvará',hasExpiry:true,alertDays:3,active:true,equipmentTypeIds:[]},tech)) as {id:string}).id;
+ const a=await send({type:t,expires:'2027-01-10'});
+ let release!:()=>void,locked!:()=>void;
+ const gate=new Promise<void>(r=>{release=r;}),held=new Promise<void>(r=>{locked=r;});
+ // Uma transação encerra o documento e fica aberta; o envio espera na linha do documento.
+ const closing=db.tx(async tx=>{
+  await tx.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by=?,closed_by_name='Teste',close_reason='Fim' WHERE id=?",new Date().toISOString(),tech.id,a.documentId);
+  locked();await gate;
+ });
+ await held;
+ const sending=send({type:t,expires:'2028-01-10'});
+ for(let i=0;i<100;i++){
+  if((await db.first<Row>("SELECT 1 w FROM pg_stat_activity WHERE wait_event_type='Lock' AND query ILIKE '%FROM equipment_documents%FOR UPDATE%'"))?.w)break;
+  await new Promise(r=>setTimeout(r,50));
+ }
+ release();await closing;
+ const b=await sending;
+ assert.equal(b.created,true);assert.notEqual(b.documentId,a.documentId);
+ assert.equal((await db.first<Row>('SELECT count(*)::int n FROM equipment_document_versions WHERE document_id=?',a.documentId))!.n,1);
+ assert.equal((await db.first<Row>("SELECT count(*)::int n FROM equipment_documents WHERE equipment_id='eq1' AND document_type_id=? AND status='ativo'",t))!.n,1);
+});
+
 test('download: arquivo e cabeçalhos',async()=>{
  const body=pdf('conteúdo');
  const r=await send({equipment:'eq1',type:laudo,expires:'2029-01-01',name:'Laudo ção.pdf'},body);

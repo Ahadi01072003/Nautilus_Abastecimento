@@ -20,8 +20,8 @@ function labels(tags:string[]){
  return rest>0?shown.join(', ')+' e mais '+rest:head;
 }
 
-/** "AAAA-MM-DD" → "DD/MM" (sem ano e sem fuso). */
-const ddmm=(ymd:string)=>ymd.slice(8,10)+'/'+ymd.slice(5,7);
+/** "AAAA-MM-DD" → "DD/MM", ou "DD/MM/AAAA" quando o ano difere do ano de `day` (sem fuso). */
+const ddmm=(ymd:string,day:string)=>ymd.slice(8,10)+'/'+ymd.slice(5,7)+(ymd.slice(0,4)===day.slice(0,4)?'':'/'+ymd.slice(0,4));
 
 /** Avisos de documento (7.6): um de vencendo e um de vencido por dia, só com documento ativo, de tipo e equipamento ativos, pela versão mais recente.
  * O vencendo vai do mais próximo ao mais distante; o vencido, do mais antigo; empate por TAG e nome do tipo. `null` do `emitAlert` desfaz a transação inteira. */
@@ -42,7 +42,7 @@ export async function documentAlerts(tx:Executor,now:Date):Promise<{expiring:num
  const emit=async(filtro:'vencendo'|'vencido',list:typeof rows)=>{
   if(!list.length)return 0;
   list.sort(cmp);
-  const n=list.length,items=list.map(r=>`${r.tag} ${r.name} (${filtro==='vencido'?'venceu '+ddmm(r.expires_on):r.expires_on===day?'hoje':ddmm(r.expires_on)})`);
+  const n=list.length,items=list.map(r=>`${r.tag} ${r.name} (${filtro==='vencido'?'venceu '+ddmm(r.expires_on,day):r.expires_on===day?'hoje':ddmm(r.expires_on,day)})`);
   const id=await emitAlert(tx,{type:filtro==='vencendo'?'doc_vencendo':'doc_vencido',dedupeKey:`${filtro==='vencendo'?'doc_vencendo':'doc_vencido'}:${day}`,
    title:filtro==='vencendo'?(n===1?'1 documento vencendo':`${n} documentos vencendo`):(n===1?'1 documento vencido':`${n} documentos vencidos`),detail:labels(items),refs:{filtro},at});
   if(!id)throw new Error(`Aviso de documentos ${filtro==='vencendo'?'vencendo':'vencidos'} não gravado.`);

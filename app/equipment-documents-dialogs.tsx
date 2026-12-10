@@ -48,7 +48,8 @@ function TypeForm({type,equipmentTypes,onBack,onSaved}:{type:DocumentType|null,e
  const [active,setActive]=useState(type?.active??true),[ids,setIds]=useState<string[]>(type?.equipmentTypeIds??[]),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const locked=!!type&&type.documents>0;
  // Tipos de equipamento inativos que ainda estão exigidos aqui continuam na lista (marcados): senão salvar apagaria a exigência em silêncio.
- const visible=equipmentTypes.filter(t=>t.active||ids.includes(t.id));
+ // Calculado a partir do que está GRAVADO (não do estado `ids`): desmarcar um inativo não o faz sumir da lista.
+ const saved=type?.equipmentTypeIds??[],visible=equipmentTypes.filter(t=>t.active||saved.includes(t.id));
  const groups=[...MACRO_TYPES.map(m=>[m,MACRO_LABEL[m]] as const),['none','Sem tipo macro'] as const]
   .map(([m,label])=>({label,items:visible.filter(t=>(t.macro&&(MACRO_TYPES as readonly string[]).includes(t.macro)?t.macro:'none')===m)})).filter(g=>g.items.length);
  const toggle=(id:string,on:boolean)=>setIds(l=>on?[...l,id]:l.filter(x=>x!==id));
@@ -81,10 +82,14 @@ export type AttachTarget={equipmentId?:string;typeId?:string;/** Atualizar: docu
 type Pick={id:string;name:string;hasExpiry:boolean};
 
 /** Novo documento (equipamento e tipo à escolha), Anexar (tipo definido) ou Atualizar (versão nova). */
-export function AttachDialog({target,today,equipment,types,onClose,onSaved}:{target:AttachTarget,today:string,equipment:{id:string;tag:string;description:string}[],types:Pick[],onClose:()=>void,onSaved:()=>Promise<void>}){
+export function AttachDialog({target,today,equipment,types,actives=[],onClose,onSaved}:{target:AttachTarget,today:string,equipment:{id:string;tag:string;description:string}[],types:Pick[],actives?:{equipmentId:string;typeId:string;expiresOn:string|null}[],onClose:()=>void,onSaved:()=>Promise<void>}){
  const [eq,setEq]=useState(target.equipmentId??''),[typeId,setTypeId]=useState(target.typeId??''),[expires,setExpires]=useState(''),[file,setFile]=useState<File|null>(null),[notes,setNotes]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const type=types.find(t=>t.id===typeId),fixedEq=equipment.find(e=>e.id===target.equipmentId);
  const past=!!expires&&expires<today;
+ // Novo documento de um tipo que o equipamento já tem ativo: o servidor grava uma versão nova (desenho 7.2); a tela avisa antes.
+ const current=!target.update&&type?actives.find(a=>a.equipmentId===eq&&a.typeId===type.id):undefined,currentTag=equipment.find(e=>e.id===eq)?.tag;
+ const updating=!!target.update||!!current;
+ const shortDate=(d:string)=>d.slice(0,4)===today.slice(0,4)?dmy(d).slice(0,5):dmy(d);
  const title=target.update?'Atualizar documento':target.typeId&&target.equipmentId?'Anexar documento':'Novo documento';
  async function submit(e:FormEvent){e.preventDefault();if(busy||!file||!type)return;setBusy(true);setError('');
   try{
@@ -106,6 +111,7 @@ export function AttachDialog({target,today,equipment,types,onClose,onSaved}:{tar
    {!target.equipmentId&&<Field label="Equipamento *" wide><Choice value={eq} onChange={setEq} placeholder="Escolha a TAG" options={equipment.map(e=>({value:e.id,label:e.description?`${e.tag} · ${e.description}`:e.tag}))}/></Field>}
    {!target.typeId&&<Field label="Tipo de documento *" wide><Choice value={typeId} onChange={setTypeId} placeholder={types.length?'Escolha o tipo':'Nenhum tipo disponível'} disabled={!types.length} options={types.map(t=>({value:t.id,label:t.name}))}/></Field>}
    {type?.hasExpiry&&<Field label="Validade *" hint={past?undefined:'O documento vale até o fim desse dia.'}><Input type="date" required value={expires} onChange={e=>setExpires(e.target.value)}/></Field>}
+   {current&&<p className="docs-note wide" role="status">{currentTag} já tem {type!.name} ({current.expiresOn?`vence ${shortDate(current.expiresOn)}`:'sem vencimento'}): o envio grava uma versão nova; a atual vai para o histórico.</p>}
    {type&&!type.hasExpiry&&<p className="docs-note wide">Este tipo não tem vencimento.</p>}
    {past&&<p className="docs-warn wide" role="status"><AlertTriangle size={15} aria-hidden/> Essa data já passou: o documento continua vencido.</p>}
    <Field label="Arquivo *" wide hint="No celular, o seletor oferece a câmera."><Input type="file" required accept="application/pdf,image/jpeg,image/png" onChange={e=>setFile(e.target.files?.[0]||null)}/></Field>
@@ -113,7 +119,7 @@ export function AttachDialog({target,today,equipment,types,onClose,onSaved}:{tar
   </div>
   {error&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{error}</div>}
   <div className="modal-footer"><Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancelar</Button>
-   <Button type="submit" className="primary-action" disabled={busy||!eq||!type||!file||(!!type.hasExpiry&&!expires)}>{busy?<LoaderCircle size={16} className="animate-spin"/>:<Upload size={16}/>} {busy?'Enviando…':target.update?'Atualizar':'Enviar'}</Button></div></form>
+   <Button type="submit" className="primary-action" disabled={busy||!eq||!type||!file||(!!type.hasExpiry&&!expires)}>{busy?<LoaderCircle size={16} className="animate-spin"/>:<Upload size={16}/>} {busy?'Enviando…':updating?'Atualizar':'Enviar'}</Button></div></form>
  </DialogContent></Dialog>;
 }
 

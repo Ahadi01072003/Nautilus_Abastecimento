@@ -33,6 +33,7 @@
  .docs-head-acts .docs-lbl{display:none}
  .docs .n-empty button{min-height:44px;height:auto!important}
 }
+@media (max-width:479px){.docs .docs-filters{grid-template-columns:minmax(0,1fr)}}
 /* Ficha */
 .docs-back{min-height:44px;padding:0 14px 0 8px;border:0;background:none;color:var(--ink);font-weight:600;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;margin-bottom:8px}
 .docs-back:hover{text-decoration:underline}
@@ -93,4 +94,24 @@
  .docs-types li>button{width:100%;min-height:44px}
  .docs-dialog textarea{font-size:16px}
  .docs-dialog .n-field input[type=file]{height:auto!important;padding:10px}
+}
+/* Tablet e telas de toque (até 1100 px, ou ponteiro grosso): alvos de 44 px na ficha, no topo, na busca e nos diálogos.
+   O computador (mouse, acima de 1100 px) continua com o visual de antes. */
+@media (max-width:1100px),(pointer:coarse){
+ .docs-head-acts>button,.docs .n-empty button{min-height:44px;height:auto!important}
+ .docs .docs-filters>.choice{height:44px!important}
+ .docs .docs-filters .mt-search{height:44px}
+ .docs .docs-filters .mt-search input{height:100%}
+ .docs-line-acts>*{min-height:44px}
+ .docs-hist-doc li>a,.docs-hist-doc li>[data-slot=button]{min-height:44px}
+ .docs-hist-foot>button,.docs-sheet-foot>button{min-height:44px}
+ .docs-types li>button{min-height:44px;min-width:44px}
+ .docs-dialog :is(button,input:not([type=checkbox]):not([type=radio])):not([role=switch]):not([role=checkbox]){min-height:44px}
+ .docs-dialog button:not([role=switch]):not([role=checkbox]){min-width:44px}
+ .docs-dialog .choice,.docs-dialog .n-field input{height:44px!important}
+ .docs-dialog .n-field input[type=file]{height:auto!important;padding:10px}
+ .docs-dialog .checkbox-options>label{min-height:44px}
+ .docs-dialog [data-slot=switch]{box-sizing:content-box;padding:13px 6px;margin:-13px -6px;background-clip:content-box}
+ .docs-dialog [data-slot=switch]:not(:focus-visible){box-shadow:none}
+ .docs-dialog>[data-slot=dialog-close]{display:grid;place-items:center;min-width:44px;min-height:44px;top:6px;right:6px}
 }
