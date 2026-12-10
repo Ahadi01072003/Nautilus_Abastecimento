@@ -23,27 +23,30 @@ const addVersion=(db:Database,id:string,over:{expires_on?:string|null;content_ty
 test('migração 0042: um ativo por equipamento e tipo',async()=>{
  const t=await freshDatabase();
  try{
-  const db=t.database;await seed(db);
+  const db=t.database;const m=await seed(db);
   await addDoc(db,'d1');
   await assert.rejects(()=>addDoc(db,'d2'),/unique|duplicate|único/i);
-  await db.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by_name='Fulano',close_reason='Troca' WHERE id='d1'",NOW);
+  await db.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by=?,closed_by_name='Fulano',close_reason='Troca' WHERE id='d1'",NOW,m.id);
   await addDoc(db,'d2');
-  await addDoc(db,'d3','encerrado');
+  await assert.rejects(()=>addDoc(db,'d4','encerrado'),/closure|check|violação/i);
+  await addDoc(db,'d3','encerrado',{closed:m.id});
  }finally{await t.drop();}
 });
 
 test('migração 0042: versão é imutável e documento não é apagado',async()=>{
  const t=await freshDatabase();
  try{
-  const db=t.database;await seed(db);
+  const db=t.database;const m=await seed(db);
   await addDoc(db,'d1');await addVersion(db,'v1');
   await assert.rejects(()=>db.run("UPDATE equipment_document_versions SET notes='x' WHERE id='v1'"));
   await assert.rejects(()=>db.run("DELETE FROM equipment_document_versions WHERE id='v1'"));
   await assert.rejects(()=>db.run("DELETE FROM equipment_documents WHERE id='d1'"));
   // Encerrar sem os campos de encerramento é barrado pelo CHECK; mudar a identidade é barrado pelo gatilho.
   await assert.rejects(()=>db.run("UPDATE equipment_documents SET status='encerrado' WHERE id='d1'"));
+  // Encerrar sem dizer quem encerrou também é barrado: closed_by é obrigatório no encerrado.
+  await assert.rejects(()=>db.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by_name='Fulano',close_reason='Troca' WHERE id='d1'",NOW));
   await assert.rejects(()=>db.run("UPDATE equipment_documents SET created_by_name='Outro' WHERE id='d1'"));
-  await db.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by_name='Fulano',close_reason='Troca' WHERE id='d1'",NOW);
+  await db.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by=?,closed_by_name='Fulano',close_reason='Troca' WHERE id='d1'",NOW,m.id);
   await assert.rejects(()=>db.run("UPDATE equipment_documents SET status='ativo',closed_at=NULL,closed_by=NULL,closed_by_name=NULL,close_reason=NULL WHERE id='d1'"));
   await assert.rejects(()=>db.run("UPDATE equipment_documents SET close_reason='Outra' WHERE id='d1'"));
   assert.equal((await db.first("SELECT status FROM equipment_documents WHERE id='d1'"))?.status,'encerrado');

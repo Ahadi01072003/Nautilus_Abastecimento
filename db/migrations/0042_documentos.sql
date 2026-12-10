@@ -32,10 +32,11 @@ CREATE TABLE IF NOT EXISTS equipment_documents (
   closed_by text REFERENCES members(id),
   closed_by_name text,
   close_reason text,
-  -- Os campos de encerramento só existem quando o documento está encerrado (closed_by é nulo se o autor foi removido).
+  -- Os campos de encerramento só existem quando o documento está encerrado; quem encerrou (closed_by) é obrigatório.
+  -- Membros são desativados, não apagados, então closed_by não some depois de gravado.
   CONSTRAINT equipment_documents_closure CHECK (
     (status = 'ativo' AND closed_at IS NULL AND closed_by IS NULL AND closed_by_name IS NULL AND close_reason IS NULL)
-    OR (status = 'encerrado' AND closed_at IS NOT NULL AND closed_by_name IS NOT NULL AND close_reason IS NOT NULL))
+    OR (status = 'encerrado' AND closed_at IS NOT NULL AND closed_by IS NOT NULL AND closed_by_name IS NOT NULL AND close_reason IS NOT NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS equipment_documents_active_key ON equipment_documents (equipment_id, document_type_id) WHERE status = 'ativo';
 CREATE INDEX IF NOT EXISTS equipment_documents_equipment_idx ON equipment_documents (equipment_id);
