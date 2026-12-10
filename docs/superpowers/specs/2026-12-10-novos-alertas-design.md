@@ -1,6 +1,6 @@
 # Notificações · ajuste: equipamento bloqueado, etapa/OS em atraso e impacto apontado
 
-Rascunho de 10/12/2026, com as opções recomendadas nos cartões. Muda conforme as respostas do usuário.
+Desenho de 10/12/2026 para aprovação do usuário, com as quatro respostas dos cartões. Falta só a carga inicial (7.5).
 
 ## 1. Para quem e por quê
 
@@ -20,7 +20,7 @@ Hoje o Planejamento e a Operação só descobrem um bloqueio de equipamento quan
 
 ## 3. Não objetivos
 
-- Aviso de bloqueio de etapa (o `bloqueio` do apontamento), salvo se o usuário escolher.
+- Aviso de ocorrência e de bloqueio de etapa (o `bloqueio` do apontamento).
 - Mudar os avisos que já existem: `nc_critica`, `corretiva_aberta`, `os_impacto` (impacto que pausa a OS) e os de documento continuam como estão.
 - E-mail ou outro canal fora do sistema.
 
@@ -33,12 +33,12 @@ Hoje o Planejamento e a Operação só descobrem um bloqueio de equipamento quan
 
 ## 5. Decisões do usuário
 
-Cartões de 10/12/2026 (09h46 BRT, decididos) e pendentes (ainda com a opção recomendada):
+Cartões de 10/12/2026, entre 09h46 e 09h48 (BRT):
 
 1. **Equipamento bloqueado (decidido):** bloqueio manual (Condição técnica) e bloqueio da Manutenção com parada. A NC crítica continua com o aviso dela. Incluída a preventiva com parada, que gera o mesmo impedimento da corretiva (avisado ao usuário).
 2. **Atraso (decidido):** passou do fim planejado sem concluir. Um aviso por etapa; na OS sem etapas (atividade livre, etapa única), o aviso é da OS.
-3. **Impacto apontado:** todo impacto que não pausa a OS (o que pausa continua com "OS pausada por impacto").
-4. **Repetição:** nenhum dos três repete de hora em hora.
+3. **Impacto apontado (decidido, por escrito: "todo o impacto apontado"):** todo impacto apontado gera o aviso, inclusive o que pausa a OS. O "OS pausada por impacto" continua como está (crítico, repete para Planejamento e Gestão); quem recebe os dois tipos ganha só o crítico no impacto que pausa (um pop-up por fato). Leitura avisada ao usuário.
+4. **Repetição (decidido):** nenhum dos três repete de hora em hora.
 
 ## 6. Abordagens consideradas (para a checagem do atraso)
 
@@ -58,7 +58,7 @@ O atraso não nasce de uma ação de alguém: é a passagem do tempo. É preciso
 | `os_atraso` | Etapa ou OS em atraso | OS | atenção | não | Gestão, Planejamento, Operação |
 | `os_impacto_apontado` | Impacto apontado na OS | OS | atenção | não | Gestão, Planejamento |
 
-- Ordem no cadastro: o bloqueado logo depois de "Equipamento liberado"? Não: logo antes dele, para ficar "bloqueado, liberado". O atraso e o impacto apontado ficam depois de "Impacto que pausa a OS".
+- Ordem no cadastro: o bloqueado logo antes de "Equipamento liberado" (fica "bloqueado, liberado"); o atraso e o impacto apontado logo depois de "Impacto que pausa a OS".
 - A Manutenção não recebe o bloqueado por padrão: ela é quem bloqueia (o autor nunca recebe o pop-up) e já recebe "Corretiva aberta". O gestor liga para quem quiser no cadastro.
 
 ### 7.2 Equipamento bloqueado
@@ -75,17 +75,22 @@ O atraso não nasce de uma ação de alguém: é a passagem do tempo. É preciso
 - **Texto:** título "Etapa “Içamento” da OS 024321 em atraso"; detalhe "Título · SIGLA · previsto até 12/12 · não iniciada" (ou "em execução", "pausada", "bloqueada").
 - **Destino:** a OS (`op-os` ou `plan-os`, o primeiro que a pessoa abre), com o id da OS.
 - **Duplicidade:** chave `os_atraso:<etapa>:<fim planejado>`. Se a OS for revista e o novo fim também vencer, sai um aviso novo; se nada mudar, nunca repete.
-- **Estreia e rajada:** atraso com mais de 24 h quando a checagem o encontra pela primeira vez não avisa (fica marcado como visto). Assim a primeira checagem depois do deploy não despeja as etapas antigas do teste.
+- **Estreia e rajada:** atraso com mais de 24 h quando a checagem o encontra pela primeira vez não avisa (fica marcado como visto). Assim a primeira checagem depois do deploy não despeja as etapas antigas do teste (em 10/12 eram 23 etapas atrasadas em 20 OS, a mais antiga desde 27/10; o Painel central continua mostrando).
 - **Leveza:** a consulta usa índice e corta em 50 etapas por rodada; as que sobrarem saem na próxima.
 
 ### 7.4 Impacto apontado na OS
 
-- **Quando:** apontamento de `impacto` que não pausa a OS, pela Operação (`ops/note`). O que pausa continua com `os_impacto`. O registro de atividade realizada (passado, `lib/realized.ts`) não avisa.
-- **Texto:** título "Impacto apontado na OS 013422"; detalhe "Título · SIGLA · Categoria: descrição" (sem categoria, só a descrição) e "em aberto" quando não tem fim.
+- **Quando:** todo apontamento de `impacto` pela Operação (`ops/note`), pause ou não a OS. O registro de atividade realizada (passado, `lib/realized.ts`) não avisa. Ocorrência e bloqueio de etapa não avisam.
+- **Um pop-up por fato:** no impacto que pausa a OS saem os dois avisos (`os_impacto` e este), mas quem receberia os dois fica só com o `os_impacto`. Como fazer (lista de excluídos no `emitAlert` ou outra forma) é do construtor.
+- **Texto:** título "Impacto apontado na OS 013422"; detalhe "Título · SIGLA · Categoria: descrição" (sem categoria, só a descrição), com "em aberto" quando não tem fim e "pausou a OS" quando pausa.
 - **Destino:** a OS.
 - **Duplicidade:** chave `os_impacto_apontado:<ocorrência>`.
 
-### 7.5 Dados
+### 7.5 Carga inicial das pendências abertas (pendente de cartão)
+
+O usuário esperava pop-up para o que o Painel central mostra. O sino só registra fatos novos; a simulação e as pendências anteriores à 0041 nunca geraram aviso. Contagem no teste em 10/12: 7 equipamentos impedidos por NC crítica (4 reais, 3 `SIM-`), 3 corretivas `SIM-` em andamento, 1 solicitação de abastecimento pendente e 1 reposição aberta (estoque mínimo). Opções no cartão: nada (só daqui para frente), carga inicial sem os `SIM-` (6 avisos, recomendada) ou carga com tudo (12 avisos; os `SIM-` repetiriam de hora em hora sem fim). Se aprovada, é um passo único no teste depois da publicação, com os mesmos textos dos avisos normais.
+
+### 7.6 Dados
 
 - Migração `0043` (nome do construtor): acrescenta os três tipos aos padrões de perfil (`alert_profile_defaults`) e às listas personalizadas de quem tem esses perfis, como a 0042 fez. Se a marca de etapas atrasadas já vistas precisar de tabela própria (como `alert_preventive_seen`), entra aqui também.
 - Nenhuma mudança nas tabelas da OS ou da Manutenção.
@@ -103,6 +108,6 @@ O atraso não nasce de uma ação de alguém: é a passagem do tempo. É preciso
 
 ## 10. Testes e entrega
 
-- **Testes:** cada gatilho emite uma vez e com o texto certo; NC crítica não emite bloqueado; impacto que pausa não emite o apontado; atividade realizada não emite; atraso nas bordas (fim exatamente agora, dia em Brasília, etapa concluída um minuto depois do fim, OS revista, estreia com atraso antigo); padrão por perfil e listas personalizadas na migração; checagem concorrente (duas instâncias) emite uma vez.
+- **Testes:** cada gatilho emite uma vez e com o texto certo; NC crítica não emite bloqueado; impacto que pausa emite os dois tipos, mas quem tem os dois recebe só o crítico; atividade realizada não emite; atraso nas bordas (fim exatamente agora, dia em Brasília, etapa concluída um minuto depois do fim, OS revista, estreia com atraso antigo); padrão por perfil e listas personalizadas na migração; checagem concorrente (duas instâncias) emite uma vez.
 - **Telas:** o cadastro "Notificações por perfil" com os três tipos novos e um pop-up de cada, em 320, 390, 820 e 1280.
 - **Execução:** um agente implementador e um agente revisor que testa, revisa e confere as telas, contestando um ao outro e o pedido. Publicação no teste com o ok do usuário (migração, push e merge); depois a thread atualiza `.claude/memoria/` e o contexto geral.
