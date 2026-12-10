@@ -8,6 +8,8 @@ export type Executor={
  first<T=Row>(query:string,...values:unknown[]):Promise<T|null>;
  /** Quantidade de linhas afetadas. */
  run(query:string,...values:unknown[]):Promise<number>;
+ /** Ponto de salvamento: se `fn` falhar, desfaz só o que ela fez, e o erro sobe a quem chamou sem derrubar a transação. Fora de transação só executa `fn`. */
+ savepoint<T>(fn:(tx:Executor)=>Promise<T>):Promise<T>;
 };
 export type Database=Executor&{tx<T>(fn:(tx:Executor)=>Promise<T>):Promise<T>};
 
@@ -63,11 +65,15 @@ type Limit=ReturnType<typeof limiter>;
 function executor(sql:Unsafe,limit?:Limit):Executor{
  const run=(query:string,values:unknown[])=>sql.unsafe(placeholders(query),values as postgres.ParameterOrJSON<never>[]);
  const exec=(query:string,values:unknown[])=>limit?limit(async()=>await run(query,values)):run(query,values);
- return {
+ // `sql.savepoint` só existe dentro de `sql.begin`; um erro dentro dele não vira o "erro pendente" da transação inteira.
+ const sp=(sql as unknown as {savepoint?:(fn:(s:Unsafe)=>Promise<unknown>)=>Promise<unknown>}).savepoint;
+ const self:Executor={
   async all<T>(query:string,...values:unknown[]){return [...await exec(query,values)] as T[];},
   async first<T>(query:string,...values:unknown[]){const rows=await exec(query,values);return (rows[0]??null) as T|null;},
   async run(query:string,...values:unknown[]){return (await exec(query,values)).count;},
+  savepoint:<T,>(fn:(tx:Executor)=>Promise<T>)=>(sp?sp.call(sql,s=>fn(executor(s))):fn(self)) as Promise<T>,
  };
+ return self;
 }
 
 let instance:Database|null=null;

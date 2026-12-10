@@ -23,6 +23,11 @@ const inScope=(orgId:string|null,scope:string[]|null|undefined)=>!orgId||!scope?
  * Quem fez a ação não recebe o pop-up; mas, se o tipo repete e ele resolve a causa, ganha o recibo já lido e já "mostrado" (`shown_at` = `created_at`):
  * não aparece na hora, nem no sino, e volta como lembrete 1 h depois se a causa seguir aberta (7.9). */
 export async function emitAlert(tx:Executor,input:AlertInput):Promise<string|null>{
+ // Ponto de salvamento: um erro do aviso (tabela ausente, trava, tempo limite) não pode abortar a transação da ação (anti-objetivo 4 do desenho).
+ try{return await tx.savepoint(sp=>insertAlert(sp,input))}
+ catch(e){console.error('[alertas] aviso não gravado:',input.type,input.dedupeKey,e instanceof Error?e.message:e);return null}
+}
+async function insertAlert(tx:Executor,input:AlertInput):Promise<string|null>{
  const id=crypto.randomUUID(),at=input.at||new Date().toISOString(),refs=input.refs||{};
  const row=await tx.first<{id:string}>('INSERT INTO alerts(id,type,severity,title,detail,refs,org_id,dedupe_key,actor_id,created_at) VALUES(?,?,?,?,?,?::text::jsonb,?,?,?,?) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id',
   id,input.type,ALERT_TYPES[input.type].severity,cut(input.title,160),cut(input.detail||'',240),JSON.stringify(refs),input.orgId??null,input.dedupeKey,input.actorId??null,at);

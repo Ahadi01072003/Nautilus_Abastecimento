@@ -157,3 +157,15 @@ test('abastecimento: solicitação avisa quem agenda; agendamento avisa o Abaste
  who=await receipts(min.id);
  assert.deepEqual(who,[manager.id]);
 });
+
+test('erro no aviso não derruba a ação: o cancelamento passa, sem aviso',async()=>{
+ const {workOrderId}=await launch();
+ const w=(await db.first<Row>('SELECT version FROM work_orders WHERE id=?',workOrderId))!;
+ await db.run('ALTER TABLE alert_receipts RENAME TO alert_receipts_off');
+ const log=console.error,logged:string[]=[];console.error=(...a:unknown[])=>{logged.push(a.join(' '))};
+ try{await cancelOrder({workOrderId,version:w.version,reason:'Sem aviso'},planner)}
+ finally{console.error=log;await db.run('ALTER TABLE alert_receipts_off RENAME TO alert_receipts')}
+ assert.equal((await db.first<Row>('SELECT status FROM work_orders WHERE id=?',workOrderId))!.status,'cancelada');
+ assert.equal((await db.all("SELECT 1 FROM alerts WHERE dedupe_key=?",'os_cancelada:'+workOrderId)).length,0,'o aviso parcial foi desfeito');
+ assert.ok(logged.some(l=>l.includes('[alertas]')&&l.includes('os_cancelada')),'o erro foi registrado no log');
+});
