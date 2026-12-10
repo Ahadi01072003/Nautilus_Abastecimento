@@ -10,6 +10,7 @@ import {audit,hourlyCents} from './registry';
 import {emitAlert,equipmentReleased,equipmentBlocked} from './alerts';
 import type {AlertType} from './alert-types';
 import {reaisToCents} from './finance-requests';
+import {derivedPrices} from './commercial-pricing';
 import {macroOf,ORIGIN_LABEL,type Origin} from './maintenance-macro';
 import {exclusiveHours,frozenOf,lostCents,lostOf,type LostRow,type Span} from './maintenance-cost';
 import {DEFAULT_JORNADA,hoursInJornada,jornadaOf,type Jornada} from './maintenance-jornada';
@@ -552,7 +553,9 @@ async function saveEquipmentType(a:Actor,b:Row){
  const macroType=b.macroType===undefined?old.macro_type:macroOf(b.macroType);
  const hourly=b.hourlyValue===undefined?old.hourly_cents:hourlyCents(b.hourlyValue);
  await db().tx(async tx=>{
-  const changed=await tx.run('UPDATE equipment_types SET macro_type=?,hourly_cents=?,updated_at=? WHERE id=? AND updated_at=?',macroType,hourly,now(),old.id,old.updated_at);
+  // Os três valores andam juntos (CHECK da 0044): Spot novo refaz Recorrente e Fixo; Spot igual mantém os atuais.
+  const d=hourly==null?null:derivedPrices(hourly),same=hourly===old.hourly_cents;
+  const changed=await tx.run('UPDATE equipment_types SET macro_type=?,hourly_cents=?,recorrente_cents=?,fixo_cents=?,updated_at=? WHERE id=? AND updated_at=?',macroType,hourly,same?old.recorrente_cents:d?.recorrenteCents??null,same?old.fixo_cents:d?.fixoCents??null,now(),old.id,old.updated_at);
   if(!changed)throw stale();
   await audit(tx,a,'Manutenção: tipo de equipamento atualizado',old.id,{name:old.name,before:{macroType:old.macro_type,hourlyCents:old.hourly_cents},after:{macroType,hourlyCents:hourly}});
  });

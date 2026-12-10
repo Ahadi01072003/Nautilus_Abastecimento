@@ -1,11 +1,11 @@
-// Notificações: catálogo dos 15 tipos (rótulo, módulo, gravidade), padrão por perfil e regra de quem recebe e para
+// Notificações: catálogo dos 18 tipos (rótulo, módulo, gravidade), padrão por perfil e regra de quem recebe e para
 // onde o aviso leva. Sem dependências de servidor (usa só as regras puras de `access.ts`): usado nas telas e no servidor.
 import {AppError} from './domain';
 import {canPlan,canRecord,canSeeOrders,effectiveCaps,has,isManager,modules,type Member,type Profile} from './access';
 
-export type AlertType='nc_critica'|'corretiva_aberta'|'equipamento_bloqueado'|'equipamento_liberado'|'preventiva_atrasada'|'os_lancada'|'os_cancelada'|'os_impacto'|'os_atraso'|'os_impacto_apontado'|'abast_solicitacao'|'abast_agendado'|'estoque_minimo'|'doc_vencendo'|'doc_vencido';
+export type AlertType='nc_critica'|'corretiva_aberta'|'equipamento_bloqueado'|'equipamento_liberado'|'preventiva_atrasada'|'os_lancada'|'os_cancelada'|'os_impacto'|'os_atraso'|'os_impacto_apontado'|'abast_solicitacao'|'abast_agendado'|'estoque_minimo'|'doc_vencendo'|'doc_vencido'|'portal_cadastro'|'portal_pedido'|'portal_resposta';
 export type AlertSeverity='critico'|'atencao'|'info'|'ok';
-export type AlertModule='manutencao'|'os'|'abastecimento';
+export type AlertModule='manutencao'|'os'|'abastecimento'|'comercial';
 /** Ids de que o link precisa e ids do item cuja situação define a causa do aviso (a checagem de causa aberta usa `occurrence`, `appointment` e `request`). */
 export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string;occurrence?:string;appointment?:string;request?:string;filtro?:'vencendo'|'vencido'};
 export type AlertLink={view:string;os?:string;registro?:string;filtro?:string};
@@ -26,15 +26,18 @@ export const ALERT_TYPES:Record<AlertType,{label:string;module:AlertModule;sever
  abast_agendado:{label:'Abastecimento agendado',module:'abastecimento',severity:'info',repeats:false},
  estoque_minimo:{label:'Estoque mínimo',module:'abastecimento',severity:'atencao',repeats:true},
  doc_vencendo:{label:'Documento vencendo',module:'manutencao',severity:'atencao',repeats:false},
- doc_vencido:{label:'Documento vencido',module:'manutencao',severity:'critico',repeats:false}
+ doc_vencido:{label:'Documento vencido',module:'manutencao',severity:'critico',repeats:false},
+ portal_cadastro:{label:'Cadastro do portal em análise',module:'comercial',severity:'info',repeats:true},
+ portal_pedido:{label:'Novo pedido do portal',module:'comercial',severity:'info',repeats:true},
+ portal_resposta:{label:'Proposta respondida pelo cliente',module:'comercial',severity:'info',repeats:true}
 };
 /** Ordem da tabela de tipos (desenho 7.1): é a ordem da tela e das listas gravadas. */
-export const ALERT_ORDER:AlertType[]=['nc_critica','corretiva_aberta','equipamento_bloqueado','equipamento_liberado','preventiva_atrasada','os_lancada','os_cancelada','os_impacto','os_atraso','os_impacto_apontado','abast_solicitacao','abast_agendado','estoque_minimo','doc_vencendo','doc_vencido'];
-export const MODULE_LABEL:Record<AlertModule,string>={manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento'};
+export const ALERT_ORDER:AlertType[]=['nc_critica','corretiva_aberta','equipamento_bloqueado','equipamento_liberado','preventiva_atrasada','os_lancada','os_cancelada','os_impacto','os_atraso','os_impacto_apontado','abast_solicitacao','abast_agendado','estoque_minimo','doc_vencendo','doc_vencido','portal_cadastro','portal_pedido','portal_resposta'];
+export const MODULE_LABEL:Record<AlertModule,string>={manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento',comercial:'Comercial'};
 
 /** Padrão por perfil (desenho 7.2). As sementes de `0041_notificacoes.sql` são iguais; o teste da migração confere. */
 export const DEFAULT_PROFILE_TYPES:Record<Profile,AlertType[]>={
- manager:['nc_critica','corretiva_aberta','equipamento_bloqueado','equipamento_liberado','preventiva_atrasada','os_cancelada','os_impacto','os_atraso','os_impacto_apontado','abast_solicitacao','estoque_minimo','doc_vencendo','doc_vencido'],
+ manager:['nc_critica','corretiva_aberta','equipamento_bloqueado','equipamento_liberado','preventiva_atrasada','os_cancelada','os_impacto','os_atraso','os_impacto_apontado','abast_solicitacao','estoque_minimo','doc_vencendo','doc_vencido','portal_cadastro','portal_pedido','portal_resposta'],
  planner:['nc_critica','equipamento_bloqueado','equipamento_liberado','os_cancelada','os_impacto','os_atraso','os_impacto_apontado','abast_solicitacao'],
  operator:['nc_critica','equipamento_bloqueado','equipamento_liberado','os_lancada','os_cancelada','os_atraso'],
  maintainer:['nc_critica','corretiva_aberta','equipamento_liberado','preventiva_atrasada','doc_vencendo','doc_vencido'],
@@ -61,6 +64,8 @@ export function targetFor(type:AlertType,a:Member,refs:AlertRefs):AlertLink|null
   case 'abast_agendado':if(!canRecord(a))return null;view=first('solicitacoes');break;
   case 'estoque_minimo':if(!isManager(a))return null;view=first('alertas');break;
   case 'doc_vencendo':case 'doc_vencido':if(!has(a,'manutencao'))return null;view=first('man-documentos');break;
+  // Destino e quem recebe os avisos do Comercial entram na Tarefa 5 (Entrega 1); até lá ninguém os recebe.
+  case 'portal_cadastro':case 'portal_pedido':case 'portal_resposta':return null;
  }
  if(!view)return null;
  const link:AlertLink={view};

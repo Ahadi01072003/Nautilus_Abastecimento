@@ -8,6 +8,7 @@ import {defaultPassword,TEMPORARY_PASSWORD_DAYS} from './auth';
 import {reaisToCents} from './finance-requests';
 import {readProfileDefaults} from './alert-defaults';
 import {macroOf} from './maintenance-macro';
+import {derivedPrices} from './commercial-pricing';
 
 const id=()=>crypto.randomUUID();
 const now=()=>new Date().toISOString();
@@ -164,8 +165,11 @@ export async function registryMutate(path:string,b:Row,member:Member){
   // Tipo macro e valor/hora: campo ausente mantém o que havia; vazio limpa.
   const macroType=b.macroType===undefined?(old?.macro_type??null):macroOf(b.macroType);
   const hourly=b.hourlyValue===undefined?(old?.hourly_cents??null):hourlyCents(b.hourlyValue);
+  // Os três valores andam juntos (CHECK da 0044): Spot novo refaz Recorrente e Fixo; Spot igual mantém os atuais.
+  const d=hourly==null?null:derivedPrices(hourly),same=!!old&&hourly===old.hourly_cents;
+  const recorrente=same?old.recorrente_cents:d?.recorrenteCents??null,fixo=same?old.fixo_cents:d?.fixoCents??null;
   await db().tx(async tx=>{
-   await tx.run('INSERT INTO equipment_types(id,name,description,active,macro_type,hourly_cents,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,active=excluded.active,macro_type=excluded.macro_type,hourly_cents=excluded.hourly_cents,updated_at=excluded.updated_at',tid,name,description,active,macroType,hourly,old?.created_at||t,t);
+   await tx.run('INSERT INTO equipment_types(id,name,description,active,macro_type,hourly_cents,recorrente_cents,fixo_cents,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,active=excluded.active,macro_type=excluded.macro_type,hourly_cents=excluded.hourly_cents,recorrente_cents=excluded.recorrente_cents,fixo_cents=excluded.fixo_cents,updated_at=excluded.updated_at',tid,name,description,active,macroType,hourly,recorrente,fixo,old?.created_at||t,t);
    // O nome do tipo também aparece nos formulários de abastecimento.
    if(old&&old.name!==name)await tx.run('UPDATE equipment SET type=? WHERE type_id=?',name,tid);
    await audit(tx,a,old?'Cadastros gerais: tipo de equipamento atualizado':'Cadastros gerais: tipo de equipamento cadastrado',tid,{before:old,after:{name,description,active,macroType,hourlyCents:hourly}});

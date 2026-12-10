@@ -3,7 +3,7 @@
 // A fila e os rótulos de tempo são lógica pura em `lib/alert-queue.ts`; aqui ficam consulta, tempo e tela.
 import {useState,useEffect,useCallback,useRef,useSyncExternalStore,type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {Bell,Wrench,ClipboardList,Fuel,X} from 'lucide-react';
+import {Bell,Wrench,ClipboardList,Fuel,Anchor,X} from 'lucide-react';
 import {load,post} from './kit';
 import './alerts.css';
 import {MODULE_LABEL,type AlertLink,type AlertModule} from '@/lib/alert-types';
@@ -12,7 +12,7 @@ import type {AlertItem} from '@/lib/alerts';
 
 type Feed={unread:number;items:AlertItem[];cursor:string;remind?:AlertItem[];more?:number;session?:string};
 const POLL_MS=30000,SHOW_MS=5000,LEAVE_MS=180,LOAD_MS=15000;
-const ICON:Record<AlertModule,typeof Wrench>={manutencao:Wrench,os:ClipboardList,abastecimento:Fuel};
+const ICON:Record<AlertModule,typeof Wrench>={manutencao:Wrench,os:ClipboardList,abastecimento:Fuel,comercial:Anchor};
 const SEEN_KEY='al-resumo';// localStorage: marca do login em que o resumo já apareceu (vale para todas as abas)
 /** Diálogo da tela (ou a gaveta do menu no celular) aberto: ele recebe o Esc e cobre o cartão, que fica sob ele. */
 const dialogOpen=()=>!!document.querySelector('[role=dialog][data-state=open]');

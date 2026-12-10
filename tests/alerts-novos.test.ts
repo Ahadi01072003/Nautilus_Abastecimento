@@ -43,7 +43,8 @@ test('migração 0043: tabela de etapas vistas e listas personalizadas',async()=
   assert.deepEqual(await list(maint.id),['nc_critica']);
   assert.deepEqual(await list(vazio.id),[]);
   assert.equal(await list(semLista.id),null);
-  for(const r of await db.all<{profile:string;types:string[]}>('SELECT profile,types FROM alert_profile_defaults'))assert.deepEqual(r.types,DEFAULT_PROFILE_TYPES[r.profile as keyof typeof DEFAULT_PROFILE_TYPES],r.profile);
+  // Reaplicar a 0043 refaz o padrão da Gestão só com os tipos que ela conhece: os do Comercial (0044) saem, e é a 0044 que os põe de volta.
+  for(const r of await db.all<{profile:string;types:string[]}>('SELECT profile,types FROM alert_profile_defaults'))assert.deepEqual(r.types,DEFAULT_PROFILE_TYPES[r.profile as keyof typeof DEFAULT_PROFILE_TYPES].filter(x=>!x.startsWith('portal_')),r.profile);
  }finally{await t.drop();}
 });
 

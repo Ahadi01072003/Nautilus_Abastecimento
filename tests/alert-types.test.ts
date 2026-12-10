@@ -35,8 +35,8 @@ test('targetFor: abastecimento segue quem agenda e quem registra',()=>{
 });
 
 test('catálogo: rótulos, módulos e ordem da tabela 7.1',()=>{
- assert.deepEqual(ALERT_ORDER.map(t=>ALERT_TYPES[t].label),['NC crítica','Corretiva aberta','Equipamento bloqueado','Equipamento liberado','Preventiva atrasada','OS lançada','OS cancelada','Impacto que pausa a OS','Etapa ou OS em atraso','Impacto apontado na OS','Nova solicitação de abastecimento','Abastecimento agendado','Estoque mínimo','Documento vencendo','Documento vencido']);
- assert.deepEqual(MODULE_LABEL,{manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento'});
+ assert.deepEqual(ALERT_ORDER.map(t=>ALERT_TYPES[t].label),['NC crítica','Corretiva aberta','Equipamento bloqueado','Equipamento liberado','Preventiva atrasada','OS lançada','OS cancelada','Impacto que pausa a OS','Etapa ou OS em atraso','Impacto apontado na OS','Nova solicitação de abastecimento','Abastecimento agendado','Estoque mínimo','Documento vencendo','Documento vencido','Cadastro do portal em análise','Novo pedido do portal','Proposta respondida pelo cliente']);
+ assert.deepEqual(MODULE_LABEL,{manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento',comercial:'Comercial'});
  assert.equal(ALERT_TYPES.nc_critica.severity,'critico');
  assert.equal(ALERT_TYPES.equipamento_liberado.severity,'ok');
  assert.equal(ALERT_TYPES.os_lancada.severity,'info');
@@ -45,7 +45,8 @@ test('catálogo: rótulos, módulos e ordem da tabela 7.1',()=>{
  assert.equal(ALERT_TYPES.equipamento_bloqueado.module,'manutencao');
  assert.equal(ALERT_TYPES.os_atraso.module,'os');
  assert.equal(ALERT_TYPES.os_impacto_apontado.module,'os');
- assert.deepEqual(ALERT_ORDER.slice(-2),['doc_vencendo','doc_vencido']);
+ assert.deepEqual(ALERT_ORDER.slice(-5),['doc_vencendo','doc_vencido','portal_cadastro','portal_pedido','portal_resposta']);
+ for(const t of ['portal_cadastro','portal_pedido','portal_resposta'] as const){assert.equal(ALERT_TYPES[t].module,'comercial',t);assert.equal(ALERT_TYPES[t].severity,'info',t);assert.equal(ALERT_TYPES[t].repeats,true,t);}
 });
 
 test('targetFor: os novos alertas levam à tela certa ou a lugar nenhum',()=>{
@@ -99,7 +100,8 @@ test('visibleTypes: só o que o perfil e os acessos do formulário permitem rece
  assert.ok(!visibleTypes('planner',[],[]).includes('abast_solicitacao'));
  assert.ok(visibleTypes('planner',['abastecimento'],[]).includes('abast_solicitacao'));
  assert.ok(visibleTypes('operator',['manutencao'],[]).includes('corretiva_aberta'));
- assert.equal(visibleTypes('manager',[],[]).length,ALERT_ORDER.length);
+ // Os 3 avisos do Comercial ainda não têm destino (`targetFor` devolve null até a Tarefa 5 da Entrega 1): ficam fora da lista do formulário.
+ assert.equal(visibleTypes('manager',[],[]).length,ALERT_ORDER.length-3);
 });
 
 test('withType: liga ou desliga um tipo mantendo a ordem do catálogo e sem repetir',()=>{

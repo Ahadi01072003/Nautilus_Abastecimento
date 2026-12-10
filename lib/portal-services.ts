@@ -1,6 +1,7 @@
 // Serviços do portal: nome, valor por hora e o tipo de atividade que vira a OS ao confirmar.
 import type {Executor,Row} from './db';
 import {AppError,required,text} from './domain';
+import {derivedPrices} from './commercial-pricing';
 import type {Member} from './permissions';
 
 const COLS='id,name,description,hourly_cents,activity_type_id,active,created_at,updated_at,version';
@@ -22,11 +23,14 @@ export async function saveService(ex:Executor,actor:Member,input:{id?:string;nam
  const active=input.active?1:0,now=new Date().toISOString();
  if(!input.id){
   const id=crypto.randomUUID();
-  await ex.run('INSERT INTO portal_services(id,name,description,hourly_cents,activity_type_id,active,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,0)',id,name,description,cents,typeId,active,now,now);
+  const d=derivedPrices(cents);
+  await ex.run('INSERT INTO portal_services(id,name,description,hourly_cents,recorrente_cents,fixo_cents,activity_type_id,active,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,?,?,0)',id,name,description,cents,d.recorrenteCents,d.fixoCents,typeId,active,now,now);
   return {id};
  }
  if(typeof input.version!=='number'||!Number.isInteger(input.version)||input.version<0)throw new AppError('Versão inválida. Atualize a tela.');
- const changed=await ex.run('UPDATE portal_services SET name=?,description=?,hourly_cents=?,activity_type_id=?,active=?,updated_at=?,version=version+1 WHERE id=? AND version=?',name,description,cents,typeId,active,now,input.id,input.version);
+ // Spot novo refaz Recorrente e Fixo pela regra; Spot igual mantém os valores (o Comercial v2 passa a editá-los).
+ const d=derivedPrices(cents);
+ const changed=await ex.run('UPDATE portal_services SET name=?,description=?,recorrente_cents=CASE WHEN hourly_cents=? THEN recorrente_cents ELSE ? END,fixo_cents=CASE WHEN hourly_cents=? THEN fixo_cents ELSE ? END,hourly_cents=?,activity_type_id=?,active=?,updated_at=?,version=version+1 WHERE id=? AND version=?',name,description,cents,d.recorrenteCents,cents,d.fixoCents,cents,typeId,active,now,input.id,input.version);
  if(changed!==1){
   if(!await ex.first('SELECT 1 FROM portal_services WHERE id=?',input.id))throw new AppError('Não encontrado.',404);
   throw new AppError('Outra pessoa alterou este serviço. Atualize a tela.',409);

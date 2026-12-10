@@ -77,7 +77,7 @@ export async function seedBooking(database:Database,opts:{startsAt:string;endsAt
  let serviceId=opts.serviceId;
  if(!serviceId){
   serviceId=crypto.randomUUID();
-  await database.run('INSERT INTO portal_services(id,name,hourly_cents,activity_type_id,created_at,updated_at) VALUES(?,?,?,?,?,?)',serviceId,'Serviço '+serviceId.slice(0,6),10000,await addActivityType(database),t,t);
+  await database.run('INSERT INTO portal_services(id,name,hourly_cents,recorrente_cents,fixo_cents,activity_type_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',serviceId,'Serviço '+serviceId.slice(0,6),10000,9000,8000,await addActivityType(database),t,t);
  }
  let vesselId=opts.vesselId;
  if(!vesselId){
