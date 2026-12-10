@@ -5,7 +5,6 @@ import {db,type Executor,type Row} from './db';
 import {AppError,required,text,email} from './domain';
 import {type Member,isManager,requireCapability} from './permissions';
 import {defaultPassword,TEMPORARY_PASSWORD_DAYS} from './auth';
-import {reaisToCents} from './finance-requests';
 import {readProfileDefaults} from './alert-defaults';
 import {macroOf} from './maintenance-macro';
 
@@ -30,13 +29,8 @@ export function idList(value:unknown,label:string,max=200){
  if(!Array.isArray(value)||value.length>max||value.some(v=>typeof v!=='string'||!v||v.length>100))throw new AppError(`${label}: seleção inválida.`);
  return [...new Set(value as string[])];
 }
-/** Valor/hora do tipo de equipamento (base do lucro cessante): reais → centavos; vazio = sem valor/hora. */
-export function hourlyCents(value:unknown){
- if(value==null||value==='')return null;
- const cents=reaisToCents(value,'Valor/hora');
- if(cents>100000000)throw new AppError('Valor/hora: até R$ 1.000.000,00.');
- return cents;
-}
+/** Recusa de `hourlyValue` (Cadastros e Manutenção): o valor/hora do tipo é o Spot, definido só no Comercial. */
+export const HOURLY_MOVED='O valor/hora agora é o preço Spot do tipo, definido no Comercial › Equipamentos.';
 /** Controle de versão otimista: recusa gravar sobre um cadastro alterado por outra pessoa. */
 function fresh(old:Row|null,b:Row){
  if(old&&b.updatedAt!==old.updated_at)throw new AppError('Este cadastro foi alterado por outra pessoa. Atualize a tela e confira antes de salvar.',409);
@@ -161,14 +155,15 @@ export async function registryMutate(path:string,b:Row,member:Member){
  if(path==='registry/equipment-types'){
   const old=await existing('equipment_types',b.id,'Tipo de equipamento');fresh(old,b);
   const name=required(b.name,'Nome',100),description=text(b.description,500),tid=old?.id||id(),active=flag(b.active);
-  // Tipo macro e valor/hora: campo ausente mantém o que havia; vazio limpa.
+  // Tipo macro: campo ausente mantém o que havia; vazio limpa. O preço (Spot, Recorrente e Fixo) é só do Comercial.
   const macroType=b.macroType===undefined?(old?.macro_type??null):macroOf(b.macroType);
-  const hourly=b.hourlyValue===undefined?(old?.hourly_cents??null):hourlyCents(b.hourlyValue);
+  if(b.hourlyValue!==undefined)throw new AppError(HOURLY_MOVED);
   await db().tx(async tx=>{
-   await tx.run('INSERT INTO equipment_types(id,name,description,active,macro_type,hourly_cents,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,active=excluded.active,macro_type=excluded.macro_type,hourly_cents=excluded.hourly_cents,updated_at=excluded.updated_at',tid,name,description,active,macroType,hourly,old?.created_at||t,t);
+   // Os preços ficam fora do upsert: tipo novo nasce sem preço (os três nulos) e o existente mantém os que o Comercial definiu.
+   await tx.run('INSERT INTO equipment_types(id,name,description,active,macro_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,active=excluded.active,macro_type=excluded.macro_type,updated_at=excluded.updated_at',tid,name,description,active,macroType,old?.created_at||t,t);
    // O nome do tipo também aparece nos formulários de abastecimento.
    if(old&&old.name!==name)await tx.run('UPDATE equipment SET type=? WHERE type_id=?',name,tid);
-   await audit(tx,a,old?'Cadastros gerais: tipo de equipamento atualizado':'Cadastros gerais: tipo de equipamento cadastrado',tid,{before:old,after:{name,description,active,macroType,hourlyCents:hourly}});
+   await audit(tx,a,old?'Cadastros gerais: tipo de equipamento atualizado':'Cadastros gerais: tipo de equipamento cadastrado',tid,{before:old,after:{name,description,active,macroType}});
   });
   return {id:tid};
  }

@@ -18,6 +18,10 @@ export function reaisToCents(input:string):number|null{
  const cents=Math.round(Number(s)*100);
  return Number.isSafeInteger(cents)?cents:null;
 }
+/** Valor/hora do tipo de equipamento como a Manutenção e os Cadastros mostram (só leitura): o preço Spot, definido no Comercial.
+ * Espaços comuns (sem o espaço fixo do Intl), para o texto bater com o dos avisos. */
+export const hourlyReadLine=(cents:number|null|undefined)=>cents==null?'Sem preço · definido pelo Comercial':`${money(cents).replace(/\s/g,' ')}/h · preço Spot, definido pelo Comercial`;
+
 /** Centavos → texto do campo em reais ("1500,50"). */
 export const centsToReais=(cents:number|null|undefined)=>cents==null?'':(cents/100).toFixed(2).replace('.',',');
 

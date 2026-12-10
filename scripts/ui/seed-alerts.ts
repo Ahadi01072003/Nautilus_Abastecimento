@@ -6,6 +6,7 @@
 //  emit <n>: grava agora n avisos novos (para ver a fila andar com a tela aberta; o poll os traz em até 30 s).
 import {db,type Row} from '../../lib/db';
 import {emitAlert} from '../../lib/alerts';
+import {derivedPrices} from '../../lib/commercial-pricing';
 import {registryMutate} from '../../lib/registry';
 import {maintenanceMutate} from '../../lib/maintenance';
 import {planningMutate,planDetail} from '../../lib/planning';
@@ -37,7 +38,10 @@ async function ensure(me:Member):Promise<Ids>{
  let eq=await db().first<{id:string}>("SELECT id FROM equipment WHERE tag='ED-UI-01'");
  if(!eq){
   const typeId=(await db().first<{id:string}>("SELECT id FROM equipment_types WHERE name='Empilhadeira'"))?.id
-   ??((await registryMutate('registry/equipment-types',{name:'Empilhadeira',macroType:'empilhadeira',hourlyValue:'180,00'},me)) as Row).id;
+   ??((await registryMutate('registry/equipment-types',{name:'Empilhadeira',macroType:'empilhadeira'},me)) as Row).id;
+  // O preço do tipo é do Comercial: aqui (só desenvolvimento) grava Spot R$ 180,00 e os derivados direto, como o simulador.
+  const d=derivedPrices(18000);
+  await db().run('UPDATE equipment_types SET hourly_cents=18000,recorrente_cents=?,fixo_cents=? WHERE id=? AND hourly_cents IS NULL',d.recorrenteCents,d.fixoCents,typeId);
   const id=crypto.randomUUID();
   await db().run("INSERT INTO equipment(id,tag,description,type,type_id,fuel_ids,active) VALUES(?,?,'Empilhadeira da conferência de telas','Empilhadeira',?,ARRAY[]::text[],1)",id,'ED-UI-01',typeId);
   eq={id};

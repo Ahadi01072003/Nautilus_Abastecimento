@@ -6,6 +6,7 @@ import postgres from 'postgres';
 import {connect,setTestDatabase,type Database} from '../lib/db';
 import {hashPassword} from '../lib/auth';
 import {effectiveCaps,type Member} from '../lib/permissions';
+import {derivedPrices} from '../lib/commercial-pricing';
 
 export const ADMIN_URL=process.env.TEST_DATABASE_URL||'postgres://postgres@127.0.0.1:55432/postgres';
 process.env.DEFAULT_PASSWORD='Primeiro@2026';
@@ -61,6 +62,13 @@ export async function addLocation(database:Database,name?:string){
  await database.run("INSERT INTO locations(id,kind,name,created_at,updated_at) VALUES(?,'unidade',?,?,?)",id,name||`Unidade ${++counter}`,t,t);
  return id;
 }
+/** Preço do tipo de equipamento nos três valores (Spot e os derivados pela regra) ou os três nulos: o CHECK da 0044 exige tudo ou nada. */
+export async function priceType(database:Database,typeId:string,spotCents:number|null){
+ const d=spotCents==null?null:derivedPrices(spotCents);
+ await database.run('UPDATE equipment_types SET hourly_cents=?,recorrente_cents=?,fixo_cents=? WHERE id=?',spotCents,d?.recorrenteCents??null,d?.fixoCents??null,typeId);
+}
+/** Os três valores de um serviço a partir do Spot (para `saveService` e `commercial/services/save`). */
+export const servicePrices=(spotCents:number)=>({hourlyCents:spotCents,...derivedPrices(spotCents)});
 /** Tipo de atividade mínimo (ativo por padrão). Precisa de um membro existente como autor. */
 export async function addActivityType(database:Database,opts:{active?:boolean}={}){
  const n=++counter,id='at'+crypto.randomUUID().slice(0,8),t=new Date().toISOString(),author=await addMember(database,'manager');
@@ -77,7 +85,7 @@ export async function seedBooking(database:Database,opts:{startsAt:string;endsAt
  let serviceId=opts.serviceId;
  if(!serviceId){
   serviceId=crypto.randomUUID();
-  await database.run('INSERT INTO portal_services(id,name,hourly_cents,activity_type_id,created_at,updated_at) VALUES(?,?,?,?,?,?)',serviceId,'Serviço '+serviceId.slice(0,6),10000,await addActivityType(database),t,t);
+  await database.run('INSERT INTO portal_services(id,name,hourly_cents,recorrente_cents,fixo_cents,activity_type_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',serviceId,'Serviço '+serviceId.slice(0,6),10000,derivedPrices(10000).recorrenteCents,derivedPrices(10000).fixoCents,await addActivityType(database),t,t);
  }
  let vesselId=opts.vesselId;
  if(!vesselId){

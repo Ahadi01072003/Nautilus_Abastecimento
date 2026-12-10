@@ -1,26 +1,34 @@
 'use client';
 // Comercial › Clientes do portal: abrir o portal para uma empresa cliente (já cadastrada em Solicitantes ou
 // nova), ativar e desativar, e os usuários: criar (com o link de definição de senha para entregar), desativar
-// e gerar link novo. Cliente cadastrado é cliente ativo: sem aprovação e sem termos.
+// e gerar link novo. Cliente cadastrado é cliente ativo: sem aprovação e sem termos. As abas Cadastros em análise e
+// Recusados (commercial-signups.tsx) tratam o cadastro próprio do portal; a ficha traz classe, preços especiais e histórico (commercial-client-sheet.tsx).
 import {useCallback,useEffect,useState,type FormEvent} from 'react';
-import {AlertTriangle,ArrowLeft,Building2,Copy,LoaderCircle,LockKeyhole,Mail,Plus,Power,UserX,Ship} from 'lucide-react';
+import {AlertTriangle,ArrowLeft,Building2,LoaderCircle,LockKeyhole,Mail,Plus,Power,Repeat,UserX,Ship} from 'lucide-react';
 import {toast} from 'sonner';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Table,TableHeader,TableRow,TableHead,TableBody,TableCell} from '@/components/ui/table';
+import {Tabs,TabsList,TabsTrigger,TabsContent} from '@/components/ui/tabs';
 import {Skeleton} from '@/components/ui/skeleton';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Badge,Choice,Empty,Field,fmt,load,type R} from './kit';
+import {formatCnpj} from '@/lib/cnpj';
+import {type ClientClass} from '@/lib/commercial-pricing';
 import {Panel,send,errorText} from './commercial-kit';
+import {AnalyzeDialog,LinkDialog,SignupList,type ManualLink} from './commercial-signups';
+import {ClientSheetSections,classBadge} from './commercial-client-sheet';
 
 const PORTAL:Record<string,[string,string]>={sem_portal:['Sem portal','muted'],ativo:['Ativo','success'],inativo:['Inativo','danger']};
 const portalBadge=(s:string)=>{const [l,t]=PORTAL[s]||[s,'muted'];return <Badge tone={t}>{l}</Badge>;};
 const isLocked=(u:R)=>!!u.locked_until&&Date.parse(u.locked_until)>Date.now();
 type Modal={kind:'client'}|{kind:'user'}|{kind:'deactivateUser'|'passwordLink',user:R}|{kind:'deactivateClient'}|null;
-/** Link para entrega manual: o portal não envia e-mail daqui. Convite (7 dias) ou nova senha (1 hora). */
-type ManualLink={url:string,purpose:'convite'|'senha',name:string};
+type Tab='clientes'|'cadastros'|'recusados';
+const isTab=(v:unknown):v is Tab=>v==='clientes'||v==='cadastros'||v==='recusados';
 
-export default function CommercialClients({refreshKey}:{refreshKey:number}){
+/** `initialTab` vem do aviso do sino (cadastro em análise); `onChanged` avisa o menu para recontar os cadastros. */
+export default function CommercialClients({refreshKey,initialTab,onChanged}:{refreshKey:number,initialTab?:string|null,onChanged?:()=>void}){
+ const [tab,setTab]=useState<Tab>(isTab(initialTab)?initialTab:'clientes'),[analyzeId,setAnalyzeId]=useState<string|null>(null),[pending,setPending]=useState(0),[signupsTick,setSignupsTick]=useState(0),[classOpen,setClassOpen]=useState(false);
  const [list,setList]=useState<R[]|null>(null),[error,setError]=useState('');
  const [orgId,setOrgId]=useState<string|null>(null),[detail,setDetail]=useState<R|null>(null),[detailError,setDetailError]=useState('');
  const [modal,setModal]=useState<Modal>(null),[form,setForm]=useState<R>({}),[saving,setSaving]=useState(false),[formError,setFormError]=useState('');
@@ -35,13 +43,19 @@ export default function CommercialClients({refreshKey}:{refreshKey:number}){
  useEffect(()=>{if(orgId)void refreshDetail(orgId);},[refreshDetail,refreshKey,orgId]);
 
  function openClient(id:string){setDetail(null);setDetailError('');setOrgId(id);}
- function back(){setOrgId(null);setDetail(null);}
+ function back(){setOrgId(null);setDetail(null);setClassOpen(false);}
  function open(m:Exclude<Modal,null>){
   setFormError('');setModal(m);
   if(m.kind==='client')setForm({mode:'existente',orgId:'',name:'',acronym:'',color:'#1F6F8B'});
   else if(m.kind==='user')setForm({name:'',email:''});
   else setForm({});
  }
+
+ const refreshPending=useCallback(async()=>{try{setPending((await load<{signups:number}>('commercial/counts')).signups);}catch{/* o número é só um atalho; a lista mostra o erro */}},[]);
+ // eslint-disable-next-line react-hooks/set-state-in-effect -- Contador recebido de uma consulta assíncrona ao servidor.
+ useEffect(()=>{void refreshPending();},[refreshPending,refreshKey,signupsTick]);
+ /** Depois de aprovar, recusar ou reabrir: atualiza as listas, o número da aba e o do menu. */
+ function signupsChanged(){setSignupsTick(t=>t+1);void refreshList();onChanged?.();}
  async function setActive(active:boolean){
   if(!orgId)return;
   try{await send(active?'commercial/clients/reactivate':'commercial/clients/deactivate',{orgId});toast.success(active?'Cliente reativado.':'Cliente desativado. As sessões dos usuários foram encerradas.');setModal(null);await Promise.all([refreshList(),refreshDetail(orgId)]);}
@@ -67,7 +81,6 @@ export default function CommercialClients({refreshKey}:{refreshKey:number}){
    if(orgId)await Promise.all([refreshList(),refreshDetail(orgId)]);
   }catch(err){setFormError(errorText(err));}finally{setSaving(false);}
  }
- async function copy(){try{await navigator.clipboard.writeText(link?.url||'');toast.success('Link copiado.');}catch{toast.error('Não foi possível copiar. Selecione o link e copie manualmente.');}}
 
  if(error&&!list)return <div className="error-panel"><AlertTriangle/><h2>Não foi possível carregar os clientes</h2><p>{error}</p><Button onClick={()=>void refreshList()}>Tentar novamente</Button></div>;
  if(!list)return <div className="loading-grid"><Skeleton className="h-64 rounded-xl"/></div>;
@@ -75,27 +88,33 @@ export default function CommercialClients({refreshKey}:{refreshKey:number}){
  const c=detail?.client;
 
  return <div className="cm-stack">
-  {!orgId&&<Panel title="Clientes do portal" subtitle="Empresas da categoria Cliente em Solicitantes e a situação do portal de cada uma."
+  {!orgId&&<Tabs className="cm-tabs" value={tab} onValueChange={v=>{if(isTab(v))setTab(v);}}>
+   <TabsList className="n-tabs"><TabsTrigger value="clientes">Clientes</TabsTrigger><TabsTrigger value="cadastros">Cadastros em análise{pending>0&&<span className="cm-tabcount" aria-label={`${pending} em análise`}>{pending}</span>}</TabsTrigger><TabsTrigger value="recusados">Recusados</TabsTrigger></TabsList>
+   <TabsContent value="clientes"><Panel title="Clientes do portal" subtitle="Empresas da categoria Cliente em Solicitantes e a situação do portal de cada uma."
    action={<Button className="primary-action" onClick={()=>open({kind:'client'})}><Plus size={16}/> Novo cliente do portal</Button>}>
-   {list.length?<div className="table-scroll cm-cards"><Table><TableHeader><TableRow><TableHead>Cliente</TableHead><TableHead>Portal</TableHead><TableHead className="text-right">Usuários</TableHead><TableHead/></TableRow></TableHeader><TableBody>
-    {list.map(o=><TableRow key={o.org_id}><TableCell className="cm-wrap"><b>{o.name}</b> <small className="cm-muted">{o.acronym}</small></TableCell><TableCell data-label="Portal">{portalBadge(o.portal)}</TableCell><TableCell className="text-right numeric" data-label="Usuários">{o.users}</TableCell>
+   {list.length?<div className="table-scroll cm-cards cm-cards-lg"><Table><TableHeader><TableRow><TableHead>Cliente</TableHead><TableHead>Portal</TableHead><TableHead>Classe</TableHead><TableHead className="text-right">Usuários</TableHead><TableHead/></TableRow></TableHeader><TableBody>
+    {list.map(o=><TableRow key={o.org_id}><TableCell className="cm-wrap"><b>{o.name}</b> <small className="cm-muted">{o.acronym}</small></TableCell><TableCell data-label="Portal">{portalBadge(o.portal)}</TableCell><TableCell data-label="Classe">{o.client_class?classBadge(o.client_class as ClientClass):<span className="cm-muted">—</span>}</TableCell><TableCell className="text-right numeric" data-label="Usuários">{o.users}</TableCell>
      <TableCell className="cm-act-row"><div className="cm-row cm-end">{o.portal==='sem_portal'
       ?<Button size="sm" variant="outline" disabled={saving} onClick={async()=>{setSaving(true);try{await send('commercial/clients/create',{orgId:o.org_id});toast.success('Portal aberto.');await refreshList();openClient(o.org_id);}catch(e){toast.error(errorText(e));}finally{setSaving(false);}}}><Plus size={14}/> Abrir portal</Button>
-      :<Button size="sm" variant="outline" onClick={()=>openClient(o.org_id)}>Usuários</Button>}</div></TableCell></TableRow>)}
+      :<Button size="sm" variant="outline" onClick={()=>openClient(o.org_id)}>Ficha</Button>}</div></TableCell></TableRow>)}
    </TableBody></Table></div>:<Empty icon={Building2} title="Nenhuma empresa cliente" description="Crie o primeiro cliente do portal com o botão acima."/>}
-  </Panel>}
+  </Panel></TabsContent>
+   <TabsContent value="cadastros"><SignupList status="em_analise" refreshKey={refreshKey+signupsTick} onAnalyze={setAnalyzeId} onChanged={signupsChanged}/></TabsContent>
+   <TabsContent value="recusados"><SignupList status="recusado" refreshKey={refreshKey+signupsTick} onAnalyze={setAnalyzeId} onChanged={signupsChanged}/></TabsContent>
+  </Tabs>}
 
   {orgId&&!c&&(detailError?<div className="error-panel"><AlertTriangle/><h2>Não foi possível abrir o cliente</h2><p>{detailError}</p><div className="cm-row cm-center"><Button onClick={()=>void refreshDetail(orgId)}>Tentar novamente</Button><Button variant="outline" onClick={back}><ArrowLeft size={15}/> Voltar à lista</Button></div></div>:<Skeleton className="h-64 rounded-xl"/>)}
   {orgId&&c&&<>
    <div><Button variant="outline" onClick={back}><ArrowLeft size={15}/> Voltar à lista</Button></div>
-   <Panel title={<>{c.name} {c.active?<Badge tone="success">Ativo</Badge>:<Badge tone="danger">Inativo</Badge>}</>} subtitle={`${c.acronym} · portal aberto por ${c.created_by_name||'—'} em ${fmt(c.created_at)}`}
-    action={c.active?<Button variant="outline" onClick={()=>open({kind:'deactivateClient'})}><Power size={15}/> Desativar</Button>:<Button className="primary-action" onClick={()=>void setActive(true)}><Power size={15}/> Reativar</Button>}>
+   <Panel title={<>{c.name} {c.active?<Badge tone="success">Ativo</Badge>:<Badge tone="danger">Inativo</Badge>} {classBadge(c.client_class as ClientClass)}</>} subtitle={`${c.acronym} · portal aberto por ${c.created_by_name||'—'} em ${fmt(c.created_at)}`}
+    action={<div className="cm-row cm-end"><Button variant="outline" onClick={()=>setClassOpen(true)}><Repeat size={15}/> Trocar classe</Button>{c.active?<Button variant="outline" onClick={()=>open({kind:'deactivateClient'})}><Power size={15}/> Desativar</Button>:<Button className="primary-action" onClick={()=>void setActive(true)}><Power size={15}/> Reativar</Button>}</div>}>
+    <dl className="cm-facts cm-facts-tight"><div className="wide"><dt>{detail!.cnpjs.length===1?'CNPJ':'CNPJs'}</dt><dd>{detail!.cnpjs.length?<ul className="cm-cnpjs">{detail!.cnpjs.map((k:R)=><li key={k.cnpj}>{formatCnpj(k.cnpj)}</li>)}</ul>:<span className="cm-muted">Nenhum CNPJ cadastrado.</span>}</dd></div></dl>
     {!c.active&&<div className="notice warn cm-inner"><AlertTriangle size={17}/><span>Cliente inativo: ninguém dele entra no portal. Reative para criar usuários ou gerar links.</span></div>}
    </Panel>
 
    <Panel title="Usuários" subtitle="Cada usuário recebe um link para definir a senha. O portal não envia e-mail: entregue o link por um canal confiável."
     action={c.active?<Button className="primary-action" onClick={()=>open({kind:'user'})}><Plus size={16}/> Novo usuário</Button>:undefined}>
-    {detail!.users.length?<div className="table-scroll cm-cards"><Table><TableHeader><TableRow><TableHead>Nome</TableHead><TableHead>E-mail</TableHead><TableHead>Acesso</TableHead><TableHead>Último acesso</TableHead><TableHead/></TableRow></TableHeader><TableBody>
+    {detail!.users.length?<div className="table-scroll cm-cards cm-cards-lg"><Table><TableHeader><TableRow><TableHead>Nome</TableHead><TableHead>E-mail</TableHead><TableHead>Acesso</TableHead><TableHead>Último acesso</TableHead><TableHead/></TableRow></TableHeader><TableBody>
      {detail!.users.map((u:R)=><TableRow key={u.id}><TableCell><b>{u.name}</b></TableCell><TableCell className="cm-wrap" data-label="E-mail">{u.email}</TableCell>
       <TableCell data-label="Acesso">{!u.active?<Badge>Inativo</Badge>:isLocked(u)?<Badge tone="danger">Bloqueado 15 min</Badge>:u.has_password?<Badge tone="success">Ativo</Badge>:<Badge tone="warning">Senha não definida</Badge>}</TableCell>
       <TableCell data-label="Último acesso">{u.last_login_at?fmt(u.last_login_at):'—'}</TableCell>
@@ -108,7 +127,11 @@ export default function CommercialClients({refreshKey}:{refreshKey:number}){
     {detail!.vessels.length?<ul className="cm-vessels">{detail!.vessels.map((v:R)=><li key={v.id}><Ship size={16}/><b>{v.name}</b><span>{[v.imo?`IMO ${v.imo}`:'Sem IMO',v.flag].filter(Boolean).join(' · ')}</span></li>)}</ul>
      :<Empty icon={Ship} title="Nenhuma embarcação" description="O cliente cadastra a embarcação no primeiro pedido."/>}
    </Panel>
+
+   <ClientSheetSections detail={detail!} classOpen={classOpen} onClassClose={()=>setClassOpen(false)} onChanged={async()=>{await Promise.all([refreshDetail(orgId),refreshList()]);}}/>
   </>}
+
+  <AnalyzeDialog id={analyzeId} onClose={()=>setAnalyzeId(null)} onDone={signupsChanged} onLink={setLink}/>
 
   <Dialog open={!!modal} onOpenChange={v=>{if(!saving&&!v)setModal(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow"><Building2 size={16}/> COMERCIAL</div>
    <DialogTitle>{{client:'Novo cliente do portal',user:'Novo usuário',passwordLink:'Gerar link de senha',deactivateUser:'Desativar usuário',deactivateClient:'Desativar cliente'}[modal?.kind||'client']}</DialogTitle>
@@ -141,11 +164,6 @@ export default function CommercialClients({refreshKey}:{refreshKey:number}){
      {saving?<><LoaderCircle className="animate-spin" size={16}/> Salvando…</>:{client:'Abrir portal',user:'Criar e gerar link',passwordLink:'Gerar link',deactivateUser:'Desativar',deactivateClient:'Desativar'}[modal?.kind||'client']}</Button></div></form>
   </DialogContent></Dialog>
 
-  <Dialog open={link!==null} onOpenChange={v=>{if(!v)setLink(null)}}><DialogContent className="n-dialog"><DialogHeader><div className="modal-eyebrow">{link?.purpose==='senha'?<><LockKeyhole size={16}/> NOVA SENHA</>:<><Mail size={16}/> CONVITE</>}</div>
-   <DialogTitle>{link?.purpose==='senha'?'Link de nova senha':'Link para definir a senha'}</DialogTitle><DialogDescription>Para {link?.name}. O portal não envia e-mail: entregue o link manualmente.</DialogDescription></DialogHeader>
-   <div className="notice warn"><AlertTriangle size={17}/><span>{link?.purpose==='senha'?'Entregue só ao próprio usuário, por um canal confiável. Vale 1 hora e uma única vez; quem tiver o link define a senha da conta.':'Entregue só ao próprio usuário. Vale 7 dias e uma única vez.'}</span></div>
-   <Input readOnly aria-label="Link" value={link?.url||''} onFocus={e=>e.currentTarget.select()}/>
-   <div className="modal-footer"><Button type="button" variant="outline" onClick={()=>setLink(null)}>Fechar</Button><Button type="button" className="primary-action" onClick={()=>void copy()}><Copy size={16}/> Copiar</Button></div>
-  </DialogContent></Dialog>
+  <LinkDialog link={link} onClose={()=>setLink(null)}/>
  </div>;
 }

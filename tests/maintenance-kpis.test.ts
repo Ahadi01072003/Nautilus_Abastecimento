@@ -2,7 +2,7 @@
 // editável pela Manutenção e usada para congelar o lucro cessante só nas horas de jornada.
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,seedOperation,key} from './helpers';
+import {freshDatabase,addMember,seedOperation,key,priceType} from './helpers';
 import {registryMutate} from '../lib/registry';
 import {maintenanceMutate,maintenanceRecord,maintenanceRecords,jornadaSetting} from '../lib/maintenance';
 import {DEFAULT_JORNADA} from '../lib/maintenance-jornada';
@@ -31,7 +31,8 @@ test('jornada padrão 08:00–20:00 vem da migração',async()=>{
 });
 
 test('concluir corretiva de sexta 18h a segunda 10h congela 28 h',async()=>{
- const {id:typeId}=await registryMutate('registry/equipment-types',{name:'Empilhadeira',hourlyValue:'180,00'},manager) as Row;
+ const {id:typeId}=await registryMutate('registry/equipment-types',{name:'Empilhadeira'},manager) as Row;
+ await priceType(db,typeId,18000);
  await db.run('UPDATE equipment SET type_id=? WHERE id=?',typeId,'eq1');
  // sexta 06/11 18:00 SP (21:00Z) até segunda 09/11 10:00 SP (13:00Z): 2 + 12 + 12 + 2 h dentro de 08:00–20:00
  const r=await maintenanceMutate('maint/corrective',{operationKey:key(),equipmentId:'eq1',origin:'outro',failure:'Vazamento',responsibleName:'Equipe da oficina',stopped:true,
@@ -114,7 +115,8 @@ test('periodOf: padrão são os 30 dias até hoje (SP); fim limitado a agora; an
 });
 
 test('kpis: operação pela maior leitura até o fim menos a maior antes do início',async()=>{
- typeE1=(await registryMutate('registry/equipment-types',{name:'Empilhadeira KPI',macroType:'empilhadeira',hourlyValue:'180,00'},manager) as Row).id;
+ typeE1=(await registryMutate('registry/equipment-types',{name:'Empilhadeira KPI',macroType:'empilhadeira'},manager) as Row).id;
+ await priceType(db,typeE1,18000);
  const e=await newEq();
  await reading(e,100,'2026-10-31T15:00:00Z');await reading(e,130,'2026-11-05T15:00:00Z');await reading(e,150,'2026-11-20T15:00:00Z');
  await reading(e,9999,'2026-11-05T15:00:00Z','odometro');

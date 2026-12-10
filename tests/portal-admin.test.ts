@@ -1,6 +1,6 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addPortalClient,addPortalUser,addMember,addLocation} from './helpers';
+import {freshDatabase,addPortalClient,addPortalUser,addMember,addLocation,servicePrices} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {portalLogin,portalSession,acceptInvite} from '../lib/portal-auth';
 import {submitBooking,answerProposal} from '../lib/bookings';
@@ -45,8 +45,8 @@ async function withAppUrl<T>(value:string|undefined,fn:()=>Promise<T>):Promise<T
 }
 
 test('lista fixa de rotas do Comercial',()=>{
- assert.deepEqual([...COMMERCIAL_ROUTES.GET].sort(),['commercial/berths','commercial/booking','commercial/booking/free-berths','commercial/bookings','commercial/client','commercial/clients','commercial/counts','commercial/occupancy','commercial/services']);
- assert.deepEqual([...COMMERCIAL_ROUTES.POST].sort(),['commercial/berths/save','commercial/blocks/add','commercial/blocks/remove','commercial/bookings/cancel','commercial/bookings/confirm','commercial/bookings/propose','commercial/bookings/refuse','commercial/clients/create','commercial/clients/deactivate','commercial/clients/reactivate','commercial/services/save','commercial/users/create','commercial/users/deactivate','commercial/users/password-link']);
+ assert.deepEqual([...COMMERCIAL_ROUTES.GET].sort(),['commercial/berths','commercial/booking','commercial/booking/free-berths','commercial/bookings','commercial/client','commercial/clients','commercial/counts','commercial/equipment-prices','commercial/occupancy','commercial/services','commercial/signup','commercial/signups']);
+ assert.deepEqual([...COMMERCIAL_ROUTES.POST].sort(),['commercial/berths/save','commercial/blocks/add','commercial/blocks/remove','commercial/bookings/cancel','commercial/bookings/confirm','commercial/bookings/propose','commercial/bookings/refuse','commercial/client-prices/remove','commercial/client-prices/save','commercial/clients/class','commercial/clients/create','commercial/clients/deactivate','commercial/clients/reactivate','commercial/equipment-prices/save','commercial/services/save','commercial/signups/approve','commercial/signups/refuse','commercial/signups/reopen','commercial/users/create','commercial/users/deactivate','commercial/users/password-link']);
 });
 
 test('sem o acesso comercial: 403 em toda rota; rota desconhecida: 404',async()=>{
@@ -177,7 +177,7 @@ async function scenario():Promise<Flow>{
  const com=await comercial();
  await db.run('UPDATE berths SET active=0');
  const berth=(await mut('commercial/berths/save',{name:'Berço '+(++seq),locationId:loc,active:true},com)).id as string;
- const service=(await mut('commercial/services/save',{name:'Serviço '+(++seq),description:'Desc',hourlyCents:120000,activityTypeId:flow,active:true},com)).id as string;
+ const service=(await mut('commercial/services/save',{name:'Serviço '+(++seq),description:'Desc',...servicePrices(120000),activityTypeId:flow,active:true},com)).id as string;
  const {orgId}=await addPortalClient(db,{name:'Cliente Fluxo '+seq});
  const u=await addPortalUser(db,orgId);
  return {com,berth,service,email:u.email,s:{user:{id:u.id,org_id:orgId,name:'Pessoa',email:u.email},sessionId:'x'}};
@@ -206,19 +206,19 @@ test('berços, bloqueios, ocupação e serviços',async()=>{
  // O tipo de sistema (OS sem fluxo) não é oferecido; o tipo inativo de um serviço vem marcado como inativo.
  const sys=(await db.tx(tx=>freeType(tx,com))).id as string;
  const off=(await flowsMutate('flows/save',{code:'OFF'+seq,name:'Desligado '+seq,steps:[{key:'off-0001',name:'Etapa'}]},(await addMember(db,'manager'))) as {id:string}).id;
- const offService=(await mut('commercial/services/save',{name:'Serviço OFF '+seq,hourlyCents:100,activityTypeId:off,active:true},com)).id as string;
+ const offService=(await mut('commercial/services/save',{name:'Serviço OFF '+seq,...servicePrices(100),activityTypeId:off,active:true},com)).id as string;
  await db.run('UPDATE activity_types SET active=0 WHERE id=?',off);
  const after=await g('commercial/services',com);
  assert.ok(!after.activityTypes.some((t:Row)=>t.id===sys));
  assert.ok(after.activityTypes.some((t:Row)=>t.id===off&&t.active===0));
  assert.ok(after.services.some((x:Row)=>x.id===offService));
- await rejects(mut('commercial/services/save',{name:'Serviço SYS '+seq,hourlyCents:100,activityTypeId:sys,active:true},com),400);
+ await rejects(mut('commercial/services/save',{name:'Serviço SYS '+seq,...servicePrices(100),activityTypeId:sys,active:true},com),400);
 });
 
 test('pedidos: proposta, confirmação, cancelamento e recusa enviam e-mail pelo after() só com e-mail ligado',async()=>{
  const {com,berth,service,s,email}=await scenario();
  const {id}=await submitBooking(db,s,{serviceId:service,vessel:{name:'Barco Mail'},startsAt:hour(48),endsAt:hour(50)});
- assert.deepEqual(await g('commercial/counts',com),{pending:1});
+ assert.deepEqual(await g('commercial/counts',com),{pending:1,signups:0});
  const list=await g('commercial/bookings',com,'?status=em_validacao') as Row[];
  assert.ok(list.some(b=>b.id===id&&b.computed_cents===240000));
  await rejects(g('commercial/bookings',com,'?status=xyz'),400);

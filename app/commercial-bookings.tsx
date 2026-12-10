@@ -12,6 +12,8 @@ import {Textarea} from '@/components/ui/textarea';
 import {Empty,Field,fmt,load,type R} from './kit';
 import {Panel,BookingBadge,BOOKING_STATUS,STALE,send,isConflict,errorText,money,priceLine,reaisToCents,centsToReais} from './commercial-kit';
 import {periodLabel,osLabel} from '@/lib/agenda-time';
+import {CLASS_LABEL,isClientClass,type ClientClass} from '@/lib/commercial-pricing';
+import {classBadge} from './commercial-client-sheet';
 
 const PENDING=['em_validacao','aceita'];
 const FILTERS:{id:string,label:string}[]=[{id:'pendentes',label:'Esperando ação'},{id:'todos',label:'Todos'},...Object.entries(BOOKING_STATUS).map(([id,s])=>({id,label:s.label}))];
@@ -20,6 +22,15 @@ const TAX='Impostos conforme a legislação, destacados na nota fiscal.';
 /** Mensagem do servidor quando a versão enviada já não vale (lib/bookings CHANGED). */
 const SERVER_CHANGED=/mudou/i;
 const period=(b:R)=>periodLabel({startsAt:b.starts_at,endsAt:b.ends_at});
+/** Classe do cliente no envio (a do preço gravado) e a de hoje; pedidos antigos sem classe contam como Spot. */
+const sentClass=(b:R):ClientClass=>isClientClass(b.client_class)?b.client_class:'spot';
+const nowClass=(b:R):ClientClass=>isClientClass(b.org_class)?b.org_class:sentClass(b);
+/** A tabela de hoje (classe e preço especial atuais) dá outro valor por hora que o gravado no envio. */
+const OPEN=['em_validacao','proposta_enviada','aceita'];
+/** Só pedidos ainda abertos mostram a tabela e a classe de hoje: nos encerrados não há mais decisão de preço. */
+const isOpen=(b:R)=>OPEN.includes(b.status);
+const classChanged=(b:R)=>isOpen(b)&&nowClass(b)!==sentClass(b);
+const repriced=(b:R)=>isOpen(b)&&b.current_hourly_cents!=null&&b.current_hourly_cents!==b.hourly_cents;
 
 export default function CommercialBookings({refreshKey,onChanged}:{refreshKey:number,onChanged?:()=>void}){
  const [list,setList]=useState<R[]|null>(null),[error,setError]=useState('');
@@ -63,7 +74,7 @@ export default function CommercialBookings({refreshKey,onChanged}:{refreshKey:nu
    </div>
    {rows.length?<ul className="cm-queue">{rows.map(b=><li key={b.id}><button type="button" className={`cm-qitem ${selected===b.id?'on':''}`} aria-current={selected===b.id?'true':undefined} onClick={()=>open(b.id)}>
     <span className="cm-qtop"><b className="cm-os">{osLabel(b.os_number)}</b><BookingBadge status={b.status}/></span>
-    <span className="cm-qorg">{b.org_name}</span>
+    <span className="cm-qorg">{b.org_name} <span className="cm-qclass">{classBadge(sentClass(b))}{classChanged(b)&&<small className="cm-qnow">agora {CLASS_LABEL[nowClass(b)]}</small>}</span></span>
     <span className="cm-qmeta">{b.service_name} · {b.vessel_name}</span>
     <span className="cm-qfoot"><span>{period(b)} · {b.hours} h</span><b>{money(b.proposed_cents??b.computed_cents)}</b></span>
    </button></li>)}</ul>
@@ -111,7 +122,8 @@ function Detail({b,alert,onBack,onDone,onConflict}:{b:R,alert:string,onBack:()=>
   <section className="cm-price" aria-label="Preço">
    <span className="cm-eyebrow">Preço calculado</span>
    <strong className="cm-price-line">{priceLine(b.hours,b.hourly_cents)}</strong>
-   <small>Valor por hora gravado no envio do pedido. Valores sem impostos.</small>
+   <small>Valor por hora gravado no envio do pedido, na classe do cliente naquele dia. Valores sem impostos.</small>
+   <div className="cm-classline"><span>Classe no envio: {classBadge(sentClass(b))}</span>{classChanged(b)&&<span>Classe atual: {classBadge(nowClass(b))}</span>}</div>
    {b.proposed_cents!=null&&<div className="cm-proposal">
     <div><span className="cm-eyebrow">Valor proposto{b.proposal_version>1?` · versão ${b.proposal_version}`:''}</span><strong>{money(b.proposed_cents)}</strong>{adjusted&&<small>{b.proposed_cents<b.computed_cents?'Desconto':'Acréscimo'} de {money(Math.abs(b.proposed_cents-b.computed_cents))} sobre o calculado.</small>}</div>
     {b.proposal_text&&<div><span className="cm-eyebrow">Texto ao cliente</span><p>{b.proposal_text}</p></div>}
@@ -184,6 +196,7 @@ function Actions({b,onDone,onConflict}:{b:R,onDone:(msg:string)=>Promise<void>,o
    {mode==='propose'&&<>
     <div className="form-grid">
      <Field label="Valor proposto (R$) *" hint={cents==null?'Ex.: 6.000,00':cents===b.computed_cents?'Igual ao calculado.':`Calculado: ${money(b.computed_cents)}. Ajuste de ${money(Math.abs(cents-b.computed_cents))} ${cents<b.computed_cents?'para menos':'para mais'}.`}><Input required inputMode="decimal" value={value} onChange={e=>setValue(e.target.value)}/></Field>
+     {repriced(b)&&<div className="cm-taxnote wide"><Info size={15}/><span>Pela tabela de hoje: {money(b.current_hourly_cents)}/h, ou {money(b.hours*b.current_hourly_cents)} em {b.hours} h.{classChanged(b)?` Classe atual: ${CLASS_LABEL[nowClass(b)]}.`:''} O valor calculado segue o do envio; ajuste aqui se quiser propor o de hoje.</span></div>}
      <div className="cm-taxnote"><Info size={15}/><span>O cliente vê o valor com o aviso: “{TAX}”</span></div>
      <Field label="Texto ao cliente" wide hint="Opcional. Aparece com o valor na proposta."><Textarea maxLength={1000} rows={3} value={text} onChange={e=>setText(e.target.value)}/></Field>
      <Field label="Nota interna" wide hint="Opcional. Só o Comercial vê. Use para justificar o ajuste."><Textarea maxLength={1000} rows={2} value={note} onChange={e=>setNote(e.target.value)}/></Field>

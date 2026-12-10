@@ -36,7 +36,7 @@ const booking=async(over:{status?:string;s?:number;e?:number}={})=>{
  await db.run("INSERT INTO portal_users(id,org_id,name,email,created_at) VALUES(?,?,'Ana',?,?)",u,o,`u${n}@x.com`,t());
  await db.run("INSERT INTO vessels(id,org_id,name,created_at,updated_at) VALUES(?,?,'Navio',?,?)",v,o,t(),t());
  await db.run("INSERT INTO activity_types(id,code,name,created_at,created_by,updated_at) VALUES(?,?,?,?,?,?)",'at'+n,'AT'+n,'Atividade '+n,t(),m.id,t());
- await db.run("INSERT INTO portal_services(id,name,hourly_cents,activity_type_id,created_at,updated_at) VALUES(?,?,10000,?,?,?)",sv,'Serviço '+n,'at'+n,t(),t());
+ await db.run("INSERT INTO portal_services(id,name,hourly_cents,recorrente_cents,fixo_cents,activity_type_id,created_at,updated_at) VALUES(?,?,10000,9000,8000,?,?,?)",sv,'Serviço '+n,'at'+n,t(),t());
  return db.run("INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,status,created_at) VALUES(?,?,?,?,?,?,?,?,2,10000,20000,?,?)",
   'bk'+n,1000+n,o,u,sv,v,at(over.s??8),at(over.e??10),over.status??'em_validacao',t());
 };

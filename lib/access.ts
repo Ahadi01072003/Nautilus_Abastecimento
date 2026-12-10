@@ -29,7 +29,7 @@ export const planningModules=['plan-fluxos','plan-atividade','plan-os','plan-d1'
 export const operationModules=['op-painel','op-os','op-registro','op-checklist'];
 export const maintenanceModules=['man-kpis','man-painel','man-criterios','man-checklists','man-ncs','man-corretivas','man-documentos','man-leituras'];
 export const toolsModules=['fer-painel','fer-inventario','fer-movimentar','fer-emprestimos','fer-cadastros'];
-export const commercialModules=['com-pedidos','com-bercos','com-servicos','com-clientes'];
+export const commercialModules=['com-pedidos','com-bercos','com-servicos','com-equipamentos','com-clientes'];
 export const financeModules=['fin-painel','fin-solicitacoes','fin-tarifas','fin-config'];
 /** Comercial: gestor ou quem tem o acesso `comercial` (acesso único: pedidos, berços, serviços e clientes do portal). */
 export function canCommercial(a:Member){return has(a,'comercial');}

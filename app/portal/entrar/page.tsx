@@ -27,7 +27,7 @@ function Entrar(){
  }
 
  return <AccessFrame>
-  <header><h2>Entrar</h2><p>Use o e-mail cadastrado pelo Comercial da Nautilus.</p></header>
+  <header><h2>Entrar</h2><p>Use o e-mail do seu cadastro.</p></header>
   {error&&<Alert kind="error">{error}</Alert>}
   <form className="p-form" onSubmit={login}>
    <label className="p-field"><span>E-mail</span>
@@ -38,6 +38,6 @@ function Entrar(){
    </label>
    <button className="p-btn p-btn-main" disabled={busy}>{busy?'Entrando…':'Entrar'}</button>
   </form>
-  <div className="e-links"><Link href="/portal/senha">Esqueci a senha</Link></div>
+  <div className="e-links"><Link href="/portal/senha">Esqueci a senha</Link><Link href="/portal/cadastro">Primeiro acesso? Cadastre sua empresa</Link></div>
  </AccessFrame>;
 }

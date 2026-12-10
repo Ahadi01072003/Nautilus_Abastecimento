@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase} from './helpers';
-import {ALERT_ORDER,ALERT_TYPES,DEFAULT_PROFILE_TYPES,MODULE_LABEL,cleanTypes,effectiveTypes,sameTypes,targetFor,visibleTypes,withType} from '../lib/alert-types';
+import {ALERT_ORDER,ALERT_TYPES,COMMERCIAL_TYPES,DEFAULT_PROFILE_TYPES,MODULE_LABEL,canResolve,cleanTypes,defaultTypesFor,effectiveTypes,sameTypes,targetFor,visibleTypes,withType} from '../lib/alert-types';
 import type {Member} from '../lib/permissions';
 
 const who=(profile:Member['profile'],capabilities:string[]=[]):Member=>({id:'1',name:'x',profile,capabilities});
@@ -35,8 +35,8 @@ test('targetFor: abastecimento segue quem agenda e quem registra',()=>{
 });
 
 test('catálogo: rótulos, módulos e ordem da tabela 7.1',()=>{
- assert.deepEqual(ALERT_ORDER.map(t=>ALERT_TYPES[t].label),['NC crítica','Corretiva aberta','Equipamento bloqueado','Equipamento liberado','Preventiva atrasada','OS lançada','OS cancelada','Impacto que pausa a OS','Etapa ou OS em atraso','Impacto apontado na OS','Nova solicitação de abastecimento','Abastecimento agendado','Estoque mínimo','Documento vencendo','Documento vencido']);
- assert.deepEqual(MODULE_LABEL,{manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento'});
+ assert.deepEqual(ALERT_ORDER.map(t=>ALERT_TYPES[t].label),['NC crítica','Corretiva aberta','Equipamento bloqueado','Equipamento liberado','Preventiva atrasada','OS lançada','OS cancelada','Impacto que pausa a OS','Etapa ou OS em atraso','Impacto apontado na OS','Nova solicitação de abastecimento','Abastecimento agendado','Estoque mínimo','Documento vencendo','Documento vencido','Cadastro do portal em análise','Novo pedido do portal','Proposta respondida pelo cliente']);
+ assert.deepEqual(MODULE_LABEL,{manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento',comercial:'Comercial'});
  assert.equal(ALERT_TYPES.nc_critica.severity,'critico');
  assert.equal(ALERT_TYPES.equipamento_liberado.severity,'ok');
  assert.equal(ALERT_TYPES.os_lancada.severity,'info');
@@ -45,7 +45,8 @@ test('catálogo: rótulos, módulos e ordem da tabela 7.1',()=>{
  assert.equal(ALERT_TYPES.equipamento_bloqueado.module,'manutencao');
  assert.equal(ALERT_TYPES.os_atraso.module,'os');
  assert.equal(ALERT_TYPES.os_impacto_apontado.module,'os');
- assert.deepEqual(ALERT_ORDER.slice(-2),['doc_vencendo','doc_vencido']);
+ assert.deepEqual(ALERT_ORDER.slice(-5),['doc_vencendo','doc_vencido','portal_cadastro','portal_pedido','portal_resposta']);
+ for(const t of ['portal_cadastro','portal_pedido','portal_resposta'] as const){assert.equal(ALERT_TYPES[t].module,'comercial',t);assert.equal(ALERT_TYPES[t].severity,'info',t);assert.equal(ALERT_TYPES[t].repeats,true,t);}
 });
 
 test('targetFor: os novos alertas levam à tela certa ou a lugar nenhum',()=>{
@@ -99,6 +100,7 @@ test('visibleTypes: só o que o perfil e os acessos do formulário permitem rece
  assert.ok(!visibleTypes('planner',[],[]).includes('abast_solicitacao'));
  assert.ok(visibleTypes('planner',['abastecimento'],[]).includes('abast_solicitacao'));
  assert.ok(visibleTypes('operator',['manutencao'],[]).includes('corretiva_aberta'));
+ // A Gestão abre todos os tipos, inclusive os três do Comercial.
  assert.equal(visibleTypes('manager',[],[]).length,ALERT_ORDER.length);
 });
 
@@ -115,4 +117,39 @@ test('sameTypes: compara as listas como conjunto, na ordem do catálogo',()=>{
  assert.equal(sameTypes(['nc_critica'],['nc_critica','os_lancada']),false);
  assert.equal(sameTypes([],[]),true);
  assert.equal(sameTypes(['nc_critica'],['os_lancada']),false);
+});
+
+test('targetFor: avisos do Comercial levam a Cadastros ou a Pedidos, só a quem tem o acesso comercial',()=>{
+ for(const who_ of [who('manager'),who('operator',['comercial']),who('planner',['planejamento','comercial'])]){
+  assert.deepEqual(targetFor('portal_cadastro',who_,{}),{view:'com-clientes',filtro:'cadastros'},who_.profile);
+  assert.deepEqual(targetFor('portal_pedido',who_,{}),{view:'com-pedidos'},who_.profile);
+  assert.deepEqual(targetFor('portal_resposta',who_,{}),{view:'com-pedidos'},who_.profile);
+ }
+ for(const p of ['operator','planner','maintainer','fueler','almoxarife'] as const)
+  for(const t of ['portal_cadastro','portal_pedido','portal_resposta'] as const)assert.equal(targetFor(t,who(p,p==='planner'?['planejamento']:[]),{}),null,p+' '+t);
+ for(const t of COMMERCIAL_TYPES)assert.ok(canResolve(t,who('operator',['comercial']))&&!canResolve(t,who('operator')),t);
+});
+
+test('defaultTypesFor: padrão do perfil mais os do Comercial para quem tem o acesso, na ordem do catálogo',()=>{
+ assert.deepEqual(COMMERCIAL_TYPES,['portal_cadastro','portal_pedido','portal_resposta']);
+ assert.deepEqual(defaultTypesFor(DEFAULT_PROFILE_TYPES.operator,[]),DEFAULT_PROFILE_TYPES.operator);
+ assert.deepEqual(defaultTypesFor(DEFAULT_PROFILE_TYPES.operator,['planejamento']),DEFAULT_PROFILE_TYPES.operator);
+ assert.deepEqual(defaultTypesFor(DEFAULT_PROFILE_TYPES.operator,['comercial']),[...DEFAULT_PROFILE_TYPES.operator,...COMMERCIAL_TYPES]);
+ assert.deepEqual(defaultTypesFor(['portal_pedido','nc_critica'],['comercial']),['nc_critica','portal_cadastro','portal_pedido','portal_resposta'],'sem repetir e na ordem do catálogo');
+ assert.deepEqual(defaultTypesFor([],['comercial']),COMMERCIAL_TYPES);
+});
+
+test('formulário: o padrão por acesso nunca marca o que a pessoa não veria, e a Gestão vê tudo o que marca',()=>{
+ // O padrão da Gestão (16) é um subconjunto do que ela abre (18): a lista só difere do padrão quando o usuário mexe.
+ const padrao=effectiveTypes(null,defaultTypesFor(DEFAULT_PROFILE_TYPES.manager,[]));
+ const vis=visibleTypes('manager',[],[]);
+ assert.ok(padrao.every(t=>vis.includes(t)));
+ assert.ok(!sameTypes(padrao,vis),'os dois que a Gestão não recebe por padrão continuam desmarcados');
+ assert.deepEqual(vis.filter(t=>!padrao.includes(t)),['os_lancada','abast_agendado']);
+ assert.ok(sameTypes(withType(withType(padrao,'os_lancada',true),'os_lancada',false),padrao),'ligar e desligar volta ao padrão');
+ // Planejador com Comercial vê os três e eles já vêm marcados no padrão por acesso; sem o acesso, nem aparecem.
+ const planner=visibleTypes('planner',['planejamento','comercial'],[]);
+ const marcados=effectiveTypes(null,defaultTypesFor(DEFAULT_PROFILE_TYPES.planner,['planejamento','comercial']));
+ for(const t of COMMERCIAL_TYPES){assert.ok(planner.includes(t),t);assert.ok(marcados.includes(t),t);}
+ assert.ok(!visibleTypes('planner',['planejamento'],[]).includes('portal_pedido'));
 });

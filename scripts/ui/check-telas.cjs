@@ -8,7 +8,9 @@
 // Entra uma vez pela tela de login (a sessão vale para todas as larguras) e, para cada tela × largura, abre
 // /?modulo=<id>, espera a tela carregar e grava <id>-<largura>.png (deviceScaleFactor 1, página inteira). Confere:
 //  - a tela abriu (liberada para o usuário e sem esqueleto de carregamento);
-//  - a página não rola para o lado;
+//  - a página não rola para o lado e nenhuma tabela visível rola para o lado dentro do painel (`.table-scroll` ou o
+//    `[data-slot=table-container]` do componente Table com scrollWidth > clientWidth + 1): coluna e botão atrás de rolagem interna
+//    também reprovam, mesmo que a página inteira caiba;
 //  - abaixo de 760 px, todo botão visível (button ou role=button) tem pelo menos 44 × 44 px (toques);
 //  - a barra do topo cabe numa linha: "BASE AÇU" e o nome do módulo sem quebrar e nada passando da borda direita (barra);
 //  - nenhum erro de JavaScript na página (erros).
@@ -61,6 +63,13 @@ function checksOf(v){
 function inspect({phone,checks}){
  const out=[],iw=window.innerWidth,sw=document.documentElement.scrollWidth;
  if(checks.includes('rolagem'))out.push({name:'sem rolagem lateral',ok:sw<=iw,detail:`scrollWidth ${sw} / innerWidth ${iw}`});
+ if(checks.includes('rolagem')){
+  const seen=new Set(),wide=[...document.querySelectorAll('.table-scroll,[data-slot=table-container]')].filter(el=>{
+   if(seen.has(el))return false;seen.add(el);const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+   return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&el.scrollWidth>el.clientWidth+1;
+  }).map(el=>`${el.tagName.toLowerCase()}.${[...el.classList].join('.')} scrollWidth ${el.scrollWidth} / clientWidth ${el.clientWidth}`);
+  out.push({name:'sem rolagem lateral nas tabelas',ok:!wide.length,detail:wide.join(' · ')||'ok'});
+ }
  const bar=document.querySelector('header.topbar');
  if(checks.includes('barra')&&bar){
   // Texto de uma linha: altura de até 1,5 linha. Elementos da barra: nenhum passa da borda direita da tela.

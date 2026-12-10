@@ -1,6 +1,6 @@
 # Nautilus · contexto geral (para levar a um projeto novo)
 
-Atualizado em 10/12/2026, depois da publicação dos novos alertas (bloqueado, atraso e impacto apontado) no teste. Este é o resumo de tudo o que foi construído e de tudo o que está na fila. O que vale é o que está no repositório; este arquivo aponta onde cada coisa está.
+Atualizado em 10/12/2026, depois da publicação do Comercial v2 Entrega 1 (cadastro, classes e preços) no teste. Este é o resumo de tudo o que foi construído e de tudo o que está na fila. O que vale é o que está no repositório; este arquivo aponta onde cada coisa está.
 
 ## 1. O que é o Nautilus
 - **O que é:** sistema web de operação portuária e logística da base (OCP / Base Açu).
@@ -45,7 +45,7 @@ Atualizado em 10/12/2026, depois da publicação dos novos alertas (bloqueado, a
   COMMIT;
   ```
   - Antes, conferir que o dono das tabelas e funções é `nautilus_teste_app`.
-  - Última migração aplicada no teste: `0043_novos_alertas.sql`.
+  - Última migração aplicada no teste: `0044_comercial_cadastro_precos.sql`.
   - Uma correção de dados em linha protegida (corretiva concluída) usa `ALTER TABLE … DISABLE TRIGGER maintenance_guard` e `ENABLE` dentro da mesma transação, como a migração 0039 e a simulação fazem.
 - **Testes locais:**
   1. Suba o Postgres local na porta 55432:
@@ -147,11 +147,17 @@ Atualizado em 10/12/2026, depois da publicação dos novos alertas (bloqueado, a
   - Já existe uma rotina diária às 08h (cron `/api/cron/notifications`) e anexos em bytea de até 4 MB (PDF, JPG e PNG), usados hoje no Financeiro e na Ferramentaria.
 - **Novos alertas · bloqueado, atraso e impacto apontado.** Publicados no teste em 10/12/2026 (PR #51; migração 0043 aplicada; 757 testes). Pedido do usuário: "Equipamento bloqueado" (Manutenção), "etapa da OS entrou em atraso" e "Impacto apontado na OS" (OS). Decisões do usuário: bloqueado = bloqueio manual + parada por manutenção (a NC crítica fica com o aviso dela); atraso = passou do fim planejado, por etapa (OS sem etapas avisa a OS); impacto = todo impacto apontado (quem recebe "Impacto que pausa" recebe só esse quando pausa); nenhum repete; carga inicial das pendências abertas feita no teste sem os `SIM-`. Decisões e pendências: `.claude/memoria/projetos/manutencao.md` e `/mnt/project-files/notificacoes/decisoes-novos-alertas.md`.
 
-### 5.5 Portal/Comercial v2 — desenhado e aprovado, não construído
-- **Documento:** `docs/superpowers/specs/2026-12-08-portal-comercial-v2-design.md`.
-- **Parte A:** cadastro próprio do cliente; classes Spot, Recorrente e Fixo; tabelas de preço por serviço e por tipo de equipamento.
-- **Parte B:** pedido livre, documentos, recursos, conflitos e dados de demonstração (B9).
-- Vem depois da Manutenção, por decisão do usuário.
+### 5.5 Portal/Comercial v2 — Entrega 1 no teste, falta a produção (resumo em `projetos/comercial-v2.md`)
+- **Desenho geral:** `docs/superpowers/specs/2026-12-08-portal-comercial-v2-design.md`.
+- **Entrega 1 · cadastro próprio, classes e preços.** Publicada no teste em 10/12/2026 (PR #52; migração 0044 aplicada; 840 testes).
+  - Cadastro público em `/portal/cadastro`, com aprovação no Comercial › Clientes › Cadastros e senha por convite depois de aprovar.
+  - Classes Spot, Recorrente e Fixo, com histórico, e preços especiais por cliente.
+  - Uma tabela de preços só, no Comercial: o valor/hora da Manutenção virou o Spot.
+  - O pedido guarda o preço e a classe do envio; a fila ordena pela classe de hoje.
+  - Avisos no sino para a Gestão e o acesso `comercial`.
+  - CNPJ alfanumérico aceito.
+  - Decisões e pendências: `projetos/comercial-v2.md` e `/mnt/project-files/comercial-v2/decisoes-entrega1.md`.
+- **Próximas entregas propostas:** 2 · pedido livre; 3 · recursos (choques com a Manutenção, TAG, demonstração); 4 · Boletim de Medição.
 
 ### 5.6 Outras pendências antigas (sem resposta do usuário)
 - Planejamento, Parte P: ir para a produção e as decisões abertas 1 a 4.
@@ -162,7 +168,7 @@ Atualizado em 10/12/2026, depois da publicação dos novos alertas (bloqueado, a
 - Módulo marítimo, M1 (fundação): desenho e plano estão no ramo `claude/modest-sagan-wn22pp` (`docs/superpowers/plans/2026-12-04-maritimo-m1-fundacao.md`).
 
 ## 6. Onde continuar
-- **Código mais novo:** o ramo `teste` (novos alertas, PR #51).
+- **Código mais novo:** o ramo `teste` (Comercial v2 Entrega 1, PR #52).
 - **Simulação:** carregada no teste (27 equipamentos `SIM-`), com o lucro cessante pela jornada desde 09/12 e documentos desde 10/12.
-- **Próximo passo:** decidir com o usuário entre levar a Manutenção (Entregas 1 a 4 e os novos alertas) para a produção e começar o Comercial v2.
+- **Próximo passo:** o usuário testar a Entrega 1 do Comercial v2 pelo roteiro; depois, decidir entre a Entrega 2 do Comercial, levar a Manutenção e o Comercial para a produção e a varredura de usabilidade do Abastecimento.
 - **Sessões:** no projeto do Claude, a thread de cada entrega atualiza a memória ao publicar. Fora dele, lembrar o usuário de dizer "fim de sessão" ao terminar e de começar o chat novo com `/retomar <assunto>`.

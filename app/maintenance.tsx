@@ -15,6 +15,7 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Choice,Badge,Empty,Field,Toggle,fmt,post,load,toLocalInput,fromLocalInput,type R} from './kit';
+import {hourlyReadLine} from '@/lib/commercial-ui';
 import {ORIGIN_LABEL,MACRO_TYPES,MACRO_LABEL,fmtHours,type Origin} from '@/lib/maintenance-macro';
 import {ChecklistDetail,shortWhen} from './equipment-checklist';
 import {hh} from './maintenance-kpis-parts';
@@ -438,7 +439,7 @@ export function Correctives({refreshKey,initialRecordId=null}:{refreshKey:number
  const c=data.cards,f=(k:string,v:string)=>setFilters(x=>({...x,[k]:v}));
  const topId=c.top?(data.equipment as R[]).find(e=>e.tag===c.top.tag)?.id:'';
  return <div className="mt mtc">
-  <div className="panel-heading mt-head"><div><h2>Manutenções corretivas</h2><p>Registro de cada intervenção não programada: origem, parada, pontos manutenidos, horas, custos e lucro cessante.</p></div>{data.canEdit&&<div className="mtc-head-acts"><Button variant="outline" onClick={()=>setHourly(true)}><BadgeDollarSign size={16}/> Valor/hora por tipo</Button><Button className="primary-action" onClick={()=>setCreating(true)}><Plus size={16}/> Registrar manutenção</Button></div>}</div>
+  <div className="panel-heading mt-head"><div><h2>Manutenções corretivas</h2><p>Registro de cada intervenção não programada: origem, parada, pontos manutenidos, horas, custos e lucro cessante.</p></div>{data.canEdit&&<div className="mtc-head-acts"><Button variant="outline" onClick={()=>setHourly(true)}><BadgeDollarSign size={16}/> Tipo macro por tipo</Button><Button className="primary-action" onClick={()=>setCreating(true)}><Plus size={16}/> Registrar manutenção</Button></div>}</div>
   <Kpis items={[
    {label:'Corretivas',value:c.total,hint:filters.periodo==='todos'?'todo o histórico':`últimos ${PERIODS.find(p=>p[0]===filters.periodo)?.[1]}`,color:'var(--ink)',active:!filters.status&&!filters.equipment,onClick:()=>setFilters(x=>({...x,status:'',equipment:''}))},
    {label:'Em andamento',value:c.open,hint:c.stopped?`${c.stopped} com equipamento parado`:'nenhum equipamento parado',color:'var(--evt)',active:filters.status==='em_andamento',onClick:()=>f('status',filters.status==='em_andamento'?'':'em_andamento')},
@@ -477,13 +478,13 @@ export function Correctives({refreshKey,initialRecordId=null}:{refreshKey:number
  </div>;
 }
 
-/** Valor/hora por tipo (Manutenção e gestor, sem precisar de Cadastros gerais): tipo macro e valor/hora de cada tipo de
- * equipamento, salvos linha por linha em maint/equipment-type. */
+/** Tipo macro por tipo (Manutenção e gestor, sem precisar de Cadastros gerais): o tipo macro de cada tipo de equipamento, salvo
+ * linha por linha em maint/equipment-type. O valor/hora é só leitura: é o preço Spot, definido no Comercial. */
 function HourlyDialog({types,onClose,onSaved}:{types:R[],onClose:()=>void,onSaved:()=>Promise<void>}){
  return <Dialog open onOpenChange={v=>{if(!v)onClose()}}><DialogContent className="n-dialog n-dialog-wide mtc-hourly mtc-touch"><DialogHeader><div className="modal-eyebrow"><BadgeDollarSign size={16}/> MANUTENÇÃO · TIPOS DE EQUIPAMENTO</div>
-  <DialogTitle>Valor/hora por tipo</DialogTitle><DialogDescription>Base do lucro cessante. Vale para as corretivas concluídas daqui em diante.</DialogDescription></DialogHeader>
+  <DialogTitle>Tipo macro por tipo</DialogTitle><DialogDescription>O valor/hora agora é o preço Spot do tipo, definido no Comercial › Equipamentos. Aqui ele aparece só para leitura e segue como a base do lucro cessante.</DialogDescription></DialogHeader>
   {types.length?<div className="mtc-types">
-   <div className="mtc-type mtc-type-head" aria-hidden><span>Tipo</span><span>Tipo macro</span><span>Valor/hora (R$)</span><span/></div>
+   <div className="mtc-type mtc-type-head" aria-hidden><span>Tipo</span><span>Tipo macro</span><span>Valor/hora</span><span/></div>
    {/* A chave muda quando o servidor grava (updated_at): a linha volta a mostrar o que ficou salvo. */}
    {types.map(t=><TypeRow key={`${t.id}:${t.updated_at}`} type={t} onSaved={onSaved}/>)}
   </div>:<Empty icon={BadgeDollarSign} title="Nenhum tipo de equipamento" description="Cadastre os tipos em Cadastros gerais › Tipos e equipamentos."/>}
@@ -491,15 +492,15 @@ function HourlyDialog({types,onClose,onSaved}:{types:R[],onClose:()=>void,onSave
  </DialogContent></Dialog>;
 }
 function TypeRow({type:t,onSaved}:{type:R,onSaved:()=>Promise<void>}){
- const [macro,setMacro]=useState<string>(t.macro_type||'none'),[value,setValue]=useState(()=>reaisInput(t.hourly_cents)),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const dirty=macro!==(t.macro_type||'none')||value.trim()!==reaisInput(t.hourly_cents);
+ const [macro,setMacro]=useState<string>(t.macro_type||'none'),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const dirty=macro!==(t.macro_type||'none');
  async function save(e:FormEvent){e.preventDefault();if(!dirty||busy)return;setBusy(true);setError('');
-  try{const x=await post('maint/equipment-type',{id:t.id,updatedAt:t.updated_at,macroType:macro==='none'?'':macro,hourlyValue:value.trim()});toast.success(`${t.name}: ${x.message||'tipo atualizado.'}`);await onSaved()}
+  try{const x=await post('maint/equipment-type',{id:t.id,updatedAt:t.updated_at,macroType:macro==='none'?'':macro});toast.success(`${t.name}: ${x.message||'tipo atualizado.'}`);await onSaved()}
   catch(err){setError((err as Error).message)}finally{setBusy(false)}}
  return <form className="mtc-type" onSubmit={save}>
   <b>{t.name}</b>
   <Choice label={`Tipo macro de ${t.name}`} value={macro} onChange={setMacro} options={[{value:'none',label:'Sem tipo macro'},...MACRO_TYPES.map(m=>({value:m,label:MACRO_LABEL[m]}))]}/>
-  <label className="mtc-money"><span aria-hidden>R$</span><Input aria-label={`Valor/hora de ${t.name} (R$)`} inputMode="decimal" autoComplete="off" maxLength={16} placeholder="sem valor/hora" value={value} onChange={e=>setValue(reaisTyped(e.target.value))}/></label>
+  <p className="mtc-hourly-read" aria-label={`Valor/hora de ${t.name}`}>{hourlyReadLine(t.hourly_cents)}</p>
   <Button type="submit" variant="outline" className="mtc-save" disabled={!dirty||busy}>{busy?<LoaderCircle size={15} className="animate-spin"/>:null} Salvar</Button>
   {error&&<p className="eqc-error mtc-type-error" role="alert"><AlertTriangle size={14} aria-hidden/>{error}</p>}
  </form>;

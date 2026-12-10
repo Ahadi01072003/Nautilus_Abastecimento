@@ -6,7 +6,7 @@
 import {db,type Executor,type Row} from './db';
 import {AppError,required,text,isoDay} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
-import {audit,hourlyCents} from './registry';
+import {audit,HOURLY_MOVED} from './registry';
 import {emitAlert,equipmentReleased,equipmentBlocked} from './alerts';
 import type {AlertType} from './alert-types';
 import {reaisToCents} from './finance-requests';
@@ -542,19 +542,19 @@ async function voidReading(a:Actor,b:Row){
  });
 }
 
-/** Tipo macro e valor/hora do tipo de equipamento: o gestor e a Manutenção mudam sem o acesso a Cadastros gerais,
- * só esses dois campos. Campo ausente mantém o que havia; vazio limpa. */
+/** Tipo macro do tipo de equipamento: o gestor e a Manutenção mudam sem o acesso a Cadastros gerais, só esse campo.
+ * Campo ausente mantém o que havia; vazio limpa. O valor/hora (Spot) é do Comercial: `hourlyValue` é recusado. */
 async function saveEquipmentType(a:Actor,b:Row){
+ if(b.hourlyValue!==undefined)throw new AppError(HOURLY_MOVED);
  const old=await first('SELECT * FROM equipment_types WHERE id=?',idOf(b.id,'Tipo de equipamento'));
  if(!old)throw new AppError('Tipo de equipamento não encontrado.',404);
  const stale=()=>new AppError('Este cadastro foi alterado por outra pessoa. Atualize a tela e confira antes de salvar.',409);
  if(b.updatedAt!==undefined&&b.updatedAt!==old.updated_at)throw stale();
  const macroType=b.macroType===undefined?old.macro_type:macroOf(b.macroType);
- const hourly=b.hourlyValue===undefined?old.hourly_cents:hourlyCents(b.hourlyValue);
  await db().tx(async tx=>{
-  const changed=await tx.run('UPDATE equipment_types SET macro_type=?,hourly_cents=?,updated_at=? WHERE id=? AND updated_at=?',macroType,hourly,now(),old.id,old.updated_at);
+  const changed=await tx.run('UPDATE equipment_types SET macro_type=?,updated_at=? WHERE id=? AND updated_at=?',macroType,now(),old.id,old.updated_at);
   if(!changed)throw stale();
-  await audit(tx,a,'Manutenção: tipo de equipamento atualizado',old.id,{name:old.name,before:{macroType:old.macro_type,hourlyCents:old.hourly_cents},after:{macroType,hourlyCents:hourly}});
+  await audit(tx,a,'Manutenção: tipo de equipamento atualizado',old.id,{name:old.name,before:{macroType:old.macro_type},after:{macroType}});
  });
  return {id:old.id,message:'Tipo de equipamento atualizado.'};
 }

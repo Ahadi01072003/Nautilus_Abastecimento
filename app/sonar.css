@@ -1195,6 +1195,8 @@ body{font-family:var(--f-body)}
 .mtc-type input{height:42px;font-variant-numeric:tabular-nums}
 .mtc-money{display:flex;align-items:center;gap:6px;min-width:0;font-size:.8rem;color:var(--ink-2)}
 .mtc-type-error{grid-column:1/-1}
+.mtc-hourly-read{margin:0;min-width:0;font-size:.8rem;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
+.n-readonly{display:block;padding:10px 12px;border:1px dashed var(--line);border-radius:6px;background:color-mix(in srgb,var(--ink) 3%,transparent);font-size:.85rem;color:var(--ink-2)}
 /* Registro: os selos (situação, tardio, parada) quebram linha em vez de alargar o diálogo no celular. */
 .mtc-record .badge-group{flex-wrap:wrap}
 /* Lista das corretivas: tabela a partir de 641 px, com Parada · Valor. Colunas mais estreitas e texto que quebra; no

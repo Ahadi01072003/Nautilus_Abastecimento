@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addActivityType,seedBooking,holdTx,waitForLockWait} from './helpers';
+import {freshDatabase,addMember,addLocation,addActivityType,seedBooking,holdTx,waitForLockWait,servicePrices} from './helpers';
 import {availability,addBlock,removeBlock,saveBerth,listBerths,freeBerths,occupancy,hourRange} from '../lib/berths';
 import {saveService,listServices} from '../lib/portal-services';
 import {freeType} from '../lib/planning';
@@ -143,14 +143,14 @@ test('occupancy devolve rótulos de pedido e bloqueio',async()=>{
 
 test('saveService recusa valor negativo e tipo de atividade inativo',async()=>{
  const at=await addActivityType(db),off=await addActivityType(db,{active:false});
- const base={name:'Atracação',description:'',hourlyCents:5000,activityTypeId:at,active:true};
+ const base={name:'Atracação',description:'',...servicePrices(5000),activityTypeId:at,active:true};
  await assert.rejects(saveService(db,actor,{...base,hourlyCents:-1}),/Valor/);
  await assert.rejects(saveService(db,actor,{...base,hourlyCents:1.5}),/Valor/);
  await assert.rejects(saveService(db,actor,{...base,activityTypeId:off}),/Tipo de atividade/);
  const {id}=await saveService(db,actor,base);
  const s=(await listServices(db,{activeOnly:true})).find(x=>x.id===id)!;
  assert.equal(s.hourly_cents,5000);
- await saveService(db,actor,{...base,id,hourlyCents:6000,version:s.version});
+ await saveService(db,actor,{...base,id,...servicePrices(6000),version:s.version});
  await assert.rejects(saveService(db,actor,{...base,id,version:s.version}),(e:{status?:number;message:string})=>e.status===409);
  await saveService(db,actor,{...base,id,active:false,version:s.version+1});
  assert.equal((await listServices(db,{activeOnly:true})).some(x=>x.id===id),false);
@@ -159,12 +159,12 @@ test('saveService recusa valor negativo e tipo de atividade inativo',async()=>{
 
 test('serviço cujo tipo de atividade foi desativado: desativar e editar inativo funcionam; ativo ou troca de tipo exigem tipo ativo',async()=>{
  const at=await addActivityType(db),other=await addActivityType(db,{active:false});
- const base={name:'Reboque '+crypto.randomUUID().slice(0,6),description:'',hourlyCents:5000,activityTypeId:at,active:true};
+ const base={name:'Reboque '+crypto.randomUUID().slice(0,6),description:'',...servicePrices(5000),activityTypeId:at,active:true};
  const {id}=await saveService(db,actor,base);
  await db.run('UPDATE activity_types SET active=0 WHERE id=?',at);
  const version=async()=>(await db.first<{version:number}>('SELECT version FROM portal_services WHERE id=?',id))!.version;
  // Ainda ativo com o tipo inativo: salvar ativo é recusado com a mensagem de sempre.
- await assert.rejects(saveService(db,actor,{...base,id,hourlyCents:7000,version:await version()}),/Tipo de atividade inválido ou inativo\./);
+ await assert.rejects(saveService(db,actor,{...base,id,...servicePrices(7000),version:await version()}),/Tipo de atividade inválido ou inativo\./);
  await saveService(db,actor,{...base,id,active:false,version:await version()});
  await saveService(db,actor,{...base,id,active:false,description:'Fora de uso',version:await version()});
  const s=(await listServices(db,{activeOnly:false})).find(x=>x.id===id)!;
@@ -176,6 +176,6 @@ test('serviço cujo tipo de atividade foi desativado: desativar e editar inativo
 
 test('saveService recusa o tipo de atividade de sistema (OS sem fluxo)',async()=>{
  const sys=(await db.tx(tx=>freeType(tx,actor))).id as string;
- await assert.rejects(saveService(db,actor,{name:'Sem fluxo '+crypto.randomUUID().slice(0,6),hourlyCents:100,activityTypeId:sys,active:true}),/Tipo de atividade inválido ou inativo\./);
- await assert.rejects(saveService(db,actor,{name:'Sem fluxo '+crypto.randomUUID().slice(0,6),hourlyCents:100,activityTypeId:sys,active:false}),/Tipo de atividade inválido ou inativo\./);
+ await assert.rejects(saveService(db,actor,{name:'Sem fluxo '+crypto.randomUUID().slice(0,6),...servicePrices(100),activityTypeId:sys,active:true}),/Tipo de atividade inválido ou inativo\./);
+ await assert.rejects(saveService(db,actor,{name:'Sem fluxo '+crypto.randomUUID().slice(0,6),...servicePrices(100),activityTypeId:sys,active:false}),/Tipo de atividade inválido ou inativo\./);
 });

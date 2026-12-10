@@ -10,6 +10,9 @@ import {saveVessel} from './vessels';
 import {createDraftFrom,launchDraft,osNumber,period} from './planning';
 import {cancelOrderInTx} from './cancel';
 import {portalMailer} from './portal-mail';
+import {CLASS_RANK} from './commercial-pricing';
+import {servicePriceFor} from './commercial-prices';
+import {emitAlert,brShort} from './alerts';
 
 export type BookingStatus='em_validacao'|'proposta_enviada'|'aceita'|'confirmada'|'recusada'|'recusada_cliente'|'cancelada';
 export const BOOKING_STATUSES:BookingStatus[]=['em_validacao','proposta_enviada','aceita','confirmada','recusada','recusada_cliente','cancelada'];
@@ -45,7 +48,7 @@ export async function submitBooking(ex:Executor,s:PortalSession,input:{serviceId
  const win=bookingWindow(nowMs);
  if(starts.valueOf()<win.from||ends.valueOf()>win.until)throw new AppError('Escolha um período a partir da próxima hora e em até 90 dias.');
  const notes=text(input.notes,500);
- const service=await ex.first('SELECT id,hourly_cents,active FROM portal_services WHERE id=?',required(input.serviceId,'Serviço',100));
+ const service=await ex.first('SELECT id,active FROM portal_services WHERE id=?',required(input.serviceId,'Serviço',100));
  if(!service||!service.active)throw new AppError('Serviço indisponível. Escolha outro serviço.');
  if(input.vesselId==null&&!input.vessel)throw new AppError('Informe a embarcação.');
  return atomic(ex,async tx=>{
@@ -63,11 +66,24 @@ export async function submitBooking(ex:Executor,s:PortalSession,input:{serviceId
    starts.toISOString(),ends.toISOString());
   if(red!.n>0)throw new AppError('Há horários indisponíveis no período.',409);
   const seq=await tx.first<{n:number}>("SELECT nextval('work_order_number_seq')::int n");
-  const id=crypto.randomUUID(),cents=Number(service.hourly_cents);
-  await tx.run(`INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,notes,created_at)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,seq!.n,orgId,s.user.id,service.id,vesselId,starts.toISOString(),ends.toISOString(),hours,cents,hours*cents,notes,nowIso());
+  // Preço de hoje do cliente (especial ou da classe) e a classe do envio: ficam congelados no pedido.
+  const {hourlyCents:cents,clientClass}=await servicePriceFor(tx,orgId,service.id);
+  const id=crypto.randomUUID();
+  await tx.run(`INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,client_class,notes,created_at)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,seq!.n,orgId,s.user.id,service.id,vesselId,starts.toISOString(),ends.toISOString(),hours,cents,hours*cents,clientClass,notes,nowIso());
+  await notifyCommercial(tx,'portal_pedido','portal_pedido:'+id,'Novo pedido do portal',id,async sp=>{
+   const o=await sp.first<{acronym:string;service:string}>('SELECT o.acronym,sv.name service FROM requester_orgs o,portal_services sv WHERE o.id=? AND sv.id=?',orgId,service.id);
+   return `${o?.acronym??'—'} · ${o?.service??''} · ${brShort(starts.toISOString())} a ${brShort(ends.toISOString())}`;
+  });
   return {id,osNumber:seq!.n};
  });
+}
+
+/** Aviso do Comercial no sino (nunca com preço). Montar o detalhe e gravar rodam num ponto de salvamento: se algo falhar, registra e segue, a ação não cai por causa do aviso. */
+async function notifyCommercial(tx:Executor,type:'portal_pedido'|'portal_resposta',dedupeKey:string,title:string,bookingId:string,detail:(sp:Executor)=>Promise<string>):Promise<void>{
+ try{
+  await tx.savepoint(async sp=>{await emitAlert(sp,{type,dedupeKey,title,detail:await detail(sp),refs:{booking:bookingId}});});
+ }catch(e){console.error('[alertas] aviso não gravado:',type,dedupeKey,e instanceof Error?e.message:e);}
 }
 
 /** Pedidos do cliente da sessão. Nunca traz o preço calculado nem a nota interna; o valor proposto só depois da proposta. */
@@ -87,13 +103,20 @@ export async function listMyBookings(ex:Executor,s:PortalSession):Promise<Row[]>
 
 export async function answerProposal(ex:Executor,s:PortalSession,input:{id:unknown;accept:boolean;proposalVersion:unknown;reason?:unknown}){
  const id=idOf(input.id),reason=input.accept?'':text(input.reason,500);
- if(!await ex.first('SELECT 1 FROM berth_bookings WHERE id=? AND org_id=?',id,s.user.org_id))throw new AppError(NOT_FOUND,404);
- const pv=input.proposalVersion;
- if(typeof pv!=='number'||!Number.isInteger(pv))throw new AppError(PROPOSAL_CHANGED,409);
- const changed=await ex.run(`UPDATE berth_bookings SET status=?,client_reason=?,answered_at=?,version=version+1
-  WHERE id=? AND org_id=? AND status='proposta_enviada' AND proposal_version=?`,input.accept?'aceita':'recusada_cliente',reason,nowIso(),id,s.user.org_id,pv);
- if(changed!==1)throw new AppError(PROPOSAL_CHANGED,409);
- return {ok:true};
+ // Numa transação: a resposta e o aviso ao Comercial saem juntos (o aviso nunca a derruba).
+ return atomic(ex,async tx=>{
+  if(!await tx.first('SELECT 1 FROM berth_bookings WHERE id=? AND org_id=?',id,s.user.org_id))throw new AppError(NOT_FOUND,404);
+  const pv=input.proposalVersion;
+  if(typeof pv!=='number'||!Number.isInteger(pv))throw new AppError(PROPOSAL_CHANGED,409);
+  const changed=await tx.run(`UPDATE berth_bookings SET status=?,client_reason=?,answered_at=?,version=version+1
+   WHERE id=? AND org_id=? AND status='proposta_enviada' AND proposal_version=?`,input.accept?'aceita':'recusada_cliente',reason,nowIso(),id,s.user.org_id,pv);
+  if(changed!==1)throw new AppError(PROPOSAL_CHANGED,409);
+  await notifyCommercial(tx,'portal_resposta',`portal_resposta:${id}:${pv}`,input.accept?'Proposta aceita pelo cliente':'Proposta recusada pelo cliente',id,async sp=>{
+   const o=await sp.first<{acronym:string;os_number:number}>('SELECT o.acronym,k.os_number FROM berth_bookings k JOIN requester_orgs o ON o.id=k.org_id WHERE k.id=?',id);
+   return `${o?.acronym??'—'} · ${o?osNumber(o.os_number):''}`;
+  });
+  return {ok:true};
+ });
 }
 
 // ---------------------------------------------------------------- Comercial
@@ -184,10 +207,13 @@ export async function cancelBooking(ex:Executor,actor:Member,input:{id:unknown;r
 }
 
 const DETAIL_SELECT=`SELECT k.*,o.name org_name,u.name user_name,u.email user_email,sv.name service_name,v.name vessel_name,v.imo vessel_imo,v.flag vessel_flag,
-  br.name berth_name,w.number work_order_number,w.status work_order_status
- FROM berth_bookings k JOIN requester_orgs o ON o.id=k.org_id JOIN portal_users u ON u.id=k.user_id JOIN portal_services sv ON sv.id=k.service_id
+  br.name berth_name,w.number work_order_number,w.status work_order_status,
+  coalesce(pc.client_class,'spot') org_class,
+  coalesce(cp.hourly_cents,CASE pc.client_class WHEN 'fixo' THEN sv.fixo_cents WHEN 'recorrente' THEN sv.recorrente_cents ELSE sv.hourly_cents END) current_hourly_cents
+ FROM berth_bookings k LEFT JOIN portal_clients pc ON pc.org_id=k.org_id LEFT JOIN portal_client_prices cp ON cp.org_id=k.org_id AND cp.service_id=k.service_id
+ JOIN requester_orgs o ON o.id=k.org_id JOIN portal_users u ON u.id=k.user_id JOIN portal_services sv ON sv.id=k.service_id
  JOIN vessels v ON v.id=k.vessel_id LEFT JOIN berths br ON br.id=k.berth_id LEFT JOIN work_orders w ON w.id=k.work_order_id`;
-const internalRow=(r:Row)=>({...r,starts_at:iso(r.starts_at),ends_at:iso(r.ends_at),computed_cents:Number(r.computed_cents),proposed_cents:r.proposed_cents==null?null:Number(r.proposed_cents)});
+const internalRow=(r:Row)=>({...r,starts_at:iso(r.starts_at),ends_at:iso(r.ends_at),computed_cents:Number(r.computed_cents),proposed_cents:r.proposed_cents==null?null:Number(r.proposed_cents),current_hourly_cents:Number(r.current_hourly_cents)});
 
 /** Detalhe para o Comercial (com preço calculado e nota interna). */
 export async function bookingDetail(ex:Executor,id:string):Promise<Row>{
@@ -196,9 +222,15 @@ export async function bookingDetail(ex:Executor,id:string):Promise<Row>{
  return internalRow(r);
 }
 
+/** Os que esperam o Comercial vêm primeiro: classe atual do cliente (Fixo > Recorrente > Spot, de CLASS_RANK) e quem pediu primeiro;
+ * os demais, do mais novo para o mais antigo. Feito no SQL, antes de qualquer limite. */
+const WAITING="k.status IN ('em_validacao','proposta_enviada','aceita')";
+const RANK_SQL=`CASE coalesce(pc.client_class,'spot') ${(Object.entries(CLASS_RANK) as [string,number][]).map(([c,n])=>`WHEN '${c}' THEN ${n}`).join(' ')} END`;
+const QUEUE_ORDER=`ORDER BY (${WAITING}) DESC,CASE WHEN ${WAITING} THEN ${RANK_SQL} END,CASE WHEN ${WAITING} THEN k.created_at END,CASE WHEN ${WAITING} THEN k.os_number END,k.created_at DESC,k.os_number DESC`;
+
 export async function listBookings(ex:Executor,opts:{status?:string}={}):Promise<Row[]>{
  if(opts.status&&!BOOKING_STATUSES.includes(opts.status as BookingStatus))throw new AppError('Situação inválida.');
- const rows=await ex.all(`${DETAIL_SELECT} ${opts.status?'WHERE k.status=?':''} ORDER BY k.created_at DESC,k.os_number DESC`,...(opts.status?[opts.status]:[]));
+ const rows=await ex.all(`${DETAIL_SELECT} ${opts.status?'WHERE k.status=?':''} ${QUEUE_ORDER}`,...(opts.status?[opts.status]:[]));
  return rows.map(internalRow);
 }
 

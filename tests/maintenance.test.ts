@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,seedOperation} from './helpers';
+import {freshDatabase,addMember,seedOperation,priceType} from './helpers';
 import {mutate} from '../lib/service';
 import {registryMutate} from '../lib/registry';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate,openCorrective,endDowntime} from '../lib/maintenance';
@@ -29,7 +29,8 @@ before(async()=>{
  operator=await set(await addMember(db,'operator'),[],'operator');
  planner=await set(await addMember(db,'planner'),['planejamento'],'planner');
  requester=await addMember(db,'fueler');// só Abastecimento: sem Manutenção, Planejamento nem Operação
- typeId=(await registryMutate('registry/equipment-types',{name:'Empilhadeira',hourlyValue:'180,00'},manager) as Row).id;
+ typeId=(await registryMutate('registry/equipment-types',{name:'Empilhadeira'},manager) as Row).id;
+ await priceType(db,typeId,18000);
  await db.run("UPDATE equipment SET type_id=? WHERE id IN ('eq1','eq2')",typeId);
 });
 after(async()=>{await ctx.drop();});
@@ -160,11 +161,11 @@ test('corretiva parada: parada começa na falha informada, termina na conclusão
  assert.deepEqual([r.downtime_end,r.lost_hours,r.lost_cents],[endedAt,4,72000],'4 h × R$ 180,00');
  assert.ok((await impediment(r.impediment_id)).released_at,'a conclusão libera o equipamento');
  // Mudar o valor/hora do tipo depois não muda o lucro cessante já congelado.
- await m('equipment-type',{id:typeId,hourlyValue:'250,00'});
+ await priceType(db,typeId,25000);
  try{
   const d=(await maintenanceRecord(tech,s.id)).record as Row;
   assert.deepEqual([d.downtimeHours,d.lost_hours,d.lost_cents,d.hourly_cents,d.origin],[4,4,72000,25000,'outro']);
- }finally{await m('equipment-type',{id:typeId,hourlyValue:'180,00'});}
+ }finally{await priceType(db,typeId,18000);}
  const listed=(await maintenanceRecords(tech,new URL('http://x/?periodo=todos&equipment='+eq))).records[0];
  assert.deepEqual([listed.downtime_start,listed.downtime_end,listed.downtimeHours,listed.lost_hours,listed.lost_cents,listed.hourly_cents,listed.parts_cents,listed.labor_cents,listed.checklist_instance_id],
   [failedAt,endedAt,4,4,72000,18000,null,null,null]);

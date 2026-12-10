@@ -2,8 +2,9 @@
 // Portal do cliente: única camada de acesso à API (/api/portal/v1/), o cabeçalho com a navegação e os estados comuns.
 // Ao receber 401 AUTH_REQUIRED, leva para /portal/entrar.
 import Link from 'next/link';
+import Bathy from '../bathy';
 import {usePathname} from 'next/navigation';
-import {createContext,useCallback,useContext,useEffect,useState,type ReactNode} from 'react';
+import {createContext,useCallback,useContext,useEffect,useState,type ReactNode,type Ref} from 'react';
 
 const BASE='/api/portal/v1/';
 export const ENTRAR='/portal/entrar';
@@ -75,8 +76,8 @@ export function ErrorState({message,onRetry}:{message:string;onRetry?:()=>void})
 export function Empty({children,action}:{children:ReactNode;action?:ReactNode}){
  return <div className="p-state"><p>{children}</p>{action}</div>;
 }
-export function Alert({kind,children}:{kind:'error'|'ok'|'note';children:ReactNode}){
- return <div className={`p-alert p-alert-${kind}`} role={kind==='error'?'alert':'status'}>{children}</div>;
+export function Alert({kind,children,alertRef}:{kind:'error'|'ok'|'note';children:ReactNode;alertRef?:Ref<HTMLDivElement>}){
+ return <div ref={alertRef} tabIndex={alertRef?-1:undefined} className={`p-alert p-alert-${kind}`} role={kind==='error'?'alert':'status'}>{children}</div>;
 }
 
 /* Valores */
@@ -108,8 +109,10 @@ export function PortalShell({title,intro,actions,children}:{title:string;intro?:
  }
  const user=me.data?.user,org=me.data?.org;
  return <div className="portal">
+  <div className="p-bathy p-bathy-page" aria-hidden="true"><Bathy tone="paper" cell={14}/></div>
   <a className="ps-skip" href="#conteudo">Ir para o conteúdo</a>
   <header className="ps-bar">
+   <div className="p-bathy" aria-hidden="true"><Bathy tone="navy"/></div>
    <div className="ps-bar-in">
     <Link className="ps-brand" href="/portal">
      {/* eslint-disable-next-line @next/next/no-img-element -- logotipo estático pequeno */}
@@ -142,6 +145,7 @@ export function AccessFrame({children}:{children:ReactNode}){
  return <div className="portal">
   <div className="e-wrap">
    <aside className="e-side">
+    <div className="p-bathy" aria-hidden="true"><Bathy tone="navy"/></div>
     {/* eslint-disable-next-line @next/next/no-img-element -- logotipo estático pequeno */}
     <img src="/logo-white.svg" alt="OceanPact" width={90} height={44}/>
     <div>

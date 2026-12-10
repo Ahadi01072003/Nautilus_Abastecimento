@@ -56,54 +56,53 @@ test('fmtHours: 1230 → "1.230" e 1230.5 → "1.230,5"',()=>{
  assert.equal(fmtHours(1234567.8),'1.234.567,8');
 });
 
-test('tipo de equipamento guarda tipo macro e valor/hora (R$ 1.500,00 → 150000 centavos)',async()=>{
- const {id}=await registryMutate('registry/equipment-types',{name:'Guindaste',macroType:'guindaste_trelicado',hourlyValue:'1.500,00'},manager) as Row;
+test('tipo de equipamento guarda o tipo macro; o valor/hora é recusado (é do Comercial)',async()=>{
+ const {id}=await registryMutate('registry/equipment-types',{name:'Guindaste',macroType:'guindaste_trelicado'},manager) as Row;
  let t=await type(id);
- assert.equal(t.macro_type,'guindaste_trelicado');assert.equal(t.hourly_cents,150000);
+ assert.equal(t.macro_type,'guindaste_trelicado');assert.deepEqual([t.hourly_cents,t.recorrente_cents,t.fixo_cents],[null,null,null]);
  const log=await db.first("SELECT detail FROM audits WHERE entity_id=? AND action='Cadastros gerais: tipo de equipamento cadastrado'",id);
- const after=JSON.parse(log!.detail).after;
- assert.deepEqual([after.macroType,after.hourlyCents],['guindaste_trelicado',150000]);
- // Salvar sem os dois campos mantém o que havia; vazio limpa.
+ assert.deepEqual(JSON.parse(log!.detail).after.macroType,'guindaste_trelicado');
+ // Salvar sem o tipo macro mantém o que havia; vazio limpa.
  await registryMutate('registry/equipment-types',{id,updatedAt:t.updated_at,name:'Guindaste',description:'Treliçado sobre esteiras'},manager);
  t=await type(id);
- assert.deepEqual([t.macro_type,t.hourly_cents,t.description],['guindaste_trelicado',150000,'Treliçado sobre esteiras']);
- await registryMutate('registry/equipment-types',{id,updatedAt:t.updated_at,name:'Guindaste',macroType:'',hourlyValue:''},manager);
+ assert.deepEqual([t.macro_type,t.description],['guindaste_trelicado','Treliçado sobre esteiras']);
+ await registryMutate('registry/equipment-types',{id,updatedAt:t.updated_at,name:'Guindaste',macroType:''},manager);
  t=await type(id);
- assert.deepEqual([t.macro_type,t.hourly_cents],[null,null]);
+ assert.equal(t.macro_type,null);
  const edit=JSON.parse((await db.first("SELECT detail FROM audits WHERE entity_id=? AND action='Cadastros gerais: tipo de equipamento atualizado' ORDER BY created_at DESC LIMIT 1",id))!.detail);
- assert.deepEqual([edit.before.macro_type,edit.after.macroType,edit.after.hourlyCents],['guindaste_trelicado',null,null]);
- // Tipo macro fora da lista e valor/hora inválido são recusados com mensagem clara.
+ assert.deepEqual([edit.before.macro_type,edit.after.macroType],['guindaste_trelicado',null]);
+ // Tipo macro fora da lista é recusado; valor/hora, em qualquer forma, também.
  await rejects(registryMutate('registry/equipment-types',{name:'Plataforma',macroType:'plataforma'},manager),400,/^Tipo macro inválido\.$/);
- await rejects(registryMutate('registry/equipment-types',{name:'Plataforma',hourlyValue:'abc'},manager),400,/^Valor\/hora: informe o valor em reais\.$/);
- await rejects(registryMutate('registry/equipment-types',{name:'Plataforma',hourlyValue:'1.000.000,01'},manager),400,/^Valor\/hora: até R\$ 1\.000\.000,00\.$/);
+ await rejects(registryMutate('registry/equipment-types',{name:'Plataforma',hourlyValue:'abc'},manager),400,/^O valor\/hora agora é o preço Spot do tipo, definido no Comercial › Equipamentos\.$/);
  assert.equal(await db.first("SELECT 1 FROM equipment_types WHERE name='Plataforma'"),null);
 });
 
-test('Manutenção edita tipo macro e valor/hora sem acesso a Cadastros; operador não (403)',async()=>{
+test('Manutenção edita o tipo macro sem acesso a Cadastros; operador não (403)',async()=>{
  const {id}=await registryMutate('registry/equipment-types',{name:'PTA',description:'Plataforma de trabalho aéreo'},manager) as Row;
  await rejects(registryMutate('registry/equipment-types',{id,name:'PTA'},tech),403);// o manutentor não tem Cadastros gerais
  const old=await type(id);
- const r=await maintenanceMutate('maint/equipment-type',{id,macroType:'pta',hourlyValue:'250,00',updatedAt:old.updated_at},tech) as Row;
+ const r=await maintenanceMutate('maint/equipment-type',{id,macroType:'pta',updatedAt:old.updated_at},tech) as Row;
  assert.equal(r.message,'Tipo de equipamento atualizado.');
  let t=await type(id);
- assert.deepEqual([t.macro_type,t.hourly_cents,t.name,t.description,t.active],['pta',25000,'PTA','Plataforma de trabalho aéreo',1],'muda só o tipo macro e o valor/hora');
+ assert.deepEqual([t.macro_type,t.name,t.description,t.active],['pta','PTA','Plataforma de trabalho aéreo',1],'muda só o tipo macro');
  const log=await db.first("SELECT author_id,detail FROM audits WHERE entity_id=? AND action='Manutenção: tipo de equipamento atualizado'",id);
  assert.equal(log!.author_id,tech.id);
  const d=JSON.parse(log!.detail);
- assert.deepEqual([d.before,d.after],[{macroType:null,hourlyCents:null},{macroType:'pta',hourlyCents:25000}]);
- // Campo ausente fica como está; vazio limpa o valor/hora. A lista das corretivas devolve os dois campos do tipo.
- await maintenanceMutate('maint/equipment-type',{id,hourlyValue:''},tech);
+ assert.deepEqual([d.before,d.after],[{macroType:null},{macroType:'pta'}]);
+ // Campo ausente fica como está. A lista das corretivas devolve o tipo macro e o Spot do tipo.
+ await maintenanceMutate('maint/equipment-type',{id},tech);
  const listed=(await maintenanceRecords(tech,new URL('http://x/?kind=corretiva'))).types.find((x:Row)=>x.id===id)!;
  assert.deepEqual([listed.macro_type,listed.hourly_cents],['pta',null]);
- // Cadastro alterado por outra pessoa, tipo inexistente e tipo macro inválido.
+ // Cadastro alterado por outra pessoa, tipo inexistente, tipo macro inválido e valor/hora (recusado antes de tudo).
  await rejects(maintenanceMutate('maint/equipment-type',{id,macroType:'pemt',updatedAt:old.updated_at},tech),409,/alterado por outra pessoa/);
  await rejects(maintenanceMutate('maint/equipment-type',{id:'nao-existe',macroType:'pemt'},tech),404);
  await rejects(maintenanceMutate('maint/equipment-type',{id,macroType:'plataforma'},tech),400,/^Tipo macro inválido\.$/);
+ await rejects(maintenanceMutate('maint/equipment-type',{id,hourlyValue:'300'},manager),400,/^O valor\/hora agora é o preço Spot/);
  // O gestor também edita; o operador não.
- await maintenanceMutate('maint/equipment-type',{id,hourlyValue:'300'},manager);
- await rejects(maintenanceMutate('maint/equipment-type',{id,macroType:'pemt',hourlyValue:'1,00'},operator),403);
+ await maintenanceMutate('maint/equipment-type',{id,macroType:'pemt'},manager);
+ await rejects(maintenanceMutate('maint/equipment-type',{id,macroType:'pemt'},operator),403);
  t=await type(id);
- assert.deepEqual([t.macro_type,t.hourly_cents],['pta',30000]);
+ assert.equal(t.macro_type,'pemt');
 });
 
 test('banco: checklist sem OS exige equipamento e horímetro',async()=>{

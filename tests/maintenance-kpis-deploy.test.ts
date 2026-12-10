@@ -2,7 +2,7 @@
 // onde a tabela é apagada: a jornada cai na padrão, concluir corretiva e os indicadores seguem funcionando.
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,seedOperation,key} from './helpers';
+import {freshDatabase,addMember,seedOperation,key,priceType} from './helpers';
 import {maintenanceMutate,jornadaSetting} from '../lib/maintenance';
 import {maintenanceKpis} from '../lib/maintenance-kpis';
 import {DEFAULT_JORNADA} from '../lib/maintenance-jornada';
@@ -14,7 +14,8 @@ let ctx:Awaited<ReturnType<typeof freshDatabase>>,db:Database,tech:Member;
 before(async()=>{
  ctx=await freshDatabase();db=ctx.database;await seedOperation(db);
  const manager=await addMember(db,'manager',{mustChange:false});tech=await addMember(db,'maintainer');
- const {id}=await registryMutate('registry/equipment-types',{name:'Empilhadeira',hourlyValue:'180,00'},manager) as Row;
+ const {id}=await registryMutate('registry/equipment-types',{name:'Empilhadeira'},manager) as Row;
+ await priceType(db,id,18000);
  await db.run('UPDATE equipment SET type_id=? WHERE id=?',id,'eq1');
  await db.run('DROP TABLE maintenance_settings');
 });
