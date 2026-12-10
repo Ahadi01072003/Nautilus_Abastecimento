@@ -178,6 +178,9 @@ test('migração 0044: avisos',async()=>{
   await db.run("UPDATE members SET capabilities=ARRAY['planejamento']::text[] WHERE id=?",semAcesso.id);
   await db.run("UPDATE members SET alert_types=ARRAY['nc_critica']::text[] WHERE id IN (?,?)",com.id,semAcesso.id);
   await db.run("UPDATE members SET alert_types='{}'::text[] WHERE id=?",vazio.id);
+  // Gestão guarda capabilities vazias (já tem todos os acessos): a lista própria também recebe os três tipos. Operador sem `comercial` não.
+  const gestor=await addMember(db,'manager'),opLista=await addMember(db,'operator');
+  await db.run("UPDATE members SET capabilities='{}'::text[],alert_types=ARRAY['nc_critica']::text[] WHERE id IN (?,?)",gestor.id,opLista.id);
   // Roda de novo só os UPDATE da migração (os de padrões e de listas personalizadas).
   const sql=readFileSync(join(import.meta.dirname,'..','db','migrations','0044_comercial_cadastro_precos.sql'),'utf8');
   const stmts=sql.match(/^UPDATE (?:alert_profile_defaults|members)[^;]*;/gm)||[];
@@ -189,6 +192,8 @@ test('migração 0044: avisos',async()=>{
   await apply();
   assert.deepEqual(await types(com.id),['nc_critica',...NOVOS]);
   assert.deepEqual(await types(semAcesso.id),['nc_critica']);
+  assert.deepEqual(await types(gestor.id),['nc_critica',...NOVOS]);
+  assert.deepEqual(await types(opLista.id),['nc_critica']);
   assert.deepEqual(await types(vazio.id),[]);
   assert.equal(await types(semLista.id),null);
   const m=(await db.first("SELECT types FROM alert_profile_defaults WHERE profile='manager'"))?.types;

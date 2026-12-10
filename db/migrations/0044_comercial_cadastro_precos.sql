@@ -153,14 +153,14 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- Avisos do Comercial: entram no padrão da Gestão (no fim, na ordem do catálogo) e nas listas personalizadas de quem tem o acesso Comercial,
+-- Avisos do Comercial: entram no padrão da Gestão (no fim, na ordem do catálogo) e nas listas personalizadas de quem tem o acesso Comercial ou é da Gestão (que guarda capabilities vazias),
 -- só quando ainda faltam (reaplicar não repete). Lista vazia ('{}') é "não recebo nada" e não ganha aviso; nulo segue o perfil.
 UPDATE alert_profile_defaults SET types = types || ARRAY['portal_cadastro'] WHERE profile = 'manager' AND NOT ('portal_cadastro' = ANY(types));
 UPDATE alert_profile_defaults SET types = types || ARRAY['portal_pedido'] WHERE profile = 'manager' AND NOT ('portal_pedido' = ANY(types));
 UPDATE alert_profile_defaults SET types = types || ARRAY['portal_resposta'] WHERE profile = 'manager' AND NOT ('portal_resposta' = ANY(types));
-UPDATE members SET alert_types = alert_types || ARRAY['portal_cadastro'] WHERE alert_types IS NOT NULL AND cardinality(alert_types) > 0 AND 'comercial' = ANY(capabilities) AND NOT ('portal_cadastro' = ANY(alert_types));
-UPDATE members SET alert_types = alert_types || ARRAY['portal_pedido'] WHERE alert_types IS NOT NULL AND cardinality(alert_types) > 0 AND 'comercial' = ANY(capabilities) AND NOT ('portal_pedido' = ANY(alert_types));
-UPDATE members SET alert_types = alert_types || ARRAY['portal_resposta'] WHERE alert_types IS NOT NULL AND cardinality(alert_types) > 0 AND 'comercial' = ANY(capabilities) AND NOT ('portal_resposta' = ANY(alert_types));
+UPDATE members SET alert_types = alert_types || ARRAY['portal_cadastro'] WHERE alert_types IS NOT NULL AND cardinality(alert_types) > 0 AND ('comercial' = ANY(capabilities) OR profile = 'manager') AND NOT ('portal_cadastro' = ANY(alert_types));
+UPDATE members SET alert_types = alert_types || ARRAY['portal_pedido'] WHERE alert_types IS NOT NULL AND cardinality(alert_types) > 0 AND ('comercial' = ANY(capabilities) OR profile = 'manager') AND NOT ('portal_pedido' = ANY(alert_types));
+UPDATE members SET alert_types = alert_types || ARRAY['portal_resposta'] WHERE alert_types IS NOT NULL AND cardinality(alert_types) > 0 AND ('comercial' = ANY(capabilities) OR profile = 'manager') AND NOT ('portal_resposta' = ANY(alert_types));
 
 DO $$ DECLARE f regprocedure; BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
