@@ -96,7 +96,7 @@ function inspectDialog(){
 }
 
 /** Roda na página: o pop-up da fila (se houver) fica abaixo da barra e dentro da tela. */
-function inspectPopup({phone}){
+function inspectPopup(){
  const card=document.querySelector('.al-card');
  if(!card)return null;
  const r=card.getBoundingClientRect(),bar=document.querySelector('header.topbar'),b=bar?bar.getBoundingClientRect().bottom:0,iw=window.innerWidth;
@@ -185,7 +185,7 @@ function inspectPanel({phone}){
      await page.screenshot({path:png,fullPage:true});
      checks=await page.evaluate(inspect,{phone:PHONE,checks:o.checks});
      if(o.alerts){
-      if(popup){const r=await page.evaluate(inspectPopup,{phone:PHONE});if(r)checks.push({name:'pop-up da fila',ok:r.ok,detail:r.detail});}
+      if(popup){const r=await page.evaluate(inspectPopup);if(r)checks.push({name:'pop-up da fila',ok:r.ok,detail:r.detail});}
       await page.mouse.move(2,2);
       await page.click('.al-bell');
       await page.waitForSelector('.al-panel',{timeout:5000});
