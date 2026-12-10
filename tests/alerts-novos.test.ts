@@ -1,9 +1,10 @@
-import {test} from 'node:test';
+import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {freshDatabase,addMember,seedOperation} from './helpers';
 import {emitAlert,labels} from '../lib/alerts';
+import {osNumber} from '../lib/os-number';
 import {DEFAULT_PROFILE_TYPES} from '../lib/alert-types';
 import {registryMutate} from '../lib/registry';
 import {flowsMutate} from '../lib/flows';
@@ -12,7 +13,6 @@ import {conditionMutate} from '../lib/condition';
 import {maintenanceMutate} from '../lib/maintenance';
 import {equipmentChecklistMutate} from '../lib/equipment-checklist';
 import {dateOf,localDay} from '../lib/maintenance-cycle';
-import {after} from 'node:test';
 import type {Row} from '../lib/db';
 
 const recipients=async(db:Awaited<ReturnType<typeof freshDatabase>>['database'],id:string)=>(await db.all<{member_id:string}>('SELECT member_id FROM alert_receipts WHERE alert_id=? ORDER BY member_id',id)).map(r=>r.member_id);
@@ -130,7 +130,34 @@ test('bloqueio afeta OS lançada: o detalhe começa por "Afeta OS 0000NN (<etapa
  const n=await launch(w,3,e.id);
  await conditionMutate('condition/open',{equipmentId:e.id,reason:'Pneu furado'},w.tech);
  const [a]=await alertsOf(w,'equipamento_bloqueado',e.id);
- assert.equal(a.detail,`Afeta OS ${String(n).padStart(6,'0')} (Içamento) · Pneu furado · por ${w.tech.name}`);
+ assert.equal(a.detail,`Afeta ${osNumber(n)} (Içamento) · Pneu furado · por ${w.tech.name}`);
+});
+
+test('bloqueio com mais de 2 OS afetadas: "e mais k"',async()=>{
+ const w=await W(),e=await equip(w);
+ const ns=[await launch(w,4,e.id),await launch(w,5,e.id),await launch(w,6,e.id)];
+ await conditionMutate('condition/open',{equipmentId:e.id,reason:'Pneu furado'},w.tech);
+ const [a]=await alertsOf(w,'equipamento_bloqueado',e.id);
+ assert.equal(a.detail,`Afeta ${osNumber(ns[0])} (Içamento), ${osNumber(ns[1])} (Içamento) e mais 1 · Pneu furado · por ${w.tech.name}`);
+});
+
+test('bloqueio com motivo longo: o detalhe fica nos 240 caracteres e começa por "Afeta"',async()=>{
+ const w=await W(),e=await equip(w);
+ await launch(w,7,e.id);
+ await conditionMutate('condition/open',{equipmentId:e.id,reason:'Falha '.repeat(80).trim()},w.tech);
+ const [a]=await alertsOf(w,'equipamento_bloqueado',e.id);
+ assert.equal(a.detail.length,240);assert.ok(a.detail.startsWith('Afeta OS '),a.detail);
+});
+
+test('leitura do aviso que falha não derruba o bloqueio',async()=>{
+ const w=await W(),e=await equip(w);
+ await w.db.run('ALTER TABLE reservations RENAME TO reservations_off');
+ let r:Row;
+ try{r=await conditionMutate('condition/open',{equipmentId:e.id,reason:'Pneu furado'},w.tech) as Row}
+ finally{await w.db.run('ALTER TABLE reservations_off RENAME TO reservations')}
+ assert.ok(r.id);
+ assert.equal((await w.db.first<Row>('SELECT count(*)::int n FROM equipment_impediments WHERE id=? AND released_at IS NULL',r.id))!.n,1,'o impedimento foi gravado');
+ assert.equal((await alertsOf(w,'equipamento_bloqueado',e.id)).length,0,'sem aviso');
 });
 
 test('corretiva com parada: Gestão fica só com "Corretiva aberta"',async()=>{
