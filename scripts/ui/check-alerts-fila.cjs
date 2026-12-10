@@ -22,10 +22,10 @@ const text=p=>p.$eval('.al-card',e=>e.innerText.replace(/\s+/g,' ')).catch(()=>n
  const browser=await chromium.launch();
  const lctx=await browser.newContext({viewport:{width:1280,height:900}}),lp=await lctx.newPage();
  await lp.goto(base+'/');await lp.fill('input[autocomplete=username]',a.user);await lp.fill('input[autocomplete=current-password]',a.pass);await lp.click('button[type=submit]');
- await lp.waitForSelector('.al-bell');const session=await lctx.storageState();await lctx.close();
+ await lp.waitForSelector('.al-bell');await lp.waitForTimeout(2500);// o primeiro poll grava a marca do resumo no localStorage, que o estado da sessão leva
+ const session=await lctx.storageState();await lctx.close();
  const open=async(width,extra={})=>{
   const ctx=await browser.newContext({viewport:{width,height:width<760?844:900},storageState:session,...extra}),p=await ctx.newPage();
-  await ctx.addInitScript(()=>sessionStorage.setItem('al-resumo','1'));
   await p.goto(base+'/?modulo=man-corretivas');await p.waitForSelector('.al-bell');await p.waitForSelector('main .page-header + *');await p.waitForTimeout(1500);
   return {ctx,p};
  };
