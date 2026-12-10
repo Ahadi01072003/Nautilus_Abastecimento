@@ -5,7 +5,8 @@ import {db,type Executor,type Row} from './db';
 import {loadAccess,effectiveCaps,isManager,type Member} from './permissions';
 import {ALERT_TYPES,ALERT_ORDER,targetFor,canResolve,effectiveTypes,type AlertType,type AlertSeverity,type AlertModule,type AlertRefs,type AlertLink} from './alert-types';
 
-export type AlertInput={type:AlertType;dedupeKey:string;title:string;detail?:string;refs?:AlertRefs;orgId?:string|null;actorId?:string|null;at?:string};
+export type AlertInput={type:AlertType;dedupeKey:string;title:string;detail?:string;refs?:AlertRefs;orgId?:string|null;actorId?:string|null;at?:string;
+ /** Quem também receberia este outro tipo (mesmos tipos efetivos, escopo e destino) fica só com ele: um pop-up por fato. */skipIfGets?:AlertType};
 export type AlertItem={id:string;type:AlertType;severity:AlertSeverity;module:AlertModule;title:string;detail:string;createdAt:string;read:boolean;link:AlertLink;reminder?:boolean};
 export type AlertFeed={unread:number;items:AlertItem[];cursor:string};
 /** Guarda de 90 dias do sino e da limpeza; intervalo do lembrete (1 h). Um lugar só: a rotina e o sino têm de concordar. */
@@ -17,6 +18,12 @@ export const REPEATING=ALERT_ORDER.filter(t=>ALERT_TYPES[t].repeats);
 const SHORT=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 /** Data e hora curtas (dd/mm HH:mm) no horário de Brasília, para o detalhe dos avisos. */
 export function brShort(iso:string){const p=Object.fromEntries(SHORT.formatToParts(new Date(iso)).map(x=>[x.type,x.value]));return `${p.day}/${p.month} ${p.hour}:${p.minute}`;}
+/** "A, B e C"; acima de `max` etiquetas (3), "A, B, C e mais k". */
+export function labels(tags:string[],max=3):string{
+ const shown=tags.slice(0,max),rest=tags.length-shown.length;
+ const head=shown.length>1?shown.slice(0,-1).join(', ')+' e '+shown[shown.length-1]:shown[0];
+ return rest>0?shown.join(', ')+' e mais '+rest:head;
+}
 const cut=(s:string,max:number)=>s.length>max?s.slice(0,max-1)+'…':s;
 /** Escopo de organizações: aviso sem organização, ou pessoa sem escopo, vale para todos. */
 const inScope=(orgId:string|null,me:{profile:string;org_scope?:string[]|null})=>!orgId||isManager(me as Member)||!me.org_scope?.length||me.org_scope.includes(orgId);
@@ -42,10 +49,11 @@ async function insertAlert(tx:Executor,input:AlertInput):Promise<string|null>{
  if(!row)return null;
  const members=await tx.all<Row>('SELECT id,profile,capabilities,org_scope,alert_types FROM members WHERE active=1');
  const defaults=new Map((await tx.all<{profile:string;types:string[]}>('SELECT profile,types FROM alert_profile_defaults')).map(d=>[d.profile,d.types]));
- const gets=(m:Row)=>effectiveTypes(m.alert_types,defaults.get(m.profile)||[]).includes(input.type)
+ const getsType=(m:Row,type:AlertType)=>effectiveTypes(m.alert_types,defaults.get(m.profile)||[]).includes(type)
   &&inScope(input.orgId??null,m as {profile:string;org_scope:string[]|null})
-  &&targetFor(input.type,asMember(m),refs)!==null;
- const to=members.filter(m=>m.id!==input.actorId&&gets(m)).map(m=>m.id);
+  &&targetFor(type,asMember(m),refs)!==null;
+ const gets=(m:Row)=>getsType(m,input.type);
+ const to=members.filter(m=>m.id!==input.actorId&&gets(m)&&!(input.skipIfGets&&getsType(m,input.skipIfGets))).map(m=>m.id);
  if(to.length)await tx.run('INSERT INTO alert_receipts(alert_id,member_id,created_at) SELECT ?,unnest(?::text[]),?',id,to,at);
  const author=members.find(m=>m.id===input.actorId);
  if(author&&gets(author)&&canResolve(input.type,asMember(author)))await tx.run('INSERT INTO alert_receipts(alert_id,member_id,created_at,read_at,shown_at,hidden) VALUES(?,?,?,?,?,true)',id,author.id,at,at,at);

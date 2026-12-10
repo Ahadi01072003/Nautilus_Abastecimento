@@ -1,24 +1,17 @@
 // Rotinas diárias das notificações. Fica no topo do grafo de imports (importa alerts e maintenance; só as rotas importam este arquivo).
 import {db,type Executor,type Row} from './db';
 import {dayOf} from './days';
-import {emitAlert,reminderCandidates,build,REPEATING,KEEP_DAYS,REMIND_MS,type AlertItem,type Access} from './alerts';
+import {emitAlert,labels,reminderCandidates,build,REPEATING,KEEP_DAYS,REMIND_MS,type AlertItem,type Access} from './alerts';
 import {ALERT_TYPES,type AlertType,type AlertRefs} from './alert-types';
 import {preventiveRows} from './maintenance';
 import {expiryStatus} from './document-status';
 import type {Member} from './permissions';
 
-const SWEEP_HOUR=8,LABELS=3,SWEEP_LOCK=7420901,RETRY_MS=600000,REMIND_MAX=20;
+const SWEEP_HOUR=8,SWEEP_LOCK=7420901,RETRY_MS=600000,REMIND_MAX=20;
 let lastFailure=0,sweptDay='';
 /** Só para teste: zera o freio de falha e o dia em memória de sweepIfDue. */
 export function resetSweepBrake(){lastFailure=0;sweptDay='';}
 const hourBR=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'});
-
-/** "A, B e C"; acima de 3 etiquetas, "A, B, C e mais k". */
-function labels(tags:string[]){
- const shown=tags.slice(0,LABELS),rest=tags.length-shown.length;
- const head=shown.length>1?shown.slice(0,-1).join(', ')+' e '+shown[shown.length-1]:shown[0];
- return rest>0?shown.join(', ')+' e mais '+rest:head;
-}
 
 /** "AAAA-MM-DD" → "DD/MM", ou "DD/MM/AAAA" quando o ano difere do ano de `day` (sem fuso). */
 const ddmm=(ymd:string,day:string)=>ymd.slice(8,10)+'/'+ymd.slice(5,7)+(ymd.slice(0,4)===day.slice(0,4)?'':'/'+ymd.slice(0,4));
