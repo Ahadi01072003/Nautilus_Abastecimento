@@ -45,7 +45,7 @@ Atualizado em 09/12/2026, depois da publicação da Manutenção Entrega 2 no te
   COMMIT;
   ```
   - Antes, conferir que o dono das tabelas e funções é `nautilus_teste_app`.
-  - Última migração aplicada no teste: `0040_manutencao_kpis.sql`.
+  - Última migração aplicada no teste: `0041_notificacoes.sql`.
   - Uma correção de dados em linha protegida (corretiva concluída) usa `ALTER TABLE … DISABLE TRIGGER maintenance_guard` e `ENABLE` dentro da mesma transação, como a migração 0039 e a simulação fazem.
 - **Testes locais:**
   1. Suba o Postgres local na porta 55432:
@@ -134,7 +134,7 @@ Atualizado em 09/12/2026, depois da publicação da Manutenção Entrega 2 no te
 - **Antes da produção:** aplicar a 0040 depois da 0039 e antes do código; as mesmas pendências da Entrega 1.
 
 ### 5.4 Manutenção · Entregas 3 e 4 — próximas, nesta ordem
-- **Entrega 3 · Notificações por perfil.** Pronta e revisada em 10/12/2026 no ramo `claude/project-thread-fdgeao` (683 testes). PR para o `teste` aguardando o ok do usuário para aplicar a migração 0041 no `nautilus_teste` e mesclar. Mudança do usuário em 09/12: pop-ups todos em fila (5 s cada) e lembrete de hora em hora até resolver a causa, só para quem resolve. Decisões e pendências: `.claude/memoria/projetos/manutencao.md` e `/mnt/project-files/notificacoes/decisoes-entrega3.md`.
+- **Entrega 3 · Notificações por perfil.** Publicada no teste em 10/12/2026 (PR #47, squash `df64fc6`; migração 0041 aplicada; 683 testes). No teste a rotina diária roda na primeira consulta do sino depois das 08h (a Vercel só roda cron na produção). Mudança do usuário em 09/12: pop-ups todos em fila (5 s cada) e lembrete de hora em hora até resolver a causa, só para quem resolve. Decisões e pendências: `.claude/memoria/projetos/manutencao.md` e `/mnt/project-files/notificacoes/decisoes-entrega3.md`.
   - No cadastro de usuários, vincular o perfil a tipos de notificação.
   - O pop-up é dinâmico, aparece no canto superior direito com fade e movimento vertical, e traz as informações básicas do alerta.
   - Clicar leva direto à tela: OS, Manutenção, Agendamento e outras.
@@ -160,7 +160,7 @@ Atualizado em 09/12/2026, depois da publicação da Manutenção Entrega 2 no te
 - Módulo marítimo, M1 (fundação): desenho e plano estão no ramo `claude/modest-sagan-wn22pp` (`docs/superpowers/plans/2026-12-04-maritimo-m1-fundacao.md`).
 
 ## 6. Onde continuar
-- **Código mais novo:** o ramo `teste` (último commit `0c00ce0`, com a Manutenção Entrega 2).
+- **Código mais novo:** o ramo `teste` (código da Manutenção Entrega 3 em `df64fc6`).
 - **Simulação:** carregada no teste (27 equipamentos `SIM-`), com o lucro cessante pela jornada desde 09/12.
-- **Próximo passo:** com o ok do usuário, aplicar a 0041 no `nautilus_teste` e mesclar o PR da Entrega 3; depois a Entrega 4 (documentações).
+- **Próximo passo:** a Entrega 4 (documentações com vencimento).
 - **Sessões:** no projeto do Claude, a thread de cada entrega atualiza a memória ao publicar. Fora dele, lembrar o usuário de dizer "fim de sessão" ao terminar e de começar o chat novo com `/retomar <assunto>`.

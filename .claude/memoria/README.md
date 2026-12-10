@@ -24,13 +24,14 @@ Resumos curtos para retomar trabalho sem reler conversas antigas.
 | Assunto | Status | Arquivo |
 |---|---|---|
 | **Contexto geral do Nautilus** (todas as frentes, regras, ambientes e fila) | Atualizado em 09/12/2026 | `projetos/nautilus-contexto-geral.md` |
-| Manutenção · reformulação (Entregas 1 e 2 no teste com simulação; Entrega 3 pronta; depois documentações) | Entrega 3 (notificações) pronta em 10/12/2026, PR para o `teste` aguardando o ok (migração 0041 e merge) | `projetos/manutencao.md` |
+| Manutenção · reformulação (Entregas 1 e 2 no teste com simulação; Entrega 3 no teste; depois documentações) | Entrega 3 (notificações) publicada no teste em 10/12/2026 (PR #47, migração 0041) | `projetos/manutencao.md` |
 | Operação · Apontamento v2 | No teste desde 08/12/2026; falta a produção | `projetos/operacao-apontamento-v2.md` |
 | Planejamento · Programação do dia (D+1, barras de HH Equinor/OCP) | Pausado em 04/12/2026, está no teste | `projetos/planejamento-programacao-do-dia.md` |
 
 ## Sessões (mais recente primeiro)
 | Data | Assunto | Arquivo |
 |---|---|---|
+| 10/12/2026 | Manutenção Entrega 3: notificações por perfil, pop-ups em fila e lembretes publicados no teste (PR #47, migração 0041) | `projetos/manutencao.md` |
 | 09/12/2026 | Manutenção Entrega 2: tela de Indicadores (KPIs) e jornada 08h–20h publicadas no teste (PR #45, migração 0040) | `projetos/manutencao.md` |
 | 09/12/2026 | Painel de preventivas: marcadores centrados, linha conectada e leitura sem fundo (PR #43, no teste) | `projetos/manutencao.md` |
 | 08–09/12/2026 | Apontamento v2 e Manutenção Entrega 1 publicados no teste; simulação carregada; contexto geral para o projeto novo | `projetos/manutencao.md` |
