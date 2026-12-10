@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cnpjCheckDigits,cnpjDigits,cnpjRoot,formatCnpj,isValidCnpj} from '../lib/cnpj';
+import {cnpjCaret,cnpjCheckDigits,cnpjChars,cnpjDigits,cnpjEdit,cnpjRoot,formatCnpj,isValidCnpj,maskCnpjInput} from '../lib/cnpj';
 import {CLASS_LABEL,CLASS_RANK,CLIENT_CLASSES,classPrice,derivedPrices,isClientClass,priceTriple} from '../lib/commercial-pricing';
 
 test('cnpjDigits: aceita máscara, espaços e texto colado e guarda só os 14 dígitos',()=>{
@@ -41,6 +41,55 @@ test('cnpj: numéricos antigos continuam iguais',()=>{
  assert.equal(isValidCnpj('11222333000181'),true);
  assert.equal(isValidCnpj('11222333000180'),false);
  assert.equal(isValidCnpj('00000000000000'),false);
+});
+
+test('máscara do campo: raiz que começa com CNPJ digitada tecla a tecla chega inteira',()=>{
+ const alvo='CNPJ0001000139';
+ assert.equal(isValidCnpj(alvo),true);
+ let v='';
+ for(const c of alvo)v=maskCnpjInput(v+c);
+ assert.equal(v,'CN.PJ0.001/0001-39');
+ assert.equal(cnpjChars(v),alvo);
+ assert.equal(cnpjDigits(v),alvo);
+});
+
+test('máscara do campo: colagem com rótulo, minúsculas e ß',()=>{
+ assert.equal(maskCnpjInput('CNPJ: 12.abc.345/01de-35'),'12.ABC.345/01DE-35');
+ assert.equal(maskCnpjInput('CNPJ 12abc34501de35'),'12.ABC.345/01DE-35');
+ assert.equal(maskCnpjInput('cnpj:11222333000181'),'11.222.333/0001-81');
+ assert.equal(cnpjChars('12ßC34501DE35'),'12C34501DE35');
+ assert.throws(()=>cnpjDigits('12ßC34501DE35'),{message:'CNPJ inválido.'});
+});
+
+test('máscara do campo: Backspace logo depois de separador apaga o caractere anterior a ele',()=>{
+ const prev='12.ABC.345/01DE-35';
+ // cursor depois do primeiro ponto (posição 3); o navegador tirou o ponto: '12ABC.345...' com cursor em 2
+ const raw=prev.slice(0,2)+prev.slice(3);
+ const r=cnpjEdit(prev,raw,2,'back');
+ assert.equal(r.value,'1A.BC3.450/1DE3-5');
+ assert.equal(r.caret,1);
+ // Backspace sobre caractere útil continua normal
+ const r2=cnpjEdit(prev,prev.slice(0,3)+prev.slice(4),3,'back');
+ assert.equal(r2.value,'12.BC3.450/1DE3-5');
+ assert.equal(r2.caret,3);
+ // Delete antes do separador apaga o caractere depois dele
+ const r3=cnpjEdit(prev,prev.slice(0,2)+prev.slice(3),2,'forward');
+ assert.equal(r3.value,'12.BC3.450/1DE3-5');
+ assert.equal(r3.caret,3);
+});
+
+test('máscara do campo: caractere recusado não move o cursor',()=>{
+ const prev='12.ABC.345/01DE-35';
+ // '!' digitado depois do A (posição 4): cursor continua em 4
+ const r=cnpjEdit(prev,prev.slice(0,4)+'!'+prev.slice(4),5);
+ assert.equal(r.value,prev);
+ assert.equal(r.caret,4);
+ // letra recusada nas posições finais, antes do último dígito: cursor continua antes do 3
+ const r2=cnpjEdit(prev,prev.slice(0,16)+'X'+prev.slice(16),17);
+ assert.equal(r2.value,prev);
+ assert.equal(r2.caret,16);
+ // digitar no meio avança o cursor
+ assert.equal(cnpjCaret('12.A9BC.345/01DE-35',5),5);
 });
 
 test('cnpj: raiz e formatação',()=>{

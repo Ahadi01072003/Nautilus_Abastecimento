@@ -2,33 +2,13 @@
 // Cadastro próprio da empresa no portal (sem senha): o Comercial analisa e, na aprovação, o cliente recebe o link para criar a senha.
 import Link from 'next/link';
 import {useEffect,useLayoutEffect,useRef,useState,type ChangeEvent,type FormEvent} from 'react';
+import {cnpjEdit} from '@/lib/cnpj';
 import {AccessFrame,Alert,errorText,portalPost} from '../portal-kit';
 
 const UFS=['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
 const GENERIC='Não foi possível concluir o cadastro com estes dados.';
 const EMPTY={cnpj:'',legalName:'',tradeName:'',companyPhone:'',city:'',uf:'',personName:'',jobTitle:'',personPhone:'',email:'',website:''};
 type Form=typeof EMPTY;
-
-/** Normaliza o que foi digitado ou colado: tira o rótulo "CNPJ:", separadores e símbolos; maiúsculas; letras só até a 12ª posição (as duas últimas são números). */
-function cnpjChars(v:string){
- const raw=v.replace(/^\s*CNPJ\s*:?/i,'').toUpperCase().replace(/[^0-9A-Z]/g,'');
- let out='';
- for(const c of raw){if(out.length>=14)break;if(out.length>=12&&!/\d/.test(c))continue;out+=c;}
- return out;
-}
-
-/** Máscara do CNPJ enquanto digita (numérico ou alfanumérico): 12.ABC.345/01DE-35. */
-function maskCnpj(v:string){
- return cnpjChars(v).replace(/^(.{2})(.)/,'$1.$2').replace(/^(.{2}\..{3})(.)/,'$1.$2').replace(/^(.{2}\..{3}\..{3})(.)/,'$1/$2').replace(/^(.{2}\..{3}\..{3}\/.{4})(.)/,'$1-$2');
-}
-
-/** Posição do cursor no texto mascarado depois de `n` caracteres úteis (letras e números). */
-function caretAfter(masked:string,n:number){
- if(n<=0)return 0;
- let seen=0;
- for(let i=0;i<masked.length;i++){if(/[0-9A-Z]/.test(masked[i])&&++seen===n)return i+1;}
- return masked.length;
-}
 
 export default function CadastroPage(){
  const [f,setF]=useState<Form>(EMPTY);
@@ -42,18 +22,18 @@ export default function CadastroPage(){
  const [done,setDone]=useState('');
  const set=(k:keyof Form)=>(ev:{target:{value:string}})=>setF(s=>({...s,[k]:ev.target.value}));
 
- // Editar no meio não leva o cursor para o fim: depois da máscara, recoloca-o depois do mesmo número de caracteres úteis.
+ // Editar no meio não leva o cursor para o fim: a máscara e a nova posição vêm de `cnpjEdit` e são recolocadas a cada render (sem lista de dependências, pois a edição pode devolver o mesmo texto).
  function onCnpj(ev:ChangeEvent<HTMLInputElement>){
-  const el=ev.target,pos=el.selectionStart??el.value.length;
-  caret.current=cnpjChars(el.value.slice(0,pos)).length;
-  setF(s=>({...s,cnpj:maskCnpj(el.value)}));
+  const el=ev.target,t=(ev.nativeEvent as InputEvent).inputType??'';
+  const r=cnpjEdit(f.cnpj,el.value,el.selectionStart??el.value.length,t==='deleteContentBackward'?'back':t==='deleteContentForward'?'forward':null);
+  caret.current=r.caret;
+  setF(s=>({...s,cnpj:r.value}));
  }
  useLayoutEffect(()=>{
   const el=cnpjRef.current;
   if(caret.current===null||!el||document.activeElement!==el)return;
-  const p=caretAfter(f.cnpj,caret.current);
-  el.setSelectionRange(p,p);caret.current=null;
- },[f.cnpj]);
+  el.setSelectionRange(caret.current,caret.current);caret.current=null;
+ });
 
  async function submit(ev:FormEvent){
   ev.preventDefault();
