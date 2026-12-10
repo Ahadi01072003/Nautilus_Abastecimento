@@ -197,11 +197,34 @@ textarea.p-input{resize:vertical;min-height:0}
 .e-box header{display:grid;gap:8px}
 .e-box header h2{font-size:1.75rem;font-weight:800}
 .e-box header p{color:var(--p-ink-2)}
-.e-links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;font-size:.9375rem}
+.e-links{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;font-size:.9375rem}
 .e-box .p-btn-main{width:100%}
 .e-who{background:var(--p-surface);border:1px solid var(--p-line);border-radius:10px;padding:16px;display:grid;gap:2px}
 .e-who b{font-weight:600}
 .e-who span{color:var(--p-ink-2);font-size:.9375rem;overflow-wrap:anywhere}
+
+/* Cadastro e termos (telas públicas) */
+.e-links a{display:inline-flex;align-items:center;min-height:44px}
+.e-box:has(>.e-box-wide){max-width:640px}
+.c-group{border:0;margin:0;padding:0;min-width:0;display:grid;gap:16px}
+.c-group legend{padding:0;margin-bottom:2px;font-family:var(--p-display);font-stretch:112%;font-weight:700;font-size:.8125rem;letter-spacing:.08em;text-transform:uppercase;color:var(--p-ink-2)}
+.c-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px}
+.c-grid>.p-field{grid-column:span 6}
+.c-grid>.c-half{grid-column:span 3}
+.c-grid>.c-third{grid-column:span 2}
+.c-terms{display:flex;align-items:flex-start;gap:12px;min-height:44px;padding:6px 0;font-size:.9375rem;cursor:pointer}
+.c-terms input{flex:none;width:24px;height:24px;margin:0;accent-color:var(--p-navy)}
+.c-fine{font-size:.875rem;color:var(--p-ink-2)}
+.c-isca{position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
+.t-wrap{max-width:760px;margin:0 auto;padding:48px 24px 72px;display:grid;gap:28px}
+.t-wrap header{display:grid;gap:8px}
+.t-wrap section{display:grid;gap:6px}
+.t-wrap section p{max-width:68ch}
+.t-wrap .t-back{display:inline-flex;align-items:center;min-height:44px}
+@media (max-width:560px){
+ .c-grid>.p-field,.c-grid>.c-half,.c-grid>.c-third{grid-column:span 6}
+ .t-wrap{padding:28px 16px 56px}
+}
 
 @media (max-width:1080px){
  .ps-bar-in{flex-wrap:wrap;gap:0 24px;padding:0 24px}
