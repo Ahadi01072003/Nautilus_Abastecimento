@@ -33,10 +33,10 @@ Hoje o Planejamento e a Operação só descobrem um bloqueio de equipamento quan
 
 ## 5. Decisões do usuário
 
-Pendentes nos cartões de 10/12/2026. Opções recomendadas, usadas neste rascunho:
+Cartões de 10/12/2026 (09h46 BRT, decididos) e pendentes (ainda com a opção recomendada):
 
-1. **Equipamento bloqueado:** bloqueio manual (Condição técnica) e bloqueio da Manutenção com parada. A NC crítica continua com o aviso dela.
-2. **Atraso:** passou do fim planejado sem concluir. Um aviso por etapa; na OS sem etapas (atividade livre, etapa única), o aviso é da OS.
+1. **Equipamento bloqueado (decidido):** bloqueio manual (Condição técnica) e bloqueio da Manutenção com parada. A NC crítica continua com o aviso dela. Incluída a preventiva com parada, que gera o mesmo impedimento da corretiva (avisado ao usuário).
+2. **Atraso (decidido):** passou do fim planejado sem concluir. Um aviso por etapa; na OS sem etapas (atividade livre, etapa única), o aviso é da OS.
 3. **Impacto apontado:** todo impacto que não pausa a OS (o que pausa continua com "OS pausada por impacto").
 4. **Repetição:** nenhum dos três repete de hora em hora.
 
