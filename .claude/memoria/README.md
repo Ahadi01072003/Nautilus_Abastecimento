@@ -24,13 +24,14 @@ Resumos curtos para retomar trabalho sem reler conversas antigas.
 | Assunto | Status | Arquivo |
 |---|---|---|
 | **Contexto geral do Nautilus** (todas as frentes, regras, ambientes e fila) | Atualizado em 10/12/2026 | `projetos/nautilus-contexto-geral.md` |
-| Manutenção · reformulação (Entregas 1 a 4 no teste com simulação; falta a produção) | Entrega 4 (documentos com vencimento) publicada no teste em 10/12/2026 (PR #49, migração 0042) | `projetos/manutencao.md` |
+| Manutenção · reformulação (Entregas 1 a 4 e novos alertas no teste com simulação; falta a produção) | Novos alertas (bloqueado, atraso, impacto apontado) publicados no teste em 10/12/2026 (PR #51, migração 0043) | `projetos/manutencao.md` |
 | Operação · Apontamento v2 | No teste desde 08/12/2026; falta a produção | `projetos/operacao-apontamento-v2.md` |
 | Planejamento · Programação do dia (D+1, barras de HH Equinor/OCP) | Pausado em 04/12/2026, está no teste | `projetos/planejamento-programacao-do-dia.md` |
 
 ## Sessões (mais recente primeiro)
 | Data | Assunto | Arquivo |
 |---|---|---|
+| 10/12/2026 | Novos alertas: equipamento bloqueado, etapa ou OS em atraso e impacto apontado na OS publicados no teste (PR #51, migração 0043) | `projetos/manutencao.md` |
 | 10/12/2026 | Manutenção Entrega 4: documentos por equipamento com vencimento e avisos publicados no teste (PR #49, migração 0042) | `projetos/manutencao.md` |
 | 10/12/2026 | Manutenção Entrega 3: notificações por perfil, pop-ups em fila e lembretes publicados no teste (PR #47, migração 0041) | `projetos/manutencao.md` |
 | 09/12/2026 | Manutenção Entrega 2: tela de Indicadores (KPIs) e jornada 08h–20h publicadas no teste (PR #45, migração 0040) | `projetos/manutencao.md` |

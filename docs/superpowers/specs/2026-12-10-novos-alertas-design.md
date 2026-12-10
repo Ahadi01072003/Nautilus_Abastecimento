@@ -1,6 +1,6 @@
 # Notificações · ajuste: equipamento bloqueado, etapa/OS em atraso e impacto apontado
 
-Desenho de 10/12/2026 para aprovação do usuário, com as quatro respostas dos cartões. Falta só a carga inicial (7.5).
+Desenho de 10/12/2026, aprovado pelo usuário em 10/12 (09h50 BRT), com as quatro respostas dos cartões. Carga inicial (7.5): "sim, sem os `SIM-`", feita no teste em 10/12.
 
 ## 1. Para quem e por quê
 
@@ -87,7 +87,7 @@ O atraso não nasce de uma ação de alguém: é a passagem do tempo. É preciso
 - **Destino:** a OS.
 - **Duplicidade:** chave `os_impacto_apontado:<ocorrência>`.
 
-### 7.5 Carga inicial das pendências abertas (pendente de cartão)
+### 7.5 Carga inicial das pendências abertas (decidido: sem os `SIM-`; feita no teste em 10/12)
 
 O usuário esperava pop-up para o que o Painel central mostra. O sino só registra fatos novos; a simulação e as pendências anteriores à 0041 nunca geraram aviso. Contagem no teste em 10/12: 7 equipamentos impedidos por NC crítica (4 reais, 3 `SIM-`), 3 corretivas `SIM-` em andamento, 1 solicitação de abastecimento pendente e 1 reposição aberta (estoque mínimo). Opções no cartão: nada (só daqui para frente), carga inicial sem os `SIM-` (6 avisos, recomendada) ou carga com tudo (12 avisos; os `SIM-` repetiriam de hora em hora sem fim). Se aprovada, é um passo único no teste depois da publicação, com os mesmos textos dos avisos normais.
 
