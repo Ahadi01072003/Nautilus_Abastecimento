@@ -426,8 +426,9 @@ export function MaintenanceCriteria({refreshKey}:{refreshKey:number}){
 
 /* ───────────── Corretivas ───────────── */
 
-export function Correctives({refreshKey}:{refreshKey:number}){
- const [data,setData]=useState<R|null>(null),[error,setError]=useState(''),[filters,setFilters]=useState({periodo:'30',type:'',equipment:'',status:'',origin:''}),[creating,setCreating]=useState(false),[recordId,setRecordId]=useState<string|null>(null),[hourly,setHourly]=useState(false);
+/** `initialRecordId`: registro aberto ao entrar (vindo de um aviso, `?registro=`); ao fechar, o parâmetro sai da URL. */
+export function Correctives({refreshKey,initialRecordId=null}:{refreshKey:number,initialRecordId?:string|null}){
+ const [data,setData]=useState<R|null>(null),[error,setError]=useState(''),[filters,setFilters]=useState({periodo:'30',type:'',equipment:'',status:'',origin:''}),[creating,setCreating]=useState(false),[recordId,setRecordId]=useState<string|null>(initialRecordId),[hourly,setHourly]=useState(false);
  const query=useMemo(()=>new URLSearchParams(Object.entries({kind:'corretiva',...filters}).filter(([,v])=>v) as [string,string][]).toString(),[filters]);
  const refresh=useCallback(async()=>{try{setData(await load<R>('maint/records?'+query));setError('')}catch(e){setError((e as Error).message)}},[query]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Lista vinda do servidor.
@@ -471,7 +472,7 @@ export function Correctives({refreshKey}:{refreshKey:number}){
    :<Empty icon={Wrench} title="Nenhuma corretiva no filtro" description="Registre cada manutenção corretiva com os pontos manutenidos, para ter horas, tempo médio de reparo e histórico por equipamento." action={data.canEdit?<Button onClick={()=>setCreating(true)}><Plus size={16}/> Registrar manutenção</Button>:undefined}/>}
   </section>
   {creating&&<CorrectiveDialog data={data} onClose={()=>setCreating(false)} onSaved={async(id,open)=>{setCreating(false);await refresh();if(open)setRecordId(id)}}/>}
-  {recordId&&<RecordDialog id={recordId} onClose={()=>setRecordId(null)} onChanged={refresh}/>}
+  {recordId&&<RecordDialog id={recordId} onClose={()=>{setRecordId(null);const q=new URLSearchParams(location.search);if(q.has('registro')){q.delete('registro');history.replaceState(null,'',q.toString()?'/?'+q:'/')}}} onChanged={refresh}/>}
   {hourly&&<HourlyDialog types={data.types} onClose={()=>setHourly(false)} onSaved={refresh}/>}
  </div>;
 }

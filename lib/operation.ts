@@ -6,6 +6,7 @@ import {db,type Executor,type Row} from './db';
 import {AppError,required,text} from './domain';
 import {type Member,isManager,has,requireAny,canCancelOrders} from './permissions';
 import {audit} from './registry';
+import {emitAlert,orderContext} from './alerts';
 import {loadPlan,instant,osNumber,period} from './planning';
 import {closeOpenUses} from './finance';
 import {onOrderClosed} from './recovery-link';
@@ -345,6 +346,7 @@ export async function operationMutate(path:string,b:Row,member:Member){
     await closeInterval(tx,r.id,ev,from);await openInterval(tx,r.id,'interrompido',ev,from);
     await tx.run("UPDATE os_steps SET status='pausada' WHERE id=?",r.id);
    }
+   if(pausesOs)await emitAlert(tx,{type:'os_impacto',dedupeKey:'os_impacto:'+oid,title:`${osNumber(wo.number)} pausada por impacto`,detail:`${await orderContext(tx,wo.id)} · ${category!.name}: ${description}`,refs:{os:wo.id,occurrence:oid},orgId:wo.org_id,actorId:a.id});
    await audit(tx,a,`Operação: ${kind==='bloqueio'?'bloqueio registrado':pausesOs?'impacto que pausa a OS registrado':kind==='impacto'?'impacto registrado':'ocorrência registrada'}`,wo.id,{number:wo.number,step:s.step_key,occurrence:oid,late:!!late,...(kind==='impacto'?{impactEnd}:{}),...(pausesOs?{paused:running.map(r=>r.step_key)}:{})});
    return {ok:true,id:oid,message:blocking?`${label} bloqueada. O tempo efetivo parou; o prazo continua correndo.`:pausesOs?(running.length?`OS pausada por impacto: ${running.length} etapa(s) pausada(s).`:'Impacto registrado. A OS continua pausada.'):kind==='impacto'&&!impactEnd?'Impacto registrado em aberto. Registre a solução quando ele terminar.':'Apontamento registrado.'};
   }
@@ -455,6 +457,8 @@ export async function criticalNcImpediment(tx:Executor,a:Member,e:{id:string,tag
   await event(tx,a,wo,inst?.os_step_id??null,'nc_critica','nc:'+source,{equipment:e.tag,question:q.text,impediment:imp});
   await audit(tx,a,'Condição técnica: NC crítica',e.id,{tag:e.tag,question:q.text,workOrder:wo.number,impediment:imp});
  }else await audit(tx,a,'Condição técnica: NC crítica',e.id,{tag:e.tag,question:q.text,impediment:imp,checklist:instanceId});
+ await emitAlert(tx,{type:'nc_critica',dedupeKey:'nc_critica:'+imp,title:`${e.tag} impedido por NC crítica`,detail:`“${q.text}” · checklist de ${a.name}${wo?' · '+osNumber(wo.number):''}`,
+  refs:{equipment:e.id,impediment:imp},orgId:wo?.org_id??null,actorId:a.id});
  // Etapas em andamento que usam o equipamento (em qualquer OS) são interrompidas com o motivo.
  const affected=await tx.all(`SELECT o.*,w.id wid,w.number FROM os_steps o JOIN reservations r ON r.plan_step_id=o.plan_step_id AND r.status<>'liberada' JOIN work_orders w ON w.id=o.work_order_id
   WHERE r.equipment_id=? AND o.status = ANY(?::text[]) FOR UPDATE OF o`,e.id,ACTIVE);

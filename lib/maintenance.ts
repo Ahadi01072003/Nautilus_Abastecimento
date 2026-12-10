@@ -7,8 +7,9 @@ import {db,type Executor,type Row} from './db';
 import {AppError,required,text,isoDay} from './domain';
 import {type Member,isManager,requireAny} from './permissions';
 import {audit,hourlyCents} from './registry';
+import {emitAlert,equipmentReleased} from './alerts';
 import {reaisToCents} from './finance-requests';
-import {macroOf,type Origin} from './maintenance-macro';
+import {macroOf,ORIGIN_LABEL,type Origin} from './maintenance-macro';
 import {exclusiveHours,frozenOf,lostCents,lostOf,type LostRow,type Span} from './maintenance-cost';
 import {DEFAULT_JORNADA,hoursInJornada,jornadaOf,type Jornada} from './maintenance-jornada';
 import {computeCycle,usageRate,localDay,dateOf,markLabel,unitOf,previewMarks,type CyclePlan,type CycleRecord,type CycleStatus,type Method} from './maintenance-cycle';
@@ -227,7 +228,11 @@ async function stopEquipment(tx:Executor,a:Member,equipmentId:string,reason:stri
 async function release(tx:Executor,a:Actor,impedimentId:string,reason:string,evidence:string){
  const t=now();
  const n=await tx.run('UPDATE equipment_impediments SET released_at=?,released_by=?,released_by_name=?,release_reason=?,release_evidence=? WHERE id=? AND released_at IS NULL',t,a.id,a.name,reason,evidence,impedimentId);
- if(n)await endDowntime(tx,impedimentId,t);
+ if(n){
+  await endDowntime(tx,impedimentId,t);
+  const imp=(await tx.first<{equipment_id:string}>('SELECT equipment_id FROM equipment_impediments WHERE id=?',impedimentId))!;
+  await equipmentReleased(tx,a,imp.equipment_id,impedimentId,reason);
+ }
  return n;
 }
 /** O equipamento voltou a operar na liberação técnica do impedimento: termina a parada das corretivas em andamento
@@ -268,6 +273,10 @@ async function frozenLoss(tx:Executor,equipmentId:string,own:Span){
  * checklist) e a não conformidade comum tratada na Manutenção; sem `trigger`, "corretiva iniciada". */
 const OPENED_BY={nc_critica:'Manutenção: corretiva aberta por NC crítica',nc_comum:'Manutenção: corretiva aberta por não conformidade'} as const;
 
+/** Aviso da corretiva aberta (a que nasce de NC crítica não avisa: o aviso da NC já cobriu). */
+const correctiveAlert=(tx:Executor,a:Member,rid:string,tag:string,equipmentId:string,failure:string,origin:Origin,stopped:boolean)=>emitAlert(tx,{type:'corretiva_aberta',dedupeKey:'corretiva_aberta:'+rid,title:`Corretiva aberta · ${tag}`,
+ detail:`${failure||'Falha não descrita'} · ${ORIGIN_LABEL[origin]??origin} · ${stopped?'equipamento parado':'sem parada'}`,refs:{registro:rid,equipment:equipmentId},actorId:a.id});
+
 /** Abre uma corretiva em andamento a partir de outra tela (checklist do equipamento, não conformidade comum).
  * O responsável é quem abriu. Parada: começa na falha informada (ou no início); com a chave `impedimentId`, adota
  * esse impedimento (nulo quando já foi liberado, e aí vem o fim da parada); sem a chave, impede o equipamento até o
@@ -284,6 +293,7 @@ export async function openCorrective(tx:Executor,a:Member,o:{equipmentId:string,
   o.origin,o.checklistInstanceId??null,o.checklistQuestionId??null,downtimeStart,downtimeEnd,o.operationKey,t,a.id,a.name);
  await audit(tx,a,o.trigger?OPENED_BY[o.trigger]:'Manutenção: corretiva iniciada',rid,
   {tag:e.tag,origin:o.origin,startedAt,stopped:o.stopped,downtimeStart,downtimeEnd,impediment,checklist:o.checklistInstanceId||undefined});
+ if(o.trigger!=='nc_critica')await correctiveAlert(tx,a,rid,e.tag,e.id,o.failure,o.origin,o.stopped);
  return rid;
 }
 
@@ -334,7 +344,7 @@ async function createCorrective(a:Actor,b:Row){
  try{
   return await db().tx(async tx=>{
    const rid=id(),t=now();
-   if(downtimeEnd)await lockEquipment(tx,equipment.id);
+   if(endedAt)await lockEquipment(tx,equipment.id);// concluída: congela horas e libera impedimentos (equipamento → registro → impedimento)
    const impediment=stopped&&!endedAt?await stopEquipment(tx,a,equipment.id,`Em manutenção corretiva${failure?': '+failure.slice(0,200):''}`,rid):null;
    const loss=downtimeEnd?await frozenLoss(tx,equipment.id,{id:rid,start:downtimeStart!,end:downtimeEnd}):null;
    await tx.run(`INSERT INTO maintenance_records(id,kind,equipment_id,status,started_at,ended_at,responsible_id,responsible_name,team_ids,reading,reading_kind,items,notes,failure,stopped,impediment_id,late,operation_key,created_at,created_by,created_by_name,closed_at,closed_by,closed_by_name,
@@ -344,6 +354,7 @@ async function createCorrective(a:Actor,b:Row){
     origin,downtimeStart,downtimeEnd,parts,labor,loss?.hours??null,loss?.cents??null);
    if(reading&&endedAt)await insertReading(tx,a,equipment.id,reading.kind,reading.value,endedAt,'manutencao',rid,'Leitura na manutenção corretiva');
    const released=endedAt?await releaseOthers(tx,a,equipment.id,b,rid):0;
+   if(!endedAt)await correctiveAlert(tx,a,rid,equipment.tag,equipment.id,failure,origin,stopped);
    await audit(tx,a,endedAt?'Manutenção: corretiva registrada':'Manutenção: corretiva iniciada',rid,{tag:equipment.tag,origin,startedAt,endedAt,points:points.length,stopped,downtimeStart,downtimeEnd,
     lostHours:loss?.hours,lostCents:loss?.cents,parts,labor,released});
    return {id:rid,message:endedAt?`Corretiva de ${equipment.tag} registrada${released?' e equipamento liberado':''}.`:`Corretiva de ${equipment.tag} aberta${impediment?'; equipamento bloqueado para reservas até o fim':''}.`};
@@ -376,6 +387,11 @@ async function releaseOthers(tx:Executor,a:Actor,equipmentId:string,b:Row,record
  return n;
 }
 
+/** Trava o equipamento do registro antes de travar o registro (o equipamento do registro não muda). Registro inexistente: nada a travar, lockRecord dá o 404. */
+async function lockEquipmentOf(tx:Executor,recordId:string){
+ const r=await tx.first<{equipment_id:string}>('SELECT equipment_id FROM maintenance_records WHERE id=?',recordId);
+ if(r)await lockEquipment(tx,r.equipment_id);
+}
 async function lockRecord(tx:Executor,recordId:string){
  const r=await tx.first('SELECT r.*,p.method,p.name plan_name,e.tag FROM maintenance_records r LEFT JOIN maintenance_plans p ON p.id=r.plan_id JOIN equipment e ON e.id=r.equipment_id WHERE r.id=? FOR UPDATE OF r',recordId);
  if(!r)throw new AppError('Registro de manutenção não encontrado.',404);
@@ -406,7 +422,9 @@ async function updateRecord(a:Actor,b:Row){
 async function addNote(a:Actor,b:Row){
  const note=required(b.text,'Apontamento',2000);
  return db().tx(async tx=>{
-  const r=await lockRecord(tx,idOf(b.id,'Registro'));
+  const recordId=idOf(b.id,'Registro');
+  await lockEquipmentOf(tx,recordId);
+  const r=await lockRecord(tx,recordId);
   if(r.status==='anulada')throw new AppError('Registro anulado.',409);
   const nid=id();
   await tx.run('INSERT INTO maintenance_notes(id,record_id,text,noted_at,author_id,author_name) VALUES(?,?,?,?,?,?)',nid,r.id,note,now(),a.id,a.name);
@@ -421,9 +439,8 @@ async function finish(a:Actor,b:Row){
  const parts=b.partsCost===undefined?undefined:costOf(b.partsCost,PARTS),labor=b.laborCost===undefined?undefined:costOf(b.laborCost,LABOR);
  try{
   return await db().tx(async tx=>{
-   // Corretiva parada congela as horas: trava o equipamento antes do registro (mesma ordem do registro já concluído).
-   const freezing=await tx.first("SELECT equipment_id FROM maintenance_records WHERE id=? AND kind='corretiva' AND stopped=1 AND downtime_start IS NOT NULL",recordId);
-   if(freezing)await lockEquipment(tx,freezing.equipment_id);
+   // Ordem de travas: equipamento → registro → impedimento. O equipamento serializa as horas congeladas e as liberações (e o aviso de liberado).
+   await lockEquipmentOf(tx,recordId);
    const r=await lockRecord(tx,recordId);
    if(r.status==='concluida')return {ok:true,repeated:true};
    if(r.status!=='em_andamento')throw new AppError('Este registro foi anulado.',409);
@@ -484,7 +501,9 @@ async function voidRecord(a:Actor,b:Row){
  if(!isManager(a))throw new AppError('Somente o gestor anula registros de manutenção.',403);
  const reason=required(b.reason,'Motivo da anulação',500);
  return db().tx(async tx=>{
-  const r=await lockRecord(tx,idOf(b.id,'Registro'));
+  const recordId=idOf(b.id,'Registro');
+  await lockEquipmentOf(tx,recordId);
+  const r=await lockRecord(tx,recordId);
   if(r.status==='anulada')return {ok:true,repeated:true};
   await tx.run("UPDATE maintenance_records SET status='anulada',voided_at=?,voided_by=?,voided_by_name=?,void_reason=? WHERE id=?",now(),a.id,a.name,reason,r.id);
   if(r.impediment_id)await release(tx,a,r.impediment_id,'Registro de manutenção anulado: '+reason,`Registro de manutenção ${r.id.slice(0,8)}`);

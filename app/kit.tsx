@@ -40,7 +40,7 @@ export const unitFor=(n:number,unit:string)=>Math.abs(n)===1&&/^[a-zà-ú]{4,}s$
 export async function post(path:string,body:R){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j:R=await r.json().catch(()=>({}));if(r.status===401){window.location.reload();throw new Error('Sua sessão expirou. Entre novamente.')}if(!r.ok)throw new Error(j.error||'Não foi possível salvar.');return j}
 /** Erro de leitura com o status HTTP da resposta; quem só lê `.message` continua igual. */
 export class HttpError extends Error{status:number;constructor(message:string,status:number){super(message);this.status=status}}
-export async function load<T>(path:string):Promise<T>{const r=await fetch('/api/'+path,{cache:'no-store'});const j=await r.json().catch(()=>({error:'Não foi possível carregar.'}));if(r.status===401){window.location.reload();throw new Error('Sua sessão expirou.')}if(!r.ok)throw new HttpError(j.error||'Não foi possível carregar.',r.status);return j as T}
+export async function load<T>(path:string,signal?:AbortSignal):Promise<T>{const r=await fetch('/api/'+path,{cache:'no-store',signal});const j=await r.json().catch(()=>({error:'Não foi possível carregar.'}));if(r.status===401){window.location.reload();throw new Error('Sua sessão expirou.')}if(!r.ok)throw new HttpError(j.error||'Não foi possível carregar.',r.status);return j as T}
 /** Unidades de medida sugeridas (o campo aceita outras). */
 /** Limite visual de descrições em listas (≈ mediana das descrições em uso); o texto completo fica no detalhe e na dica. */
 export const DESCRIPTION_LIMIT=90;

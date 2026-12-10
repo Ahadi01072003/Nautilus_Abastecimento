@@ -6,11 +6,12 @@ import {db,type Executor,type Row} from './db';
 import {AppError,required,text} from './domain';
 import {type Member,isManager,has,requireAny,canSeeOrders,canCancelOrders} from './permissions';
 import {audit,idList} from './registry';
+import {emitAlert,brShort} from './alerts';
 import {preventiveRows} from './maintenance';
 import {filterSectors} from './board';
 import {onPlanLaunched,onPlanReplaced} from './recovery-link';
 import {recNumber} from './recovery-quote';
-import {dayRange,dayPeriod,isWholeDays,dayOf,daysOf,dayHours,dayText,DAY_MS,EQUIPMENT_DAY_HOURS} from './days';
+import {dayRange,dayPeriod,isWholeDays,isDayBoundary,dayOf,daysOf,dayHours,dayText,DAY_MS,EQUIPMENT_DAY_HOURS} from './days';
 
 const id=()=>crypto.randomUUID();
 const now=()=>new Date().toISOString();
@@ -515,6 +516,8 @@ export async function launchDraft(tx:Executor,a:Member,planId:string,key:string,
  const required=await createRequirements(tx,wid,plan);
  // Rascunho ligado a uma solicitação de recobrável autorizada: a solicitação passa a "Em execução".
  await onPlanLaunched(tx,a,plan.id,wid);
+ const org=await tx.first('SELECT acronym FROM requester_orgs WHERE id=?',plan.org_id);
+ await emitAlert(tx,{type:'os_lancada',dedupeKey:'os_lancada:'+wid,title:`${osNumber(w!.number)} lançada`,detail:`${plan.activity_name} · ${org?.acronym??'—'} · início ${isDayBoundary(plan.planned_start)?dayText(dayOf(plan.planned_start)).slice(0,5):brShort(plan.planned_start)}`,refs:{os:wid},orgId:plan.org_id,actorId:a.id});
  await audit(tx,a,'Planejamento: OS lançada',wid,{number:w!.number,planId:plan.id,steps:plan.steps.filter(x=>x.included).length,reservations:plan.steps.flatMap(s=>s.equipment_ids).length,checklists:required});
  return {workOrderId:wid,number:w!.number as number};
 }

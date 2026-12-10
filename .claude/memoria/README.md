@@ -24,7 +24,7 @@ Resumos curtos para retomar trabalho sem reler conversas antigas.
 | Assunto | Status | Arquivo |
 |---|---|---|
 | **Contexto geral do Nautilus** (todas as frentes, regras, ambientes e fila) | Atualizado em 09/12/2026 | `projetos/nautilus-contexto-geral.md` |
-| Manutenção · reformulação (Entregas 1 e 2 no teste com simulação; próximas: notificações, documentações) | Entrega 2 (Indicadores) no teste em 09/12/2026; próxima: Entrega 3 (notificações) | `projetos/manutencao.md` |
+| Manutenção · reformulação (Entregas 1 e 2 no teste com simulação; Entrega 3 pronta; depois documentações) | Entrega 3 (notificações) pronta em 10/12/2026, PR para o `teste` aguardando o ok (migração 0041 e merge) | `projetos/manutencao.md` |
 | Operação · Apontamento v2 | No teste desde 08/12/2026; falta a produção | `projetos/operacao-apontamento-v2.md` |
 | Planejamento · Programação do dia (D+1, barras de HH Equinor/OCP) | Pausado em 04/12/2026, está no teste | `projetos/planejamento-programacao-do-dia.md` |
 

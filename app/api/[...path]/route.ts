@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {cookies} from 'next/headers';
 import {after} from 'next/server';
 import {state,mutate} from '@/lib/service';
@@ -9,6 +10,9 @@ import {realizeActivity,validateRealized,recoverableEquipment} from '@/lib/reali
 import {financeConfig,financeRequestsMutate,requestDetail,requestList} from '@/lib/finance-requests';
 import {uploadAttachment,downloadAttachment,readAttachmentBody} from '@/lib/finance-files';
 import {centralState} from '@/lib/central';
+import {pollAlerts,discountMore,listAlerts,markAlertsRead,alertAccess} from '@/lib/alerts';
+import {runDailySweep,sweepIfDue,dueReminders} from '@/lib/alert-jobs';
+import {profileDefaults,saveProfileDefaults} from '@/lib/alert-config';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
 import {maintenanceKpis,maintenanceKpisEquipment} from '@/lib/maintenance-kpis';
 import {equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '@/lib/equipment-checklist';
@@ -60,10 +64,13 @@ export async function GET(req:Request){try{
   await rateLimit('cron','cron');
   await db().run('DELETE FROM sessions WHERE expires_at<?',new Date().toISOString());
   await db().run('DELETE FROM rate_limits WHERE window_start<?',Math.floor(Date.now()/60000)-10);
-  await flushNotifications(env().APP_URL||url.origin);
-  return json({ok:true});
+  // Independentes: a falha de uma não impede a outra; no fim responde 500 para o cron aparecer como falho.
+  const failed:string[]=[];
+  await flushNotifications(env().APP_URL||url.origin).catch(e=>{failed.push('fila');console.error('[cron] fila de avisos falhou:',e instanceof Error?e.message:e);});
+  await runDailySweep().catch(e=>{failed.push('rotina');console.error('[cron] rotina diária falhou:',e instanceof Error?e.message:e);});
+  return failed.length?json({error:'Falha no cron: '+failed.join(', ')+'.'},500):json({ok:true});
  }
- const {member}=await session();
+ const {member,token}=await session();
  if(path==='state'){await rateLimit(member.id,'read');const result=await state(member,Number(url.searchParams.get('page')||0));flushLater(req);return json(result);}
  if(path==='export'){await rateLimit(member.id,'export');return await exportData(member,url);}
  if(path==='export/preview'){await rateLimit(member.id,'read');return json(await exportPreview(member,url));}
@@ -71,6 +78,12 @@ export async function GET(req:Request){try{
  if(path==='registry/checklist-versions'){await rateLimit(member.id,'read');return json(await checklistVersions(member,url.searchParams.get('id')||''));}
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
+ if(path==='alerts/poll'){await rateLimit(member.id,'alerts');after(()=>sweepIfDue());// Primeiro os novos (já marcados como mostrados), depois os lembretes: o mesmo aviso não volta nas duas listas.
+  const me=await alertAccess(member);// um só cadastro lido por requisição
+  const since=url.searchParams.get('after'),feed=await pollAlerts(member,since,me),remind=await dueReminders(member,new Date(),me);// `session`: marca do login atual (não é o token), para o resumo "avisos não lidos" aparecer uma vez por login e não por aba.
+  return json({...discountMore(feed,remind,since),remind,session:createHash('sha256').update('alertas|'+token).digest('hex').slice(0,16)});}
+ if(path==='alerts'){await rateLimit(member.id,'read');return json(await listAlerts(member));}
+ if(path==='alerts/profile-defaults'){await rateLimit(member.id,'read');return json(await profileDefaults(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}
  if(path==='maint/kpis'){await rateLimit(member.id,'read');return json(await maintenanceKpis(member,url));}
  if(path==='maint/kpis/equipment'){await rateLimit(member.id,'read');return json(await maintenanceKpisEquipment(member,url));}
@@ -142,6 +155,8 @@ export async function POST(req:Request){try{
  // Fluxos e checklists levam várias etapas/perguntas por envio.
  // Empréstimo, assinatura e devolução levam as duas assinaturas feitas na tela (até 400 KB cada).
  const body=await boundedJSON(req,path==='flows/save'||path==='registry/checklists'||path==='planning/save'||path==='maint/plan'?262144:path==='tools/loans/issue'||path==='tools/loans/sign'||path==='tools/loans/return'?900000:undefined);
+ if(path==='alerts/read')return json(await markAlertsRead(member,body));
+ if(path==='alerts/profile-defaults')return json(await saveProfileDefaults(member,body));
  // Links do portal só com APP_URL (sem ele, usuários e links são recusados). E-mails ao cliente saem por after().
  if(path.startsWith('commercial/'))return json(await commercialMutate(path,body,member));
  if(path.startsWith('registry/'))return json(await registryMutate(path,body,member));

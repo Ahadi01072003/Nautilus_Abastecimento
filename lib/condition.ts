@@ -6,6 +6,7 @@ import {type Member,isManager,requireAny} from './permissions';
 import {audit} from './registry';
 import {period,osNumber} from './planning';
 import {endDowntime} from './maintenance';
+import {equipmentReleased} from './alerts';
 
 const id=()=>crypto.randomUUID();
 const now=()=>new Date().toISOString();
@@ -48,15 +49,18 @@ export async function conditionMutate(path:string,b:Row,member:Member){
   const imp=await db().first('SELECT i.*,e.tag FROM equipment_impediments i JOIN equipment e ON e.id=i.equipment_id WHERE i.id=?',required(b.id,'Impedimento',100));
   if(!imp)throw new AppError('Impedimento não encontrado.',404);
   if(imp.released_at)throw new AppError('Este impedimento já foi liberado.',409);
-  await db().tx(async tx=>{
+  const still=await db().tx(async tx=>{
    const t=now();
+   // Ordem de travas: equipamento → registro → impedimento (a mesma de finish, anulação e corretiva com fim); serializa as liberações do equipamento.
+   await tx.run('SELECT 1 FROM equipment WHERE id=? FOR UPDATE',imp.equipment_id);
    const changed=await tx.run('UPDATE equipment_impediments SET released_at=?,released_by=?,released_by_name=?,release_reason=?,release_evidence=? WHERE id=? AND released_at IS NULL',t,a.id,a.name,reason,evidence,imp.id);
    if(!changed)throw new AppError('Este impedimento já foi liberado.',409);
    // O equipamento volta a operar: a parada da corretiva ligada ao impedimento termina aqui, mesmo aberta.
    await endDowntime(tx,imp.id,t);
    await audit(tx,a,'Condição técnica: liberação técnica',imp.equipment_id,{tag:imp.tag,impediment:imp.id,reason,evidence});
+   await equipmentReleased(tx,a,imp.equipment_id,imp.id,reason);
+   return tx.first('SELECT count(*) n FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL',imp.equipment_id);
   });
-  const still=await db().first('SELECT count(*) n FROM equipment_impediments WHERE equipment_id=? AND released_at IS NULL',imp.equipment_id);
   return {ok:true,message:still!.n?`Impedimento liberado, mas ${imp.tag} ainda tem ${still!.n} impedimento(s) ativo(s).`:`${imp.tag} liberado tecnicamente. Volta a ficar disponível conforme a agenda.`};
  }
  throw new AppError('Ação não encontrada.',404);

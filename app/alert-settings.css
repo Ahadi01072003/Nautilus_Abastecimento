@@ -1,0 +1,29 @@
+/* Notificações no cadastro (seção do usuário e diálogo por perfil). */
+.as-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:6px}
+.as-head label{display:block;color:#43677d;font-weight:500;font-size:.79rem;margin-bottom:4px}
+.as-head small{display:block;font-size:.71rem;color:#8197a5}
+.as-list{border:1px solid #dde3e1;border-radius:8px;padding:2px 14px 6px;background:#fcfdfd}
+.as-group h4{font-size:.66rem;letter-spacing:.14em;text-transform:uppercase;color:#6b8b9c;font-weight:600;margin:14px 0 2px}
+.as-list .switch-field{border-top:0;padding:4px 0;min-height:44px}
+.as-list .switch-field b{font-size:.84rem}
+.as-hidden{display:block;margin-top:8px;font-size:.71rem;color:#8197a5}
+.as-reset{margin-top:12px;min-height:44px}
+.as-body{display:grid;gap:12px}
+.as-followers{font-size:.82rem;color:#4c7388;margin:0}
+.as-loading{display:flex;align-items:center;gap:8px;color:#6b8b9c;font-size:.85rem;padding:12px 0}
+@media(max-width:767px){.as-head{flex-direction:column;gap:8px}}
+.panel-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.panel-heading:has(.panel-actions){flex-wrap:wrap}
+@media(max-width:767px){.panel-actions{width:100%;justify-content:stretch}.panel-actions>button{flex:1 1 150px;min-height:44px}}
+/* Toque de 44 px: o interruptor ganha área de toque sem mudar o desenho (mesma técnica de .mtc-touch). */
+.as-list [data-slot=switch]{box-sizing:content-box;padding:13px 6px;margin:-13px -6px;background-clip:content-box}
+.as-list [data-slot=switch]:not(:focus-visible){box-shadow:none}
+.as-dialog .choice{height:44px!important}
+.as-dialog .modal-footer button{min-height:44px}
+.as-reset{min-width:44px}
+/* Rodapé fixo no fim da área visível: a lista rola por baixo e Salvar nunca fica abaixo da dobra (a última chave ainda rola até acima dele). */
+.as-dialog{--as-pad:28px}
+.as-dialog .modal-footer{position:sticky;bottom:calc(var(--as-pad)*-1);z-index:2;background:inherit;margin:24px calc(var(--as-pad)*-1) calc(var(--as-pad)*-1);padding:16px var(--as-pad) var(--as-pad);flex-wrap:wrap}
+.as-dialog .as-error{flex:1 1 100%;margin:0 0 2px}
+.as-unsaved{flex:1 1 100%;font-size:.75rem;color:#946113;margin:0 0 2px;text-align:right}
+@media(max-width:767px){.as-dialog{--as-pad:23px}}
