@@ -16,13 +16,17 @@ const t0=new Date().toISOString();
 const saveType=(b:Row,m:Member=tech)=>documentsMutate('maint/documents/type',b,m) as Promise<{id:string;message:string}>;
 const typesOf=async()=>(await documentsBoard(tech)).types;
 /** Documento de teste direto no banco (o envio chega na Tarefa 4). */
-async function addDoc(equipmentId:string,typeId:string,o:{expiresOn?:string|null;closed?:string}={}){
- const docId=crypto.randomUUID();
- await db.run('INSERT INTO equipment_documents(id,equipment_id,document_type_id,status,created_at,created_by,created_by_name) VALUES(?,?,?,?,?,?,?)',docId,equipmentId,typeId,'ativo',t0,tech.id,tech.name);
+async function addDoc(equipmentId:string,typeId:string,o:{expiresOn?:string|null;closed?:string;at?:string}={}){
+ const docId=crypto.randomUUID(),at=o.at??t0;
+ await db.run('INSERT INTO equipment_documents(id,equipment_id,document_type_id,status,created_at,created_by,created_by_name) VALUES(?,?,?,?,?,?,?)',docId,equipmentId,typeId,'ativo',at,tech.id,tech.name);
  const vid=crypto.randomUUID();
- await db.run("INSERT INTO equipment_document_versions(id,document_id,expires_on,notes,file_name,content_type,size_bytes,content,created_at,created_by,created_by_name) VALUES(?,?,?,'','laudo.pdf','application/pdf',5,?,?,?,?)",vid,docId,o.expiresOn===undefined?null:o.expiresOn,Buffer.from('%PDF-'),t0,tech.id,tech.name);
- if(o.closed)await db.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by=?,closed_by_name=?,close_reason=? WHERE id=?",t0,tech.id,tech.name,o.closed,docId);
+ await db.run("INSERT INTO equipment_document_versions(id,document_id,expires_on,notes,file_name,content_type,size_bytes,content,created_at,created_by,created_by_name) VALUES(?,?,?,'','laudo.pdf','application/pdf',5,?,?,?,?)",vid,docId,o.expiresOn===undefined?null:o.expiresOn,Buffer.from('%PDF-'),at,tech.id,tech.name);
+ if(o.closed)await db.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by=?,closed_by_name=?,close_reason=? WHERE id=?",at,tech.id,tech.name,o.closed,docId);
  return {docId,vid};
+}
+/** Versão extra de um documento, com data própria (para provar a ordem das versões). */
+async function addVersion(docId:string,at:string,fileName:string){
+ await db.run("INSERT INTO equipment_document_versions(id,document_id,expires_on,notes,file_name,content_type,size_bytes,content,created_at,created_by,created_by_name) VALUES(?,?,NULL,'',?,'application/pdf',5,?,?,?,?)",crypto.randomUUID(),docId,fileName,Buffer.from('%PDF-'),at,tech.id,tech.name);
 }
 
 before(async()=>{
@@ -105,10 +109,15 @@ test('quadro: equipamento ou tipo desativado sai',async()=>{
 test('ficha: histórico do mais novo ao mais antigo e tipos disponíveis',async()=>{
  const {id}=await saveType({name:'CRLV',hasExpiry:false,alertDays:3,active:true,equipmentTypeIds:[]});
  await db.run("INSERT INTO equipment(id,tag,description,type,fuel_ids,active) VALUES('eq9','EMP-09','Empilhadeira 9','x',ARRAY['diesel'],1)");
- const old=await addDoc('eq9',id,{closed:'trocou de placa'});
- const cur=await addDoc('eq9',id);
+ // Datas distintas: a ordem tem de vir do código, não do empate.
+ const old=await addDoc('eq9',id,{closed:'trocou de placa',at:'2026-01-10T12:00:00.000Z'});
+ const cur=await addDoc('eq9',id,{at:'2026-06-10T12:00:00.000Z'});
+ await addVersion(cur.docId,'2026-06-11T12:00:00.000Z','laudo-v2.pdf');
+ await addVersion(cur.docId,'2026-06-12T12:00:00.000Z','laudo-v3.pdf');
  const f=await documentsEquipment(manager,'eq9');
- assert.deepEqual(f.history[id].map(d=>d.documentId).sort(),[old.docId,cur.docId].sort());
+ // Documentos do mais novo ao mais antigo; versões do mais novo ao mais antigo dentro do documento.
+ assert.deepEqual(f.history[id].map(d=>d.documentId),[cur.docId,old.docId]);
+ assert.deepEqual(f.history[id][0].versions.map(v=>v.fileName),['laudo-v3.pdf','laudo-v2.pdf','laudo.pdf']);
  assert.equal(f.history[id].find(d=>d.documentId===cur.docId)!.status,'ativo');
  assert.ok(!f.availableTypes.some(t=>t.id===id));
  assert.equal(f.equipment.lines.find(l=>l.typeId===id)!.status,'sem_vencimento');

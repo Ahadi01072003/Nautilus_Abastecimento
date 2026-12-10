@@ -97,7 +97,7 @@ export async function documentsEquipment(member:Member,equipmentId:string){
   const l=byDoc.get(v.document_id);if(l)l.push(item);else byDoc.set(v.document_id,[item]);
  }
  const history:Record<string,HistoryDocument[]>={};
- for(const d of [...docs].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt))){
+ for(const d of [...docs].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||b.documentId.localeCompare(a.documentId))){
   (history[d.typeId]??=[]).push({documentId:d.documentId,status:d.status,closedAt:d.closedAt,closeReason:d.closeReason,versions:byDoc.get(d.documentId)??[]});
  }
  const hasActive=new Set(docs.filter(d=>d.status==='ativo').map(d=>d.typeId));
