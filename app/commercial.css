@@ -221,3 +221,4 @@
  .cm-cards td.cm-act .cm-row{gap:4px}
  .cm-cards tr:has(td.cm-act)>td:first-child{padding-right:104px!important}
 }
+.cm-link-cnpj{margin:.25rem 0 .5rem;color:var(--ink-2);font-size:.9rem}

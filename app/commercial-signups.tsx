@@ -94,8 +94,8 @@ function AnalyzeBody({id,saving,setSaving,onClose,onDone,onLink}:Props&{id:strin
   load<R>('commercial/signup?id='+encodeURIComponent(id)).then(d=>{
    if(!live)return;
    const s=d.signup,first=d.suggestions[0],n=(s.trade_name||s.legal_name) as string;
-   // Com empresa parecida, a primeira já vem marcada em "Vincular a".
-   setPick(s.kind==='empresa_nova'&&first?first.orgId:'nova');setName(n);setAcronym(acronymOf(n));setColor('#1F6F8B');setDetail(d);
+   // Só a sugestão por CNPJ ou raiz já vem marcada; "por nome" não (evita vincular por engano).
+   setPick(s.kind==='empresa_nova'&&first&&(first.reason==='cnpj'||first.reason==='raiz')?first.orgId:'nova');setName(n);setAcronym(acronymOf(n));setColor('#1F6F8B');setDetail(d);
   }).catch(e=>live&&setLoadError(errorText(e)));
   return()=>{live=false;};
  },[id]);
@@ -159,11 +159,12 @@ function AnalyzeBody({id,saving,setSaving,onClose,onDone,onLink}:Props&{id:strin
      <Field label="Sigla *" hint="Até 12 letras ou números."><Input maxLength={12} value={acronym} onChange={e=>{setTouched(true);setAcronym(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,''));}}/></Field>
      <Field label="Cor da etiqueta *"><Input type="color" value={color} onChange={e=>setColor(e.target.value)}/></Field>
     </div>}
-    {pick!=='nova'&&linked&&!linked.hasPortal&&<small className="cm-muted">O CNPJ {formatCnpj(s.cnpj)} é acrescentado à empresa {linked.name} e o portal dela é aberto agora.</small>}
+    {pick!=='nova'&&linked&&!linked.hasPortal&&<small className="cm-muted">O portal da empresa {linked.name} é aberto agora.</small>}
     {needsClass?<div className="cm-class n-field"><label id="cm-class-label">Classe do cliente *</label>
      <div className="segmented wide" role="group" aria-labelledby="cm-class-label">{CLIENT_CLASSES.map(c=><button key={c} type="button" aria-pressed={cls===c} onClick={()=>setCls(c)}>{CLASS_LABEL[c]}</button>)}</div>
      <small className="cm-muted">Define a tabela de preços dos pedidos dele. Dá para trocar depois, na ficha do cliente.</small></div>
      :<div className="notice"><Building2 size={17}/><span>A empresa já tem portal: a classe dela não muda ({CLASS_LABEL[linked?.clientClass as ClientClass]||'—'}).</span></div>}
+    {linked&&linked.reason!=='cnpj'&&<p className="cm-link-cnpj" data-testid="link-cnpj">O CNPJ {formatCnpj(s.cnpj)} passa a fazer parte desta empresa.</p>}
    </>}
 
    {!isNew&&<>
