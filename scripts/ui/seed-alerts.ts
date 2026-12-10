@@ -1,13 +1,15 @@
 // Somente desenvolvimento: dados mínimos e avisos do sino/pop-up no banco da interface (conferência de telas da Tarefa 8).
 // Uso: DATABASE_URL=postgres://postgres@127.0.0.1:55432/nautilus_ui npx tsx scripts/ui/seed-alerts.ts [base | emit <n>]
 //  base (padrão): cria, se faltar, um equipamento, uma corretiva em andamento e uma OS lançada, e grava para o primeiro gestor
-//    7 avisos não lidos (um de cada gravidade; um deles é lembrete vencido, mostrado há 2 h) e 1 já lido. Imprime {equipmentId,recordId,workOrderId}.
+//    10 avisos não lidos (um de cada gravidade, mais os três novos: equipamento bloqueado, etapa ou OS em atraso e impacto apontado; um deles é lembrete vencido, mostrado há 2 h) e 1 já lido. Imprime {equipmentId,recordId,workOrderId}.
+//  emit-type <tipo>: grava agora um aviso novo do tipo dado (um dos três novos) para ver o pop-up individual com a tela aberta.
 //  emit <n>: grava agora n avisos novos (para ver a fila andar com a tela aberta; o poll os traz em até 30 s).
 import {db,type Row} from '../../lib/db';
 import {emitAlert} from '../../lib/alerts';
 import {registryMutate} from '../../lib/registry';
 import {maintenanceMutate} from '../../lib/maintenance';
 import {planningMutate,planDetail} from '../../lib/planning';
+import {osNumber} from '../../lib/os-number';
 import type {AlertType} from '../../lib/alert-types';
 import type {Member} from '../../lib/permissions';
 
@@ -45,7 +47,7 @@ async function ensure(me:Member):Promise<Ids>{
   const r=await maintenanceMutate('maint/corrective',{operationKey:key(),equipmentId:eq.id,origin:'outro',startedAt:iso(180),failure:'Vazamento no cilindro de elevação',responsibleName:'Carla Dias',stopped:false,points:[]},me) as Row;
   rec={id:r.id};
  }
- let wo=await db().first<{id:string}>("SELECT w.id FROM work_orders w JOIN plans p ON p.id=w.plan_id WHERE p.title='OS da conferência de telas' LIMIT 1").catch(()=>null);
+ let wo=await db().first<{id:string}>("SELECT w.id FROM work_orders w WHERE w.title='OS da conferência de telas' LIMIT 1").catch(()=>null);
  if(!wo){
   wo={id:await launchOs(me,'OS da conferência de telas')};
  }
@@ -57,9 +59,11 @@ async function emit(type:AlertType,tag:string,title:string,detail:string,refs:Ro
 }
 
 async function base(me:Member){
- const ids=await ensure(me),{equipmentId:equipment,recordId:registro,workOrderId:os}=ids;
+ const ids=await ensure(me),{equipmentId:equipment,recordId:registro,workOrderId:os}=ids,nv=await novos(me);
  await emit('nc_critica','nc','ED-UI-01 impedido por NC crítica','“Freio de estacionamento” · checklist de Ana Souza',{equipment,registro},10);
  await emit('os_impacto','imp','Impacto pausa a OS · falta de material','OS da conferência de telas aguarda peça do fornecedor',{os,occurrence:'ui'},25);
+ // Os três novos, no formato dos emissores reais (equipmentBlocked, ops/note e runLateCheck) e com as mesmas refs.
+ for(const [type,tag,min] of [['equipamento_bloqueado','bloq',5],['os_atraso','atr',15],['os_impacto_apontado','apont',35]] as const)await emit(type,tag,...nv[type]!.slice(0,2) as [string,string],nv[type]![2],min);
  await emit('os_cancelada','canc','OS cancelada','OS da conferência de telas · cancelada por Bruno Lima',{os},50);
  await emit('abast_solicitacao','sol','Nova solicitação de abastecimento','ED-UI-01 · Diesel · 80 L, para hoje',{appointment:'ui'},180);
  await emit('estoque_minimo','est','Estoque de Diesel abaixo do mínimo','Saldo 4.200 L; mínimo 5.000 L',{request:'ui'},26*60);
@@ -72,6 +76,20 @@ async function base(me:Member){
  await db().run("UPDATE alert_receipts SET read_at=? WHERE member_id=? AND alert_id IN (SELECT id FROM alerts WHERE dedupe_key='ui:prev')",iso(0),me.id);
  const n=await db().first<{n:number}>('SELECT count(*)::int n FROM alert_receipts WHERE member_id=? AND read_at IS NULL',me.id);
  console.log(JSON.stringify({...ids,unread:n!.n}));
+}
+
+/** Textos e refs dos três avisos novos, no formato dos emissores reais. */
+async function novos(me:Member):Promise<Partial<Record<AlertType,[string,string,Row]>>>{
+ const {equipmentId:equipment,workOrderId:os}=await ensure(me),num=osNumber((await db().first<{number:number}>('SELECT number FROM work_orders WHERE id=?',os))!.number);
+ return {
+  equipamento_bloqueado:['ED-UI-01 bloqueado',`Afeta ${num} (Içamento) · Em manutenção corretiva: vazamento no cilindro de elevação · por Carla Dias`,{equipment,impediment:'ui'}],
+  os_atraso:[`Etapa “Içamento” da ${num} em atraso`,'OS da conferência de telas · OPS · previsto até 10/12 · em execução',{os}],
+  os_impacto_apontado:[`Impacto apontado na ${num}`,'OS da conferência de telas · OPS · em aberto · Falta de material: aguarda peça do fornecedor',{os,occurrence:'ui'}]};
+}
+async function liveType(me:Member,type:AlertType){
+ const x=(await novos(me))[type];if(!x)throw new Error('Tipo sem texto na semente: '+type);
+ await emit(type,`live:${Date.now().toString(36)}`,x[0],x[1],x[2],0);
+ console.log(JSON.stringify({emitted:type}));
 }
 
 async function live(me:Member,n:number){
@@ -106,6 +124,7 @@ async function emitOs(me:Member,os:string){
  const me=await db().first<Member>("SELECT * FROM members WHERE profile='manager' AND active=1 ORDER BY created_at LIMIT 1");
  if(!me)throw new Error('Crie um gestor com scripts/create-admin.mjs.');
  if(process.argv[2]==='emit')await live(me,Number(process.argv[3]||7));
+ else if(process.argv[2]==='emit-type')await liveType(me,process.argv[3] as AlertType);
  else if(process.argv[2]==='os-b')await osB(me);
  else if(process.argv[2]==='emit-os')await emitOs(me,process.argv[3]);
  else await base(me);
