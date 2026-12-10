@@ -89,6 +89,25 @@ test('tipo: Comercial grava os três; limpar grava os três nulos',async()=>{
  assert.deepEqual(logs[2].after,{hourlyCents:null,recorrenteCents:null,fixoCents:null});
 });
 
+test('tipo: só prices:null explícito limpa; ausente ou não-objeto dá 400 e não apaga',async()=>{
+ const id=await newType('Trator');
+ let t=await type(id);
+ await mut('commercial/equipment-prices/save',{id,updatedAt:t.updated_at,prices:{spotCents:70000,recorrenteCents:64000,fixoCents:57000}},com);
+ t=await type(id);
+ const antes=[t.hourly_cents,t.recorrente_cents,t.fixo_cents];
+ assert.deepEqual(antes,[70000,64000,57000]);
+ const msg=/^Valor por hora inválido\.$/;
+ await rejects(mut('commercial/equipment-prices/save',{id,updatedAt:t.updated_at},com),400,msg);
+ await rejects(mut('commercial/equipment-prices/save',{id,updatedAt:t.updated_at,prices:undefined},com),400,msg);
+ for(const prices of ['0','texto',0,123,true,[]])await rejects(mut('commercial/equipment-prices/save',{id,updatedAt:t.updated_at,prices},com),400,msg);
+ t=await type(id);
+ assert.deepEqual([t.hourly_cents,t.recorrente_cents,t.fixo_cents],antes,'recusas não mexem nos três preços');
+ const r=await mut('commercial/equipment-prices/save',{id,updatedAt:t.updated_at,prices:null},com);
+ assert.deepEqual(r,{id,spotChanged:true});
+ t=await type(id);
+ assert.deepEqual([t.hourly_cents,t.recorrente_cents,t.fixo_cents],[null,null,null]);
+});
+
 test('tipo: lista só os tipos ativos, por nome, com a quantidade de equipamentos',async()=>{
  const id=await newType('Zebra'),off=await newType('Inativo');
  await db.run('UPDATE equipment_types SET active=0 WHERE id=?',off);

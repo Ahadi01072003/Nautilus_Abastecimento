@@ -25,10 +25,10 @@ const param=(url:URL,name:string,label:string)=>{const v=url.searchParams.get(na
 const optId=(v:unknown)=>typeof v==='string'&&v?v:undefined;
 const bool=(v:unknown)=>v===true||v===1;
 const str=(v:unknown)=>typeof v==='string'?v:'';
-/** `prices` da tela: `null` limpa os três; objeto traz Spot, Recorrente e Fixo (validados em `priceTriple`). */
+/** `prices` da tela: só `null` explícito limpa os três (chave ausente ou outro valor não-objeto dá 400); objeto traz Spot, Recorrente e Fixo (validados em `priceTriple`). */
 function pricesOf(v:unknown){
- if(v==null)return null;
- if(typeof v!=='object'||Array.isArray(v))throw new AppError('Valor por hora inválido.');
+ if(v===null)return null;
+ if(!v||typeof v!=='object'||Array.isArray(v))throw new AppError('Valor por hora inválido.');
  const o=v as Row;
  return {spotCents:o.spotCents,recorrenteCents:o.recorrenteCents,fixoCents:o.fixoCents};
 }
