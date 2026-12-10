@@ -50,7 +50,7 @@ export default function CommercialServices({refreshKey}:{refreshKey:number}){
  return <div className="cm-stack">
   <Panel title="Serviços do portal" subtitle="O cliente escolhe o serviço sem ver o preço. O preço do pedido é horas × o valor por hora da classe do cliente (Spot, Recorrente ou Fixo), gravado no envio."
    action={<Button className="primary-action" onClick={()=>open()}><Plus size={16}/> Novo serviço</Button>}>
-   {data.services.length?<div className="table-scroll cm-cards"><Table><TableHeader><TableRow><TableHead>Serviço</TableHead><TableHead className="text-right">Spot</TableHead><TableHead className="text-right">Recorrente</TableHead><TableHead className="text-right">Fixo</TableHead><TableHead>Tipo de atividade da OS</TableHead><TableHead>Situação</TableHead><TableHead/></TableRow></TableHeader><TableBody>
+   {data.services.length?<div className="table-scroll cm-cards cm-cards-lg"><Table><TableHeader><TableRow><TableHead>Serviço</TableHead><TableHead className="text-right">Spot</TableHead><TableHead className="text-right">Recorrente</TableHead><TableHead className="text-right">Fixo</TableHead><TableHead>Tipo de atividade da OS</TableHead><TableHead>Situação</TableHead><TableHead/></TableRow></TableHeader><TableBody>
     {data.services.map((s:R)=><TableRow key={s.id}>
      <TableCell className="cm-wrap"><b>{s.name}</b>{s.description&&<small className="cm-desc">{s.description}</small>}</TableCell>
      <TableCell className="text-right numeric" data-label="Spot"><b>{money(s.hourly_cents)}</b></TableCell>

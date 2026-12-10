@@ -169,6 +169,23 @@
  .cm-cards td .n-badge{white-space:normal;max-width:100%;overflow-wrap:anywhere}
 }
 
+/* Preços (Equipamentos e Serviços) têm 6 a 7 colunas: viram cartões até 1099 px, que é quando o painel com o menu aberto ainda não comporta a tabela. */
+@media (max-width:1099px){
+ .cm-cards-lg [data-slot=table-container]{overflow:visible}
+ .cm-cards-lg table,.cm-cards-lg tbody,.cm-cards-lg tr,.cm-cards-lg td{display:block;width:100%}
+ .cm-cards-lg thead,.cm-cards-lg .cm-hide-sm{display:none}
+ .cm-cards-lg tr{position:relative;padding:12px 16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+ .cm-cards-lg td{padding:0!important;white-space:normal!important;text-align:left!important;min-width:0!important;overflow-wrap:anywhere}
+ .cm-cards-lg td:first-child{grid-column:1/-1;padding-right:84px!important}
+ .cm-cards-lg td.cm-wrap{grid-column:1/-1}
+ .cm-cards-lg td[data-label]::before{content:attr(data-label);display:block;margin-bottom:3px;font:600 .62rem/1.3 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+ .cm-cards-lg td.cm-act{position:absolute;top:10px;right:12px;width:auto}
+ .cm-cards-lg td.cm-act-row{grid-column:1/-1}
+ .cm-cards-lg td.cm-act-row .cm-row{justify-content:flex-start}
+ /* Na meia coluna do cartão a etiqueta quebra a linha em vez de invadir a coluna vizinha. */
+ .cm-cards-lg td .n-badge{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+}
+
 /* ---------- Clientes do portal: abas, cadastros, análise e ficha */
 .cm-tabcount{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;margin-left:6px;padding:0 6px;border-radius:10px;background:var(--orange,#d9772b);color:#fff;font:700 .7rem/1 var(--f-mono)}
 .cm-sub{display:block;margin-top:2px;font-size:.76rem;color:var(--ink-2);overflow-wrap:anywhere}
@@ -231,8 +248,6 @@
 .cm-qnow{font-size:.72rem;color:var(--ink-2);font-weight:500;white-space:nowrap}
 .cm-classline{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.8rem;color:var(--ink-2);align-items:center}
 .cm-classline>span{display:inline-flex;gap:6px;align-items:center}
-.cm-today{color:var(--ink);font-size:.8rem!important;line-height:1.5}
-.cm-today b{font-family:var(--f-mono)}
 .cm-confirm{display:grid;gap:14px}
 .cm-confirm .notice{margin:0}
 .cm-footer-split .cm-remove{margin-right:auto;color:#a72d3a}

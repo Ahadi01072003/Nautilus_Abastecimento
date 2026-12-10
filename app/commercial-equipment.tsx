@@ -61,7 +61,7 @@ export default function CommercialEquipment({refreshKey}:{refreshKey:number}){
  return <div className="cm-stack">
   <Panel title="Preço por tipo de equipamento" subtitle="Valor por hora, sem impostos, em cada classe de cliente. Tipo sem preço mostra “Sem preço” até o Comercial definir os três valores.">
    <div className="notice cm-inner"><Info size={17}/><span>{SPOT_NOTE}</span></div>
-   {data.length?<div className="table-scroll cm-cards"><Table><TableHeader><TableRow><TableHead>Tipo</TableHead><TableHead>Tipo macro</TableHead><TableHead className="text-right">Unidades ativas</TableHead><TableHead className="text-right">Spot</TableHead><TableHead className="text-right">Recorrente</TableHead><TableHead className="text-right">Fixo</TableHead><TableHead/></TableRow></TableHeader><TableBody>
+   {data.length?<div className="table-scroll cm-cards cm-cards-lg"><Table><TableHeader><TableRow><TableHead>Tipo</TableHead><TableHead>Tipo macro</TableHead><TableHead className="text-right">Unidades ativas</TableHead><TableHead className="text-right">Spot</TableHead><TableHead className="text-right">Recorrente</TableHead><TableHead className="text-right">Fixo</TableHead><TableHead/></TableRow></TableHeader><TableBody>
     {data.map((t:R)=><TableRow key={t.id}>
      <TableCell className="cm-wrap"><b>{t.name}</b></TableCell>
      <TableCell className="cm-wrap" data-label="Tipo macro">{macroLabel(t.macro_type)||<span className="cm-muted">Sem tipo macro</span>}</TableCell>
