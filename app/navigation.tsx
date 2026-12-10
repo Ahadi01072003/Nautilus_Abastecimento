@@ -59,6 +59,7 @@ export const MODULES:Module[]=[
   {id:'com-pedidos',label:'Pedidos do portal',icon:Inbox,subtitle:'Pedidos de berço dos clientes: preço calculado, proposta, recusa, confirmação no berço (lança a OS) e cancelamento.'},
   {id:'com-bercos',label:'Berços',icon:Anchor,subtitle:'Ocupação da semana por berço, cadastro dos berços e bloqueios de período.'},
   {id:'com-servicos',label:'Serviços',icon:Tag,subtitle:'Serviços que o cliente pede no portal, com valor por hora e o tipo de atividade da OS.'},
+  {id:'com-equipamentos',label:'Equipamentos',icon:Truck,subtitle:'Preço por hora de cada tipo de equipamento por classe de cliente. O Spot é também a base do lucro cessante.'},
   {id:'com-clientes',label:'Clientes do portal',icon:Building2,subtitle:'Empresas com portal, ativas ou não, e os usuários de cada uma com os links de senha.'},
  ]},
  {id:'cadastros',label:'Cadastros gerais',icon:Database,screens:[

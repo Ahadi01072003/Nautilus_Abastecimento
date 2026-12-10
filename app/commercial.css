@@ -222,3 +222,25 @@
  .cm-cards tr:has(td.cm-act)>td:first-child{padding-right:104px!important}
 }
 .cm-link-cnpj{margin:.25rem 0 .5rem;color:var(--ink-2);font-size:.9rem}
+
+/* ---------- Preços por classe (Serviços e Equipamentos) e selo da classe nos pedidos */
+.cm-fill{align-self:end;display:flex}
+.cm-fill [data-slot=button]{width:100%;height:42px;white-space:normal;line-height:1.3;gap:6px}
+.cm-qorg{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.cm-qclass{display:inline-flex;gap:6px;align-items:center}
+.cm-qnow{font-size:.72rem;color:var(--ink-2);font-weight:500;white-space:nowrap}
+.cm-classline{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.8rem;color:var(--ink-2);align-items:center}
+.cm-classline>span{display:inline-flex;gap:6px;align-items:center}
+.cm-today{color:var(--ink);font-size:.8rem!important;line-height:1.5}
+.cm-today b{font-family:var(--f-mono)}
+.cm-confirm{display:grid;gap:14px}
+.cm-confirm .notice{margin:0}
+.cm-footer-split .cm-remove{margin-right:auto;color:#a72d3a}
+@media (max-width:767px){
+ .cm-footer-split{flex-wrap:wrap}
+ .cm-footer-split .cm-remove{margin-right:0;width:100%;order:3}
+ .cm-footer-split>[data-slot=button]{flex:1 1 auto}
+ .cm-fill{align-self:stretch}
+ .cm-fill [data-slot=button]{height:auto;min-height:44px;padding-top:8px;padding-bottom:8px}
+}
+@media (max-width:767px){.cm-chips .chip{min-height:44px}}

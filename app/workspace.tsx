@@ -43,6 +43,7 @@ import CommercialClients from './commercial-clients';
 import CommercialBookings from './commercial-bookings';
 import CommercialBerths from './commercial-berths';
 import CommercialServices from './commercial-services';
+import CommercialEquipment from './commercial-equipment';
 import {ToolsDashboard,ToolsInventory,ToolsMove,ToolsRegistry} from './tools';
 import {ToolsLoans} from './tools-loans';
 type State={actor:R;fuels:R[];equipment:R[];operators:R[];supplies:R[];movements:R[];requests:R[];members:R[];holidays:R[];audits:R[];stats:R[];daily:R[];appointments:R[];executors:R[];notifications:R[];pagination:{page:number;limit:number;appointments:number;supplies:number};emailReady:boolean;emailSetup?:EmailSetup;access?:{defaultPassword:string|null;temporaryPasswordDays:number};generatedAt:string};
@@ -142,6 +143,7 @@ export default function Workspace({identity}:{identity:Identity}){
  {view==='com-pedidos'&&<CommercialBookings refreshKey={registryTick} onChanged={()=>void refreshCommercial()}/>}
  {view==='com-bercos'&&<CommercialBerths refreshKey={registryTick}/>}
  {view==='com-servicos'&&<CommercialServices refreshKey={registryTick}/>}
+ {view==='com-equipamentos'&&<CommercialEquipment refreshKey={registryTick}/>}
  {view==='com-clientes'&&<CommercialClients key={'cc'+clientesN} refreshKey={registryTick} initialTab={clientesAba} onChanged={()=>void refreshCommercial()}/>}
  {view.startsWith('cad-')&&<Registry view={view} actorId={data.actor.id} manager={manage} refreshKey={registryTick} onChanged={()=>void refresh()}/>}
  {view==='plan-fluxos'&&<Flows refreshKey={registryTick}/>}

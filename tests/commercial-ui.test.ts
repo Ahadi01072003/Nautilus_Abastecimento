@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions} from '../lib/commercial-ui';
+import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions} from '../lib/commercial-ui';
 
 const nb=(s:string)=>s.replace(/\s/g,' ');
 
@@ -64,4 +64,11 @@ test('serviceTypeOptions: só tipos ativos, mais o tipo inativo atual do serviç
  assert.deepEqual(serviceTypeOptions(types,'b'),[{value:'a',label:'ATR · Atracação'},{value:'b',label:'OLD · Antigo (inativo)'}]);
  // Tipo que nem veio na lista: aparece como inativo, sem pré-selecionar uma opção que não existe.
  assert.deepEqual(serviceTypeOptions(types,'z'),[{value:'a',label:'ATR · Atracação'},{value:'z',label:'Tipo inativo'}]);
+});
+
+test('hourlyReadLine: o texto de leitura do valor/hora do tipo (Manutenção e Cadastros)',()=>{
+ assert.equal(hourlyReadLine(150000),'R$ 1.500,00/h · preço Spot, definido pelo Comercial');
+ assert.equal(hourlyReadLine(0),'R$ 0,00/h · preço Spot, definido pelo Comercial');
+ assert.equal(hourlyReadLine(null),'Sem preço · definido pelo Comercial');
+ assert.equal(hourlyReadLine(undefined),'Sem preço · definido pelo Comercial');
 });

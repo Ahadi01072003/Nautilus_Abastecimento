@@ -4,6 +4,8 @@
 //  - os três preços (Spot, Recorrente, Fixo) de 3 serviços e de 2 tipos de equipamento (um terceiro tipo fica sem preço);
 //  - 3 clientes com portal: Equinor Brasil (CNPJ com letras; Spot → Recorrente → Fixo, 2 preços especiais, 2 usuários),
 //    Oceânica (Recorrente) e Porto Azul (Spot), cada um com 1 pedido em validação (3 classes na fila);
+//  - Costa Verde Marítima: pedido enviado como Spot e classe trocada para Recorrente depois (selo "Spot" + "agora Recorrente" na fila;
+//    "Pela tabela de hoje" no detalhe);
 //  - 2 cadastros em análise (empresa nova com nome e raiz parecidos de duas empresas existentes; acesso à Equinor com domínio diferente)
 //    e 1 recusado. Tudo pelas funções do próprio sistema (cadastro público, aprovação, classe, preço especial, pedido).
 import {db,type Row} from '../../lib/db';
@@ -20,6 +22,7 @@ if(!/\/nautilus_ui(\?|$)/.test(process.env.DATABASE_URL||'')){console.error('Use
 
 const cnpjOf=(base12:string)=>base12+cnpjCheckDigits(base12);
 const C_EQNR=cnpjOf('12ABC34501DE'),C_OCEA=cnpjOf('223344550001'),C_PAZ=cnpjOf('334455660001');
+const C_COSTA=cnpjOf('667788990001');
 const C_NAVEMAR=cnpjOf('456789010001'),C_NAVEMAR_FILIAL=cnpjOf('456789010002'),C_MARUJO=cnpjOf('556677880001');
 const M=(me:Member)=>(path:string,body:Row)=>commercialMutate(path,body,me) as Promise<Row>;
 
@@ -77,6 +80,7 @@ async function client(me:Member,o:{legal:string;trade:string;acronym:string;colo
  const cur=(await db().first<{client_class:string}>('SELECT client_class FROM portal_clients WHERE org_id=?',org.id))!.client_class;
  // Trocas pedidas, na ordem; só as que ainda faltam (a classe atual já cumpre o resto).
  const order=o.classes.map(c=>c[0]),at=order.lastIndexOf(cur);
+ if(at<0)return org.id; // a classe atual veio de uma troca feita depois (por outra parte da semente): não volta atrás
  for(const [cls,reason] of o.classes.slice(at+1))await mut('commercial/clients/class',{orgId:org.id,clientClass:cls,reason});
  return org.id;
 }
@@ -112,6 +116,11 @@ async function bookingOf(me:Member,orgId:string,serviceId:string,vessel:string,d
  await bookingOf(me,eqnr,services['Atracação'],'Netuno Sul',6,8);
  await bookingOf(me,ocea,services['Fundeio'],'Maré Alta',6,9);
  await bookingOf(me,paz,services['Apoio de guindaste'],'Albatroz',6,10);
+
+ // Classe trocada depois do envio: o pedido nasce Spot e o cliente passa a Recorrente (o valor do pedido continua o do Spot).
+ const costa=await client(me,{legal:'Costa Verde Marítima Ltda',trade:'Costa Verde Marítima',acronym:'CVM',color:'#6B4C9A',cnpj:C_COSTA,personName:'Bia Nunes',jobTitle:'Operações',email:'bia@costaverde-ui.example',classes:[['spot','']]});
+ await bookingOf(me,costa,services['Atracação'],'Ventania',7,8);
+ if((await db().first<{client_class:string}>('SELECT client_class FROM portal_clients WHERE org_id=?',costa))!.client_class==='spot')await mut('commercial/clients/class',{orgId:costa,clientClass:'recorrente',reason:'Contrato de volume assinado depois do pedido'});
 
  // Empresas já cadastradas com nome e raiz de CNPJ parecidos com o cadastro novo (sem portal).
  if(!await db().first("SELECT 1 FROM requester_orgs WHERE acronym='NVS'"))await registryMutate('registry/orgs',{name:'Navemar Serviços Marítimos',acronym:'NVS',category:'cliente',color:'#1F6F8B'},me);

@@ -70,7 +70,7 @@ export async function cancelOrderAndNotify(body:Row,member:Member){
 
 const reads:Record<string,Get>={
  'commercial/clients':()=>db().all(
-  `SELECT o.id org_id,o.name,o.acronym,CASE WHEN c.org_id IS NULL THEN 'sem_portal' WHEN c.active=1 THEN 'ativo' ELSE 'inativo' END portal,
+  `SELECT o.id org_id,o.name,o.acronym,CASE WHEN c.org_id IS NULL THEN 'sem_portal' WHEN c.active=1 THEN 'ativo' ELSE 'inativo' END portal,c.client_class,
     (SELECT count(*)::int FROM portal_users u WHERE u.org_id=o.id) users
    FROM requester_orgs o LEFT JOIN portal_clients c ON c.org_id=o.id
    WHERE o.category='cliente' AND (o.active=1 OR c.org_id IS NOT NULL) ORDER BY lower(o.name)`),
