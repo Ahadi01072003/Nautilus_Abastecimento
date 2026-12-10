@@ -26,8 +26,10 @@ const PHONE_RE=/^[\d ()+-]{8,20}$/;
 const nowIso=()=>new Date().toISOString();
 const isUnique=(e:unknown)=>(e as {code?:string}|null)?.code==='23505';
 
-/** Remove caracteres de controle (o `\u0000` derruba o INSERT do Postgres), mantendo tab e quebras de linha para as regras de cada campo. */
-const clean=(v:unknown)=>typeof v==='string'?v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,''):v;
+/** Remove caracteres de controle (o `\u0000` derruba o INSERT do Postgres) e os de formato invisíveis (U+202A/U+202C do iPhone, U+202E, U+200B…),
+ *  e troca os espaços Unicode (U+00A0 e afins) por espaço comum. Mantém tab e quebras de linha para as regras de cada campo. */
+const clean=(v:unknown)=>typeof v==='string'?v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]|\p{Cf}/gu,'').replace(/\p{Zs}/gu,' '):v;
+const TEXT_FIELDS=['cnpj','legalName','tradeName','companyPhone','city','uf','personName','jobTitle','personPhone','email'];
 
 function phone(v:unknown,label:string){
  const s=text(v,20);
@@ -40,10 +42,12 @@ const lockQueue=(tx:Executor)=>tx.first("SELECT pg_advisory_xact_lock(hashtext('
 
 /** Cadastro vindo do portal, sem sessão. Validação clara → teto (503) → e-mail existente (recusa genérica) → classificação e INSERT, numa transação. */
 export async function submitSignup(ex:Database,raw:Row):Promise<{ok:true;message:string}>{
- // Campo-isca `website` (escondido na tela): preenchido só por robô. Mesma resposta de sucesso, sem gravar nem avisar.
- if(typeof raw.website==='string'&&raw.website.trim()){console.warn('portal signup: isca preenchida');return {ok:true,message:SUCCESS};}
+ // Campo-isca `hp_campo` (escondido na tela; `website` é o nome antigo, aceito na transição): preenchido só por robô. Mesma resposta de sucesso, sem gravar nem avisar.
+ if((typeof raw.hp_campo==='string'&&raw.hp_campo.trim())||(typeof raw.website==='string'&&raw.website.trim())){console.warn('portal signup: isca preenchida');return {ok:true,message:SUCCESS};}
  const input:Row=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,clean(v)]));
  if(input.acceptTerms!==true)throw new AppError('Aceite os termos de uso para continuar.');
+ // Só texto: lista, objeto ou número viraria "a,b" ou "[object Object]" na fila do Comercial. Ausente só vale no campo opcional.
+ for(const k of TEXT_FIELDS)if(!(typeof input[k]==='string'||(k==='tradeName'&&(input[k]===undefined||input[k]===null))))throw new AppError(GENERIC);
  const cnpj=cnpjDigits(input.cnpj);
  const uf=String(input.uf??'').trim().toUpperCase();
  if(!UFS.includes(uf))throw new AppError('UF inválida. Use a sigla do estado (por exemplo, RJ).');
@@ -115,7 +119,11 @@ export function listSignups(ex:Executor,status:'em_analise'|'recusado'):Promise<
  return ex.all(status==='em_analise'?`${SELECT_SIGNUP} WHERE s.status='em_analise' ORDER BY s.created_at,s.id`:`${SELECT_SIGNUP} WHERE s.status='recusado' ORDER BY s.decided_at DESC,s.id LIMIT 500`);
 }
 
-export type Suggestion={orgId:string;name:string;acronym:string;reason:'cnpj'|'raiz'|'nome';hasPortal:boolean;clientClass:ClientClass|null};
+export type Suggestion={orgId:string;name:string;acronym:string;reason:'cnpj'|'raiz'|'nome';hasPortal:boolean;clientClass:ClientClass|null;
+ /** Só com portal: usuários ativos e se o domínio do e-mail do cadastro difere de todos eles (a conferência de quem aprova um vínculo). */
+ users?:{name:string;email:string}[];domainWarning?:boolean};
+const domainOf=(e:string)=>e.slice(e.lastIndexOf('@')+1).toLowerCase();
+const differs=(users:{email:string}[],email:string)=>users.length>0&&!users.some(u=>domainOf(u.email)===domainOf(email));
 
 export async function signupDetail(ex:Executor,id:string):Promise<{signup:Row;suggestions:Suggestion[];users?:{name:string;email:string}[];domainWarning?:boolean}>{
  const signup=await ex.first(`${SELECT_SIGNUP} WHERE s.id=?`,id);
@@ -132,11 +140,20 @@ export async function signupDetail(ex:Executor,id:string):Promise<{signup:Row;su
  const similar=new Set([...similarOrgs(signup.legal_name,clients),...(signup.trade_name?similarOrgs(signup.trade_name,clients):[])]);
  const names=similar.size?await ex.all(`${org} WHERE o.id = ANY(?::text[]) ORDER BY lower(o.name),o.id LIMIT 10`,[...similar]):[];
  add(names,'nome');
- const out={signup,suggestions:[...byId.values()]};
+ const suggestions=[...byId.values()];
+ // Uma consulta para os usuários de todas as sugestões com portal (vincular a elas libera os pedidos e as propostas da empresa).
+ const withPortal=suggestions.filter(x=>x.hasPortal).map(x=>x.orgId);
+ if(withPortal.length){
+  const rows=await ex.all<{org_id:string;name:string;email:string}>('SELECT org_id,name,email FROM portal_users WHERE org_id = ANY(?::text[]) AND active=1 ORDER BY lower(name),id',withPortal);
+  for(const x of suggestions)if(x.hasPortal){
+   x.users=rows.filter(u=>u.org_id===x.orgId).map(u=>({name:u.name,email:u.email}));
+   x.domainWarning=differs(x.users,signup.email);
+  }
+ }
+ const out={signup,suggestions};
  if(signup.kind!=='acesso')return out;
  const users=await ex.all<{name:string;email:string}>('SELECT name,email FROM portal_users WHERE org_id=? AND active=1 ORDER BY lower(name),id',signup.target_org_id);
- const domain=(e:string)=>e.slice(e.lastIndexOf('@')+1).toLowerCase();
- return {...out,users,domainWarning:users.length>0&&!users.some(u=>domain(u.email)===domain(signup.email))};
+ return {...out,users,domainWarning:differs(users,signup.email)};
 }
 
 // ---------------------------------------------------------------- Decisão (Comercial)

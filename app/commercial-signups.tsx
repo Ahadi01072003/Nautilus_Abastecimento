@@ -42,6 +42,18 @@ export function acronymOf(name:string):string{
  return (initials.length>=2?initials:(list[0]||'').slice(0,3)).slice(0,12);
 }
 
+/** O que o Comercial confere antes de liberar uma empresa com portal a uma pessoa nova (pedido de acesso, ou vínculo a empresa que já tem portal). */
+function AccessCheck({orgName,cls,users,domainWarning}:{orgName:string,cls?:ClientClass,users?:R[],domainWarning:boolean}){
+ return <div className="cm-access" data-testid="access-check">
+  <div className="cm-eyebrow">Empresa que receberá o acesso</div>
+  <p className="cm-lead"><b>{orgName}</b>{cls&&<> <Badge tone="info">{CLASS_LABEL[cls]}</Badge></>}</p>
+  <div className="cm-eyebrow">Usuários ativos da empresa</div>
+  {users?.length?<ul className="cm-users">{users.map((u,i)=><li key={i}><b>{u.name}</b><span>{u.email}</span></li>)}</ul>:<p className="cm-muted">A empresa ainda não tem usuários ativos.</p>}
+  {domainWarning&&<div className="notice warn" role="alert"><AlertTriangle size={17}/><span>{DOMAIN_WARNING}</span></div>}
+  <small className="cm-muted">Aprovar libera os pedidos e as propostas da empresa para esta pessoa.</small>
+ </div>;
+}
+
 /** Listas de cadastros: em análise (mais antigos primeiro) ou recusados (decididos mais recentemente primeiro). */
 export function SignupList({status,refreshKey,onAnalyze,onChanged}:{status:'em_analise'|'recusado',refreshKey:number,onAnalyze:(id:string)=>void,onChanged:()=>void}){
  const [rows,setRows]=useState<R[]|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState('');
@@ -167,14 +179,8 @@ function AnalyzeBody({id,saving,setSaving,onClose,onDone,onLink}:Props&{id:strin
     {linked&&linked.reason!=='cnpj'&&<p className="cm-link-cnpj" data-testid="link-cnpj">O CNPJ {formatCnpj(s.cnpj)} passa a fazer parte desta empresa.</p>}
    </>}
 
-   {!isNew&&<>
-    <div className="cm-eyebrow">Empresa que receberá o acesso</div>
-    <p className="cm-lead"><b>{s.target_org_name}</b>{accessClass&&<> <Badge tone="info">{CLASS_LABEL[accessClass]}</Badge></>}</p>
-    <div className="cm-eyebrow">Usuários ativos da empresa</div>
-    {detail!.users?.length?<ul className="cm-users">{(detail!.users as R[]).map((u,i)=><li key={i}><b>{u.name}</b><span>{u.email}</span></li>)}</ul>:<p className="cm-muted">A empresa ainda não tem usuários ativos.</p>}
-    {detail!.domainWarning&&<div className="notice warn" role="alert"><AlertTriangle size={17}/><span>{DOMAIN_WARNING}</span></div>}
-    <small className="cm-muted">Aprovar libera os pedidos e as propostas da empresa para esta pessoa.</small>
-   </>}
+   {!isNew&&<AccessCheck orgName={s.target_org_name} cls={accessClass} users={detail!.users as R[]|undefined} domainWarning={!!detail!.domainWarning}/>}
+   {isNew&&linked?.hasPortal&&<AccessCheck orgName={linked.name} cls={linked.clientClass as ClientClass|undefined} users={linked.users as R[]|undefined} domainWarning={!!linked.domainWarning}/>}
 
    {refusing&&<div className="cm-refuse"><Field label="Motivo da recusa *" hint="Vai à pessoa por e-mail quando o e-mail do portal está ligado."><Textarea rows={3} maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} autoFocus/></Field></div>}
    {formError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{formError}</div>}

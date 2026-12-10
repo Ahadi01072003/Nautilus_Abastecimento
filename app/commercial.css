@@ -213,6 +213,7 @@
 .cm-cnpjs li{font:600 .86rem/1.4 var(--f-mono);padding:3px 8px;border:1px solid var(--line);border-radius:4px;background:color-mix(in srgb,var(--brand) 4%,var(--surface))}
 .cm-analyze{display:grid;gap:16px;min-width:0}
 .cm-analyze .cm-facts-tight{padding:0 0 14px;border-bottom:1px solid var(--line)}
+.cm-access{display:grid;gap:16px;min-width:0}
 .cm-lead{margin:0;font-size:.95rem;color:var(--ink)}
 .cm-pick{margin:0}
 .cm-pick-options{display:grid;gap:8px}

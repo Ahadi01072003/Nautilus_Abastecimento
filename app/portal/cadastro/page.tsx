@@ -7,7 +7,7 @@ import {AccessFrame,Alert,errorText,portalPost} from '../portal-kit';
 
 const UFS=['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
 const GENERIC='Não foi possível concluir o cadastro com estes dados.';
-const EMPTY={cnpj:'',legalName:'',tradeName:'',companyPhone:'',city:'',uf:'',personName:'',jobTitle:'',personPhone:'',email:'',website:''};
+const EMPTY={cnpj:'',legalName:'',tradeName:'',companyPhone:'',city:'',uf:'',personName:'',jobTitle:'',personPhone:'',email:'',hp_campo:''};
 type Form=typeof EMPTY;
 
 export default function CadastroPage(){
@@ -112,7 +112,7 @@ export default function CadastroPage(){
     </fieldset>
     {/* Isca contra robôs: fora da tela e do leitor de tela; quem preenche é descartado no servidor sem aviso. */}
     <div className="c-isca" aria-hidden="true">
-     <label>Site<input type="text" name="website" value={f.website} onChange={set('website')} tabIndex={-1} autoComplete="off"/></label>
+     <label>Não preencher<input type="text" name="hp_campo" value={f.hp_campo} onChange={set('hp_campo')} tabIndex={-1} autoComplete="off"/></label>
     </div>
     <label className="c-terms">
      <input type="checkbox" checked={accept} onChange={ev=>setAccept(ev.target.checked)} required/>

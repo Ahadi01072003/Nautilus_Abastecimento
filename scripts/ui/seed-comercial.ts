@@ -6,7 +6,8 @@
 //    Oceânica (Recorrente) e Porto Azul (Spot), cada um com 1 pedido em validação (3 classes na fila);
 //  - Costa Verde Marítima: pedido enviado como Spot e classe trocada para Recorrente depois (selo "Spot" + "agora Recorrente" na fila;
 //    "Pela tabela de hoje" no detalhe);
-//  - 2 cadastros em análise (empresa nova com nome e raiz parecidos de duas empresas existentes; acesso à Equinor com domínio diferente)
+//  - 3 cadastros em análise (empresa nova com nome e raiz parecidos de duas empresas existentes; acesso à Equinor com domínio diferente;
+//    filial da Oceânica, que tem portal, com e-mail de outro domínio)
 //    e 1 recusado. Tudo pelas funções do próprio sistema (cadastro público, aprovação, classe, preço especial, pedido).
 import {db,type Row} from '../../lib/db';
 import {cnpjCheckDigits} from '../../lib/cnpj';
@@ -23,6 +24,7 @@ if(!/\/nautilus_ui(\?|$)/.test(process.env.DATABASE_URL||'')){console.error('Use
 const cnpjOf=(base12:string)=>base12+cnpjCheckDigits(base12);
 const C_EQNR=cnpjOf('12ABC34501DE'),C_OCEA=cnpjOf('223344550001'),C_PAZ=cnpjOf('334455660001');
 const C_COSTA=cnpjOf('667788990001');
+const C_OCEA_FILIAL=cnpjOf('223344550002');
 const C_NAVEMAR=cnpjOf('456789010001'),C_NAVEMAR_FILIAL=cnpjOf('456789010002'),C_MARUJO=cnpjOf('556677880001');
 const M=(me:Member)=>(path:string,body:Row)=>commercialMutate(path,body,me) as Promise<Row>;
 
@@ -131,6 +133,8 @@ async function bookingOf(me:Member,orgId:string,serviceId:string,vessel:string,d
  // Cadastros: 2 em análise (empresa nova; acesso com domínio diferente) e 1 recusado.
  if(!await openSignup('marina@navemar-ui.example'))await submitSignup(db(),person({cnpj:C_NAVEMAR,legalName:'Navemar Offshore Ltda',tradeName:'Navemar Offshore',personName:'Marina Costa',jobTitle:'Compradora',email:'marina@navemar-ui.example'}));
  if(!await openSignup('lucas.prado@mailbox-ui.example'))await submitSignup(db(),person({cnpj:C_EQNR,legalName:'Equinor Brasil Energia Ltda',personName:'Lucas Prado',jobTitle:'Fiscal de contrato',email:'lucas.prado@mailbox-ui.example'}));
+ // Filial (mesma raiz) de cliente com portal, e-mail de domínio diferente: empresa nova com "Vincular a Oceânica" já marcado, com usuários e aviso de domínio.
+ if(!await openSignup('joana.filial@mailbox-ui.example'))await submitSignup(db(),person({cnpj:C_OCEA_FILIAL,legalName:'Oceânica Serviços Marítimos Macaé Ltda',tradeName:'Oceânica Macaé',personName:'Joana Filial',jobTitle:'Compradora',email:'joana.filial@mailbox-ui.example'}));
  if(!await openSignup('caio@marujo-ui.example')){
   await submitSignup(db(),person({cnpj:C_MARUJO,legalName:'Marujo Transportes ME',personName:'Caio Marujo',jobTitle:'Sócio',email:'caio@marujo-ui.example'}));
   const s=(await openSignup('caio@marujo-ui.example'))!;

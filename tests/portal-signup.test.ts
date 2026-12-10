@@ -174,7 +174,7 @@ test('cadastro: teto por CNPJ (11º) e teto geral (101º)',async()=>{
  await db.run('DELETE FROM portal_signups');
 });
 
-test('cadastro: campo-isca website preenchido devolve o sucesso sem gravar nada',async()=>{
+test('cadastro: campo-isca (hp_campo ou o antigo website) preenchido devolve o sucesso sem gravar nada',async()=>{
  const b=base({website:'http://spam.example'});
  const antes=(await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,alertas=(await db.first<{n:number}>("SELECT count(*)::int n FROM alerts WHERE type='portal_cadastro'"))!.n;
  const avisos:unknown[][]=[],warn=console.warn;console.warn=(...a:unknown[])=>{avisos.push(a);};
@@ -185,8 +185,13 @@ test('cadastro: campo-isca website preenchido devolve o sucesso sem gravar nada'
  assert.equal((await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,antes);
  assert.equal((await db.first<{n:number}>("SELECT count(*)::int n FROM alerts WHERE type='portal_cadastro'"))!.n,alertas);
  assert.equal(await open(b.email as string),null);
+ // O nome novo da isca vale igual.
+ const c=base({hp_campo:'http://spam.example'});
+ const warn2=console.warn;console.warn=()=>{};
+ try{assert.deepEqual(await submitSignup(db,c),{ok:true,message:OK});}finally{console.warn=warn2;}
+ assert.equal(await open(c.email as string),null);
  // Vazio ou ausente: cadastro normal.
- await submitSignup(db,base({website:''}));
+ await submitSignup(db,base({website:'',hp_campo:''}));
  assert.equal((await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,antes+1);
 });
 
@@ -204,6 +209,29 @@ test('cadastro: caractere nulo, quebra de linha no telefone e UF em minúsculas'
  assert.equal((await open('minus@cliente.com')).uf,'RJ');
  await submitSignup(db,base({email:'minus2@cliente.com',uf:' sp '}));
  assert.equal((await open('minus2@cliente.com')).uf,'SP');
+});
+
+test('cadastro: caracteres invisíveis (iPhone, U+202E, U+00A0) não quebram nem disfarçam',async()=>{
+ await submitSignup(db,base({email:'iphone@cliente.com',personPhone:'\u202A+55\u00A021 99999-0000\u202C',companyPhone:'(21)\u202F3333-4444'}));
+ const r=await open('iphone@cliente.com');
+ assert.equal(r.person_phone,'+55 21 99999-0000');assert.equal(r.company_phone,'(21) 3333-4444');
+ await submitSignup(db,base({email:'rtl@cliente.com',legalName:'Empresa \u202Eadatiram Ltda',personName:'Fulana\u200B de Tal'}));
+ const t=await open('rtl@cliente.com');
+ assert.equal(t.legal_name,'Empresa adatiram Ltda');assert.equal(t.person_name,'Fulana de Tal');
+ const c=newCnpj();
+ await submitSignup(db,base({email:'cnpj@cliente.com',cnpj:'\u202A'+c+'\u202C'}));
+ assert.equal((await open('cnpj@cliente.com')).cnpj,c);
+});
+
+test('cadastro: valor que não é texto é recusado com a recusa genérica de validação',async()=>{
+ for(const [k,v] of [['legalName',['a','b']],['legalName',{}],['personName',['x']],['city',{a:1}],['tradeName',['a']],['email',['a@b.com']],['personPhone',12345678],['cnpj',[newCnpj()]]] as [string,unknown][]){
+  const antes=(await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n;
+  await rejects(submitSignup(db,base({[k]:v})),400);
+  assert.equal((await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,antes,k);
+ }
+ // Opcional ausente ou vazio continua valendo.
+ await submitSignup(db,base({email:'semfantasia@cliente.com',tradeName:undefined}));
+ await submitSignup(db,base({email:'fantasiavazia@cliente.com',tradeName:''}));
 });
 
 test('rota: signup sem sessão, limitado a 3 por minuto por endereço',async()=>{
@@ -340,6 +368,22 @@ test('aprovar acesso: usuário na empresa alvo; domainWarning quando o domínio 
  assert.equal((await signupDetail(db,id)).domainWarning,false);
  await db.run('UPDATE portal_clients SET active=0 WHERE org_id=?',vazia);
  await rejects(approveSignup(db,com,{id,version:0}),409,/Reative/);
+});
+
+test('detalhe: sugestão de empresa com portal traz usuários e aviso de domínio; sem portal não traz',async()=>{
+ const root=String(60000000+(++cn));
+ const {orgId}=await addPortalClient(db,{name:'Matriz Com Portal'});
+ await addPortalUser(db,orgId,{email:'chefe@matriz.com'});
+ const ina=await addPortalUser(db,orgId,{email:'inativo@matriz.com'});await db.run('UPDATE portal_users SET active=0 WHERE id=?',ina.id);
+ await link(orgId,cnpjOf(root+'0001'));
+ const sem=await bareOrg('Filial Sem Portal Irma');await link(sem,cnpjOf(root+'0003'));
+ const igual=await sign({cnpj:cnpjOf(root+'0002'),email:'novo@matriz.com'}),outro=await sign({cnpj:cnpjOf(root+'0002'),email:'novo@gmail.com'});
+ const d=await signupDetail(db,outro),i=await signupDetail(db,igual);
+ assert.equal(d.signup.kind,'empresa_nova');
+ const com=d.suggestions.find(x=>x.orgId===orgId)!,ss=d.suggestions.find(x=>x.orgId===sem)!;
+ assert.equal(com.hasPortal,true);assert.equal(com.domainWarning,true);assert.deepEqual(com.users,[{name:'Pessoa chefe',email:'chefe@matriz.com'}]);
+ assert.equal(i.suggestions.find(x=>x.orgId===orgId)!.domainWarning,false);
+ assert.equal(ss.hasPortal,false);assert.equal(ss.users,undefined);assert.equal(ss.domainWarning,undefined);
 });
 
 test('detalhe: sugestões por CNPJ, raiz e nome, sem repetir a empresa',async()=>{
