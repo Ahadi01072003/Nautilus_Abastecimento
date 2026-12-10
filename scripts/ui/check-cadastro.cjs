@@ -35,7 +35,9 @@ const sw=page=>page.locator('[role=dialog][data-state=open] .as-list [role=switc
    // Diálogo por perfil
    await page.getByRole('button',{name:'Notificações por perfil',exact:true}).click();
    await page.waitForSelector('[role=dialog][data-state=open] .as-list [role=switch]');await page.waitForTimeout(400);
-   ok(`@${w} perfil: 10 chaves`,await sw(page).count()===10);
+   ok(`@${w} perfil: 15 chaves`,await sw(page).count()===15);
+   {const t=await page.locator('[role=dialog][data-state=open] .as-list').innerText();
+    ok(`@${w} perfil: os 3 tipos novos nos grupos Manutenção e OS`,/Equipamento bloqueado/.test(t.slice(t.indexOf('MANUTENÇÃO'),t.indexOf('\nOS\n')))&&/Etapa ou OS em atraso[\s\S]*Impacto apontado na OS/.test(t.slice(t.indexOf('\nOS\n'),t.indexOf('ABASTECIMENTO'))),t);}
    await page.screenshot({path:path.join(out,`perfil-${w}.png`)});
    let r=await page.evaluate(inspectDialog);ok(`@${w} perfil: toques de 44 px e sem rolagem lateral (${r.n} controles)`,!r.bad.length,r.bad.join(' · '));
    if(w===1280){
@@ -82,7 +84,7 @@ const sw=page=>page.locator('[role=dialog][data-state=open] .as-list [role=switc
     await page.getByRole('button',{name:`Editar usuário ${who}`}).click();await page.waitForSelector('.as-field');await page.waitForTimeout(300);
     const badge=await page.locator('.as-head .n-badge').innerText();
     ok(`@${w} ${who}: selo "${key==='padrao'?'Padrão do perfil':'Personalizado'}"`,badge===(key==='padrao'?'Padrão do perfil':'Personalizado'),badge);
-    const n=await sw(page).count();ok(`@${w} ${who}: lista filtrada (${n} chaves)`,key==='padrao'?n===4:n===5,String(n));
+    const n=await sw(page).count();ok(`@${w} ${who}: lista filtrada (${n} chaves)`,key==='padrao'?n===8:n===8,String(n));
     ok(`@${w} ${who}: botão "Voltar ao padrão do perfil" ${key==='padrao'?'escondido':'à vista'}`,(await page.getByRole('button',{name:'Voltar ao padrão do perfil'}).count())===(key==='padrao'?0:1));
     await page.locator('.as-field').scrollIntoViewIfNeeded();await page.evaluate(()=>document.querySelector('.as-field')?.scrollIntoView({block:'start'}));await page.waitForTimeout(200);
     if(w===390||w===1280)await page.screenshot({path:path.join(out,`usuario-${key}-${w}.png`)});
@@ -93,9 +95,9 @@ const sw=page=>page.locator('[role=dialog][data-state=open] .as-list [role=switc
       ok(`${who}: mudar uma chave vira Personalizado`,(await page.locator('.as-head .n-badge').innerText())==='Personalizado'&&(await first.getAttribute('aria-checked'))!==was);
       await page.getByRole('button',{name:'Voltar ao padrão do perfil'}).click();
       ok(`${who}: Voltar ao padrão restaura selo e chave`,(await page.locator('.as-head .n-badge').innerText())==='Padrão do perfil'&&(await first.getAttribute('aria-checked'))===was);
-      // Trocar o perfil para Gestão mostra os 10 tipos
+      // Trocar o perfil para Gestão mostra os 15 tipos
       await page.getByRole('combobox',{name:'Perfil do Usuário *'}).click();await page.getByRole('option',{name:'Gestão'}).click();
-      ok(`${who}: com perfil Gestão a lista tem 10 chaves`,await sw(page).count()===10,String(await sw(page).count()));
+      ok(`${who}: com perfil Gestão a lista tem 15 chaves`,await sw(page).count()===15,String(await sw(page).count()));
       await page.getByRole('combobox',{name:'Perfil do Usuário *'}).click();await page.getByRole('option',{name:'Almoxarife'}).click();
       ok(`${who}: com perfil Almoxarife não há chaves e o aviso aparece`,(await sw(page).count())===0&&(await page.locator('.as-field .notice').count())===1);
      }

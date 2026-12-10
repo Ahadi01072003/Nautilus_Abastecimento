@@ -11,7 +11,7 @@ import {financeConfig,financeRequestsMutate,requestDetail,requestList} from '@/l
 import {uploadAttachment,downloadAttachment,readAttachmentBody} from '@/lib/finance-files';
 import {centralState} from '@/lib/central';
 import {pollAlerts,discountMore,listAlerts,markAlertsRead,alertAccess} from '@/lib/alerts';
-import {runDailySweep,sweepIfDue,dueReminders} from '@/lib/alert-jobs';
+import {runDailySweep,sweepIfDue,runLateCheck,lateCheckIfDue,dueReminders} from '@/lib/alert-jobs';
 import {profileDefaults,saveProfileDefaults} from '@/lib/alert-config';
 import {documentsBoard,documentsEquipment,documentsMutate,uploadDocument,downloadDocument} from '@/lib/documents';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
@@ -69,6 +69,7 @@ export async function GET(req:Request){try{
   const failed:string[]=[];
   await flushNotifications(env().APP_URL||url.origin).catch(e=>{failed.push('fila');console.error('[cron] fila de avisos falhou:',e instanceof Error?e.message:e);});
   await runDailySweep().catch(e=>{failed.push('rotina');console.error('[cron] rotina diária falhou:',e instanceof Error?e.message:e);});
+  await runLateCheck().catch(e=>{failed.push('atraso');console.error('[cron] checagem de atraso falhou:',e instanceof Error?e.message:e);});
   return failed.length?json({error:'Falha no cron: '+failed.join(', ')+'.'},500):json({ok:true});
  }
  const {member,token}=await session();
@@ -79,7 +80,7 @@ export async function GET(req:Request){try{
  if(path==='registry/checklist-versions'){await rateLimit(member.id,'read');return json(await checklistVersions(member,url.searchParams.get('id')||''));}
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
- if(path==='alerts/poll'){await rateLimit(member.id,'alerts');after(()=>sweepIfDue());// Primeiro os novos (já marcados como mostrados), depois os lembretes: o mesmo aviso não volta nas duas listas.
+ if(path==='alerts/poll'){await rateLimit(member.id,'alerts');after(async()=>{await sweepIfDue();await lateCheckIfDue();});// Primeiro os novos (já marcados como mostrados), depois os lembretes: o mesmo aviso não volta nas duas listas.
   const me=await alertAccess(member);// um só cadastro lido por requisição
   const since=url.searchParams.get('after'),feed=await pollAlerts(member,since,me),remind=await dueReminders(member,new Date(),me);// `session`: marca do login atual (não é o token), para o resumo "avisos não lidos" aparecer uma vez por login e não por aba.
   return json({...discountMore(feed,remind,since),remind,session:createHash('sha256').update('alertas|'+token).digest('hex').slice(0,16)});}

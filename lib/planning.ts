@@ -7,6 +7,7 @@ import {AppError,required,text} from './domain';
 import {type Member,isManager,has,requireAny,canSeeOrders,canCancelOrders} from './permissions';
 import {audit,idList} from './registry';
 import {emitAlert,brShort} from './alerts';
+import {osNumber} from './os-number';
 import {preventiveRows} from './maintenance';
 import {filterSectors} from './board';
 import {onPlanLaunched,onPlanReplaced} from './recovery-link';
@@ -34,7 +35,7 @@ const HM=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-d
 const hm=(v:string)=>HM.format(new Date(v)).replace(':','h');
 /** “14/10/2026 das 08h00 às 10h00” (ou com as duas datas quando atravessa dias). */
 export function period(start:string,end:string){if(isWholeDays(start,end))return dayPeriod(start,end);const a=BR.format(new Date(start)),b=BR.format(new Date(end));return a===b?`${a} das ${hm(start)} às ${hm(end)}`:`${a} ${hm(start)} a ${b} ${hm(end)}`;}
-export const osNumber=(n:number)=>'OS '+String(n).padStart(6,'0');
+export {osNumber};
 
 /** Escopo de organizações: null = todas. O gestor sempre vê todas. */
 const scopeOf=(a:Actor)=>isManager(a)||!a.org_scope.length?null:a.org_scope;

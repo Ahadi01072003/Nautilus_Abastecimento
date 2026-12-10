@@ -35,12 +35,27 @@ test('targetFor: abastecimento segue quem agenda e quem registra',()=>{
 });
 
 test('catálogo: rótulos, módulos e ordem da tabela 7.1',()=>{
- assert.deepEqual(ALERT_ORDER.map(t=>ALERT_TYPES[t].label),['NC crítica','Corretiva aberta','Equipamento liberado','Preventiva atrasada','OS lançada','OS cancelada','Impacto que pausa a OS','Nova solicitação de abastecimento','Abastecimento agendado','Estoque mínimo','Documento vencendo','Documento vencido']);
+ assert.deepEqual(ALERT_ORDER.map(t=>ALERT_TYPES[t].label),['NC crítica','Corretiva aberta','Equipamento bloqueado','Equipamento liberado','Preventiva atrasada','OS lançada','OS cancelada','Impacto que pausa a OS','Etapa ou OS em atraso','Impacto apontado na OS','Nova solicitação de abastecimento','Abastecimento agendado','Estoque mínimo','Documento vencendo','Documento vencido']);
  assert.deepEqual(MODULE_LABEL,{manutencao:'Manutenção',os:'OS',abastecimento:'Abastecimento'});
  assert.equal(ALERT_TYPES.nc_critica.severity,'critico');
  assert.equal(ALERT_TYPES.equipamento_liberado.severity,'ok');
  assert.equal(ALERT_TYPES.os_lancada.severity,'info');
  assert.equal(ALERT_TYPES.estoque_minimo.severity,'atencao');
+ for(const t of ['equipamento_bloqueado','os_atraso','os_impacto_apontado'] as const){assert.equal(ALERT_TYPES[t].severity,'atencao',t);assert.equal(ALERT_TYPES[t].repeats,false,t);}
+ assert.equal(ALERT_TYPES.equipamento_bloqueado.module,'manutencao');
+ assert.equal(ALERT_TYPES.os_atraso.module,'os');
+ assert.equal(ALERT_TYPES.os_impacto_apontado.module,'os');
+ assert.deepEqual(ALERT_ORDER.slice(-2),['doc_vencendo','doc_vencido']);
+});
+
+test('targetFor: os novos alertas levam à tela certa ou a lugar nenhum',()=>{
+ assert.deepEqual(targetFor('equipamento_bloqueado',who('planner'),{}),{view:'painel'});
+ assert.deepEqual(targetFor('equipamento_bloqueado',who('operator'),{}),{view:'op-painel'});
+ assert.equal(targetFor('equipamento_bloqueado',who('almoxarife'),{}),null);
+ assert.deepEqual(targetFor('os_atraso',who('operator'),{os:'w1'}),{view:'op-os',os:'w1'});
+ assert.deepEqual(targetFor('os_atraso',who('planner'),{os:'w1'}),{view:'plan-os'});
+ assert.equal(targetFor('os_impacto_apontado',who('maintainer'),{os:'w1'}),null);
+ assert.deepEqual(targetFor('os_impacto_apontado',who('operator'),{os:'w1'}),{view:'op-os',os:'w1'});
 });
 
 test('effectiveTypes: personalizado vence o padrão; nulo segue o perfil',()=>{

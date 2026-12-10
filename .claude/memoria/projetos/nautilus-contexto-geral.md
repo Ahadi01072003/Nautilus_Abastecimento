@@ -1,6 +1,6 @@
 # Nautilus · contexto geral (para levar a um projeto novo)
 
-Atualizado em 10/12/2026, depois da publicação da Manutenção Entrega 4 no teste. Este é o resumo de tudo o que foi construído e de tudo o que está na fila. O que vale é o que está no repositório; este arquivo aponta onde cada coisa está.
+Atualizado em 10/12/2026, depois da publicação dos novos alertas (bloqueado, atraso e impacto apontado) no teste. Este é o resumo de tudo o que foi construído e de tudo o que está na fila. O que vale é o que está no repositório; este arquivo aponta onde cada coisa está.
 
 ## 1. O que é o Nautilus
 - **O que é:** sistema web de operação portuária e logística da base (OCP / Base Açu).
@@ -45,12 +45,12 @@ Atualizado em 10/12/2026, depois da publicação da Manutenção Entrega 4 no te
   COMMIT;
   ```
   - Antes, conferir que o dono das tabelas e funções é `nautilus_teste_app`.
-  - Última migração aplicada no teste: `0042_documentos.sql`.
+  - Última migração aplicada no teste: `0043_novos_alertas.sql`.
   - Uma correção de dados em linha protegida (corretiva concluída) usa `ALTER TABLE … DISABLE TRIGGER maintenance_guard` e `ENABLE` dentro da mesma transação, como a migração 0039 e a simulação fazem.
 - **Testes locais:**
   1. Suba o Postgres local na porta 55432:
      `su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D /var/lib/postgresql/nautilus-test -o '-p 55432' -l /tmp/pg-nautilus.log start -w"`.
-  2. Rode `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres npm test`. Hoje são 727 testes (com a Entrega 4).
+  2. Rode `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres npm test`. Hoje são 757 testes (com os novos alertas).
   3. Rode também `npm run typecheck` e `npm run lint`. O lint já tem um erro em `app/planning.tsx:151` e 4 avisos em `lib/portal-auth.ts`.
   4. A flake conhecida é `tests/finance.test.ts` "banco: uso não é apagado…".
 - **Telas locais:**
@@ -58,6 +58,7 @@ Atualizado em 10/12/2026, depois da publicação da Manutenção Entrega 4 no te
   - `npm run build` e depois `next start -p 3137`;
   - conferência de layout: `scripts/ui/check-telas.cjs`, com as opções `--checks` e `--dialogs`.
   - Numa nuvem nova, crie o `nautilus_ui` do zero: migrar, criar o usuário e carregar a simulação. Antes da simulação, crie os 8 tipos de equipamento que ela exige (lista em `projetos/manutencao.md`).
+  - Para o sino e o cadastro de notificações a simulação não é necessária: `scripts/ui/seed-alerts.ts base` cria o mínimo (o `check-cadastro.cjs` exige também os usuários de teste listados em `projetos/manutencao.md`).
 - **Ambiente de nuvem:** é descartável. O que não estiver em commit e push se perde.
 
 ## 4. Como o trabalho é feito
@@ -133,7 +134,7 @@ Atualizado em 10/12/2026, depois da publicação da Manutenção Entrega 4 no te
 - **Decisões da implementação para o usuário revisar:** `/mnt/project-files/manutencao-kpis/decisoes-entrega2.md` (15 itens e limitações conhecidas).
 - **Antes da produção:** aplicar a 0040 depois da 0039 e antes do código; as mesmas pendências da Entrega 1.
 
-### 5.4 Manutenção · Entregas 3 e 4 — no teste, falta a produção
+### 5.4 Manutenção · Entregas 3 e 4 e novos alertas — no teste, falta a produção
 - **Entrega 3 · Notificações por perfil.** Publicada no teste em 10/12/2026 (PR #47, squash `df64fc6`; migração 0041 aplicada; 683 testes). No teste a rotina diária roda na primeira consulta do sino depois das 08h (a Vercel só roda cron na produção). Mudança do usuário em 09/12: pop-ups todos em fila (5 s cada) e lembrete de hora em hora até resolver a causa, só para quem resolve. Decisões e pendências: `.claude/memoria/projetos/manutencao.md` e `/mnt/project-files/notificacoes/decisoes-entrega3.md`.
   - No cadastro de usuários, vincular o perfil a tipos de notificação.
   - O pop-up é dinâmico, aparece no canto superior direito com fade e movimento vertical, e traz as informações básicas do alerta.
@@ -144,6 +145,7 @@ Atualizado em 10/12/2026, depois da publicação da Manutenção Entrega 4 no te
   - Depois da data, gera um alerta de vencido até alguém atualizar. Atualizar é anexar o certificado novo e definir a nova data.
   - Cada equipamento mostra o compilado dos seus documentos.
   - Já existe uma rotina diária às 08h (cron `/api/cron/notifications`) e anexos em bytea de até 4 MB (PDF, JPG e PNG), usados hoje no Financeiro e na Ferramentaria.
+- **Novos alertas · bloqueado, atraso e impacto apontado.** Publicados no teste em 10/12/2026 (PR #51; migração 0043 aplicada; 757 testes). Pedido do usuário: "Equipamento bloqueado" (Manutenção), "etapa da OS entrou em atraso" e "Impacto apontado na OS" (OS). Decisões do usuário: bloqueado = bloqueio manual + parada por manutenção (a NC crítica fica com o aviso dela); atraso = passou do fim planejado, por etapa (OS sem etapas avisa a OS); impacto = todo impacto apontado (quem recebe "Impacto que pausa" recebe só esse quando pausa); nenhum repete; carga inicial das pendências abertas feita no teste sem os `SIM-`. Decisões e pendências: `.claude/memoria/projetos/manutencao.md` e `/mnt/project-files/notificacoes/decisoes-novos-alertas.md`.
 
 ### 5.5 Portal/Comercial v2 — desenhado e aprovado, não construído
 - **Documento:** `docs/superpowers/specs/2026-12-08-portal-comercial-v2-design.md`.
@@ -160,7 +162,7 @@ Atualizado em 10/12/2026, depois da publicação da Manutenção Entrega 4 no te
 - Módulo marítimo, M1 (fundação): desenho e plano estão no ramo `claude/modest-sagan-wn22pp` (`docs/superpowers/plans/2026-12-04-maritimo-m1-fundacao.md`).
 
 ## 6. Onde continuar
-- **Código mais novo:** o ramo `teste` (código da Manutenção Entrega 4, PR #49).
+- **Código mais novo:** o ramo `teste` (novos alertas, PR #51).
 - **Simulação:** carregada no teste (27 equipamentos `SIM-`), com o lucro cessante pela jornada desde 09/12 e documentos desde 10/12.
-- **Próximo passo:** decidir com o usuário entre levar a Manutenção (Entregas 1 a 4) para a produção e começar o Comercial v2.
+- **Próximo passo:** decidir com o usuário entre levar a Manutenção (Entregas 1 a 4 e os novos alertas) para a produção e começar o Comercial v2.
 - **Sessões:** no projeto do Claude, a thread de cada entrega atualiza a memória ao publicar. Fora dele, lembrar o usuário de dizer "fim de sessão" ao terminar e de começar o chat novo com `/retomar <assunto>`.
