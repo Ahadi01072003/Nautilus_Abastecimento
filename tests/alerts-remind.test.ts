@@ -9,7 +9,7 @@ import {planningMutate,planDetail} from '../lib/planning';
 import {operationMutate} from '../lib/operation';
 import {maintenanceMutate} from '../lib/maintenance';
 import {conditionMutate} from '../lib/condition';
-import {emitAlert,pollAlerts,listAlerts} from '../lib/alerts';
+import {emitAlert,pollAlerts,listAlerts,discountMore} from '../lib/alerts';
 import {dueReminders,openCauses,checkOpenCauses,runDailySweep} from '../lib/alert-jobs';
 import {dateOf,localDay} from '../lib/maintenance-cycle';
 import type {AlertType,AlertRefs} from '../lib/alert-types';
@@ -118,6 +118,25 @@ test('lembrete: corretiva aberta volta ao Mantenedor depois de 1 h, não antes, 
  assert.deepEqual(mine.map(i=>i.id),[alert.id]);assert.equal(mine[0].reminder,true);
  assert.equal((await receipt(alert.id,tech))!.hidden,false,'o primeiro lembrete torna o recibo do autor visível');
  assert.ok((await listAlerts(tech)).items.some(i=>i.id===alert.id),'e o aviso passa a constar no sino');
+});
+
+test('poll: o "e mais k" não conta avisos que voltam como lembrete na mesma resposta',async()=>{
+ await corrective();
+ const first=await pollAlerts(tech2,null);
+ const ids:string[]=[];
+ for(let i=0;i<12;i++)ids.push((await corrective()).alert.id);
+ const feed=await pollAlerts(tech2,first.cursor);
+ assert.equal(feed.items.length,10);assert.equal(feed.more,2);
+ const remind=await dueReminders(tech2,new Date());
+ assert.equal(remind.filter(i=>!i.reminder).length,3,'os 2 cortados e o anterior ao cursor (nunca mostrado) voltam como lembrete');
+ const out=discountMore(feed,remind,first.cursor);
+ const shown=new Set([...out.items.map(i=>i.id),...remind.map(i=>i.id)]);
+ assert.equal(out.more,undefined,'os 2 cortados já viraram cartão: nada a mais');
+ assert.equal(shown.size-1+(out.more??0),12,'ninguém contado duas vezes (descontado o aviso anterior ao cursor)');
+ assert.ok(ids.every(id=>shown.has(id)));
+ assert.equal(shown.size,13);
+ // Sem lembrete na resposta, o `more` fica como está.
+ assert.equal(discountMore(feed,[],first.cursor).more,2);
 });
 
 test('lembrete: só quem resolve — o Operador vê a NC crítica uma vez e não é lembrado; o Mantenedor é lembrado',async()=>{

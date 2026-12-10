@@ -142,6 +142,12 @@ export async function pollAlerts(member:Member,afterCursor:string|null,loaded?:A
  const more=news.length?news[0].fresh-news.filter(r=>cursorOf(r)>afterCursor).length:0;
  return {unread,items,cursor:news.length?cursorOf(news[news.length-1]):afterCursor,...(more>0?{more}:{})};
 }
+/** Desconta de `more` os avisos cortados que voltam como lembrete na mesma resposta (nunca mostrados, acima do cursor): a tela não os conta duas vezes. */
+export function discountMore<T extends PollFeed>(feed:T,remind:AlertItem[],after:string|null):T{
+ if(!feed.more||after===null)return feed;
+ const more=feed.more-remind.filter(i=>!i.reminder&&i.createdAt+'|'+i.id>after).length;
+ return {...feed,more:more>0?more:undefined};
+}
 /** Os 50 mais recentes, do mais novo ao mais antigo. */
 export async function listAlerts(member:Member):Promise<AlertFeed>{
  const me=await access(member),q=readable(me,openTypes(me));
