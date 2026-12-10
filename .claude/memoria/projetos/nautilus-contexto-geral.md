@@ -50,7 +50,7 @@ Atualizado em 09/12/2026, depois da publicação da Manutenção Entrega 2 no te
 - **Testes locais:**
   1. Suba o Postgres local na porta 55432:
      `su postgres -c "/usr/lib/postgresql/16/bin/pg_ctl -D /var/lib/postgresql/nautilus-test -o '-p 55432' -l /tmp/pg-nautilus.log start -w"`.
-  2. Rode `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres npm test`. Hoje são 597 testes.
+  2. Rode `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres npm test`. Hoje são 683 testes (com a Entrega 3).
   3. Rode também `npm run typecheck` e `npm run lint`. O lint já tem um erro em `app/planning.tsx:151` e 4 avisos em `lib/portal-auth.ts`.
   4. A flake conhecida é `tests/finance.test.ts` "banco: uso não é apagado…".
 - **Telas locais:**
@@ -134,7 +134,7 @@ Atualizado em 09/12/2026, depois da publicação da Manutenção Entrega 2 no te
 - **Antes da produção:** aplicar a 0040 depois da 0039 e antes do código; as mesmas pendências da Entrega 1.
 
 ### 5.4 Manutenção · Entregas 3 e 4 — próximas, nesta ordem
-- **Entrega 3 · Notificações por perfil.**
+- **Entrega 3 · Notificações por perfil.** Pronta e revisada em 10/12/2026 no ramo `claude/project-thread-fdgeao` (683 testes). PR para o `teste` aguardando o ok do usuário para aplicar a migração 0041 no `nautilus_teste` e mesclar. Mudança do usuário em 09/12: pop-ups todos em fila (5 s cada) e lembrete de hora em hora até resolver a causa, só para quem resolve. Decisões e pendências: `.claude/memoria/projetos/manutencao.md` e `/mnt/project-files/notificacoes/decisoes-entrega3.md`.
   - No cadastro de usuários, vincular o perfil a tipos de notificação.
   - O pop-up é dinâmico, aparece no canto superior direito com fade e movimento vertical, e traz as informações básicas do alerta.
   - Clicar leva direto à tela: OS, Manutenção, Agendamento e outras.
@@ -162,5 +162,5 @@ Atualizado em 09/12/2026, depois da publicação da Manutenção Entrega 2 no te
 ## 6. Onde continuar
 - **Código mais novo:** o ramo `teste` (último commit `0c00ce0`, com a Manutenção Entrega 2).
 - **Simulação:** carregada no teste (27 equipamentos `SIM-`), com o lucro cessante pela jornada desde 09/12.
-- **Próximo passo:** começar a conversa da Entrega 3 (notificações por perfil). O usuário ainda pode pedir mudanças nas decisões da Entrega 2.
+- **Próximo passo:** com o ok do usuário, aplicar a 0041 no `nautilus_teste` e mesclar o PR da Entrega 3; depois a Entrega 4 (documentações).
 - **Sessões:** no projeto do Claude, a thread de cada entrega atualiza a memória ao publicar. Fora dele, lembrar o usuário de dizer "fim de sessão" ao terminar e de começar o chat novo com `/retomar <assunto>`.
