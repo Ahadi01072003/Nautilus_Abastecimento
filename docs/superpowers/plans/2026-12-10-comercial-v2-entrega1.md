@@ -51,6 +51,7 @@
 **Files:**
 - Create: `db/migrations/0044_comercial_cadastro_precos.sql`
 - Create: `lib/cnpj.ts`, `lib/commercial-pricing.ts`
+- Modify: `lib/alert-types.ts` (só o catálogo dos 3 tipos novos, ver Step 3)
 - Test: `tests/commercial-schema.test.ts` (novo), `tests/commercial-pricing.test.ts` (novo, puro)
 
 **Interfaces:**
@@ -108,7 +109,7 @@
   - `lucro cessante usa o Spot` — corretiva concluída de 4 h num tipo com Spot 25000 tem `lost_cents=100000` (adaptar o caso de `tests/maintenance.test.ts:163`, que hoje muda o valor pela rota da Manutenção).
   - `Manutenção e Cadastros não mudam mais o valor/hora` — `maint/equipment-type` e `registry/equipment-types` com `hourlyValue` dão 400 com o texto exato dos Global Constraints; sem `hourlyValue`, o tipo macro continua sendo salvo.
 - [ ] **Step 2: Rodar e ver falhar.**
-- [ ] **Step 3: Implementar.** Trocar, nos testes listados, `hourlyValue:'180,00'` (e afins) por `priceType(db,typeId,18000)` depois de criar o tipo. No simulador, os `INSERT`/`UPDATE` de `equipment_types` gravam também `recorrente_cents` e `fixo_cents` com a mesma regra (função `derivedPrices`), para não violar o CHECK.
+- [ ] **Step 3: Implementar.** Trocar, nos testes listados, `hourlyValue:'180,00'` (e afins) por `priceType(db,typeId,18000)` depois de criar o tipo. Nas telas, só parar de enviar `hourlyValue` (`app/registry.tsx` no salvar do tipo; `app/maintenance.tsx` no diálogo), para o ramo não ficar com uma tela que sempre falha; a troca visual para "só leitura" é da Tarefa 8. No simulador, os `INSERT`/`UPDATE` de `equipment_types` gravam também `recorrente_cents` e `fixo_cents` com a mesma regra (função `derivedPrices`), para não violar o CHECK.
 - [ ] **Step 4: Rodar e ver passar** — `tests/commercial-prices.test.ts` e todos os arquivos de teste modificados, mais `tests/sim-manutencao.test.ts`, `tests/registry.test.ts`, `tests/portal-admin.test.ts`, `tests/berths.test.ts`.
 - [ ] **Step 5: Commit** — `Comercial v2: preços por classe de serviços e tipos; valor/hora só no Comercial`.
 
@@ -224,7 +225,7 @@
 ### Task 7: Tela Comercial › Clientes do portal (abas, análise e ficha)
 
 **Files:**
-- Modify: `app/commercial-clients.tsx` (se passar de ~400 linhas, separar `app/commercial-signups.tsx` com as abas de cadastros e os diálogos de análise), `app/commercial.css`, `app/workspace.tsx` (passar o `filtro` do aviso para abrir a aba Cadastros; contador `com-clientes` = `signups` de `commercial/counts`)
+- Modify: `app/commercial-clients.tsx` (se passar de ~400 linhas, separar `app/commercial-signups.tsx` com as abas de cadastros e os diálogos de análise), `app/commercial.css`, `app/workspace.tsx` (hoje `openLink` trata qualquer `l.filtro` como Documentos da Manutenção: passar a decidir pelo `l.view` — `man-documentos` segue como está; `com-clientes` com `filtro==='cadastros'` abre a aba Cadastros; contador `com-clientes` = `signups` de `commercial/counts`)
 
 **Interfaces:**
 - Consumes: rotas das Tarefas 3 e 4; `CLASS_LABEL`, `CLIENT_CLASSES`, `formatCnpj`.
