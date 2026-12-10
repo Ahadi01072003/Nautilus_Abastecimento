@@ -13,6 +13,7 @@ import {centralState} from '@/lib/central';
 import {pollAlerts,discountMore,listAlerts,markAlertsRead,alertAccess} from '@/lib/alerts';
 import {runDailySweep,sweepIfDue,dueReminders} from '@/lib/alert-jobs';
 import {profileDefaults,saveProfileDefaults} from '@/lib/alert-config';
+import {documentsBoard,documentsEquipment,documentsMutate} from '@/lib/documents';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
 import {maintenanceKpis,maintenanceKpisEquipment} from '@/lib/maintenance-kpis';
 import {equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '@/lib/equipment-checklist';
@@ -85,6 +86,8 @@ export async function GET(req:Request){try{
  if(path==='alerts'){await rateLimit(member.id,'read');return json(await listAlerts(member));}
  if(path==='alerts/profile-defaults'){await rateLimit(member.id,'read');return json(await profileDefaults(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}
+ if(path==='maint/documents'){await rateLimit(member.id,'read');return json(await documentsBoard(member));}
+ if(path==='maint/documents/equipment'){await rateLimit(member.id,'read');return json(await documentsEquipment(member,url.searchParams.get('id')||''));}
  if(path==='maint/kpis'){await rateLimit(member.id,'read');return json(await maintenanceKpis(member,url));}
  if(path==='maint/kpis/equipment'){await rateLimit(member.id,'read');return json(await maintenanceKpisEquipment(member,url));}
  if(path==='maint/panel'){await rateLimit(member.id,'read');return json(await maintenancePanel(member,url));}
@@ -163,6 +166,8 @@ export async function POST(req:Request){try{
  if(path.startsWith('flows/'))return json(await flowsMutate(path,body,member));
  // Checklist do equipamento (fora da OS): Operação ou Manutenção preenchem; antes do maint/ genérico.
  if(path.startsWith('maint/checklist/')||path.startsWith('maint/nc/'))return json(await equipmentChecklistMutate(path,body,member));
+ // Documentos dos equipamentos (tipos, envio, encerramento): antes do maint/ genérico.
+ if(path.startsWith('maint/documents/'))return json(await documentsMutate(path,body,member));
  if(path.startsWith('maint/'))return json(await maintenanceMutate(path,body,member));
  if(path==='planning/realize')return json(await realizeActivity(body,member));
  if(path.startsWith('planning/revision/'))return json(await revisionMutate(path,body,member));
