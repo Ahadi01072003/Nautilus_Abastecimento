@@ -76,6 +76,7 @@ test('quadro: faltando, encerrado e equipamento sem tipo',async()=>{
  assert.equal(gt.macro,'guindaste_trelicado');assert.equal(gt.typeName,'Guindaste');
  assert.equal(gt.lines.find(l=>l.typeId===id)!.status,'faltando');
  assert.equal(b.equipment.find(e=>e.id==='sem1'),undefined);
+ assert.ok(b.equipmentList.some(e=>e.id==='sem1'&&e.tag==='SEM-01'),'o Novo documento enxerga equipamento sem tipo e sem documento');
  assert.ok(b.equipmentTypes.some(t=>t.id===guindaste&&t.macro==='guindaste_trelicado'));
  // Documento sem tipo de equipamento aparece; encerrado vira a linha "encerrado".
  await addDoc('sem1',id,{expiresOn:'2030-01-01',closed:'não se aplica'});
@@ -86,6 +87,20 @@ test('quadro: faltando, encerrado e equipamento sem tipo',async()=>{
  // Encerrar o exigido tira o "faltando".
  await addDoc('gt1',id,{expiresOn:'2030-01-01',closed:'dispensado'});
  assert.equal((await documentsBoard(tech)).equipment.find(e=>e.id==='gt1')!.lines.find(l=>l.typeId===id)!.status,'encerrado');
+});
+
+test('quadro: tipo de equipamento inativo ainda exigido continua na lista, marcado como inativo',async()=>{
+ const inativo=(await registryMutate('registry/equipment-types',{name:'Tipo antigo'},manager) as Row).id;
+ const {id}=await saveType({name:'Laudo antigo',hasExpiry:false,active:true,equipmentTypeIds:[inativo]});
+ await db.run('UPDATE equipment_types SET active=0 WHERE id=?',inativo);
+ let b=await documentsBoard(tech);
+ assert.equal(b.equipmentTypes.find(t=>t.id===inativo)?.active,false);
+ assert.equal(b.equipmentTypes.find(t=>t.id===guindaste)?.active,true);
+ assert.deepEqual(b.types.find(t=>t.id===id)!.equipmentTypeIds,[inativo]);
+ // Sem exigência citando o tipo inativo, ele some da lista.
+ await saveType({id,name:'Laudo antigo',hasExpiry:false,active:true,equipmentTypeIds:[]});
+ b=await documentsBoard(tech);
+ assert.equal(b.equipmentTypes.find(t=>t.id===inativo),undefined);
 });
 
 test('quadro: equipamento ou tipo desativado sai',async()=>{

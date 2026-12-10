@@ -66,7 +66,8 @@ export async function documentsBoard(member:Member){
  const [{list,required},equipment,equipmentTypes]=await Promise.all([
   loadTypes(),
   all(`${EQUIPMENT_SQL} WHERE e.active=1 ORDER BY e.tag`),
-  all('SELECT id,name,macro_type FROM equipment_types WHERE active=1 ORDER BY name'),
+  // Inclui tipos inativos que alguma exigência ainda cita: a tela os mostra marcados, senão salvar apagaria a exigência em silêncio.
+  all('SELECT id,name,macro_type,active FROM equipment_types WHERE active=1 OR id IN (SELECT equipment_type_id FROM document_type_requirements) ORDER BY name'),
  ]);
  const records=await loadRecords(equipment.map(e=>e.id));
  const types=infoMap(list.filter(t=>t.active));
@@ -75,7 +76,9 @@ export async function documentsBoard(member:Member){
   const lines=equipmentLines({types,requiredTypeIds:required.get(e.type_id)??new Set(),docs:records.get(e.id)??[]},today);
   if(lines.length)rows.push(boardOf(e,lines));
  }
- return {today,types:list,equipmentTypes:equipmentTypes.map(t=>({id:t.id,name:t.name,macro:t.macro_type??null})),equipment:rows,canEdit:true as const};
+ return {today,types:list,equipmentTypes:equipmentTypes.map(t=>({id:t.id,name:t.name,macro:t.macro_type??null,active:t.active===1})),equipment:rows,
+  // Todos os equipamentos ativos (inclusive os sem tipo e sem documento, que não aparecem no quadro): é a lista do "Novo documento".
+  equipmentList:equipment.map(e=>({id:e.id as string,tag:e.tag as string,description:e.description as string})),canEdit:true as const};
 }
 
 /** Ficha de um equipamento: uma linha por tipo (inclusive tipos inativos com documento) e o histórico de versões por tipo. */

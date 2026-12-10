@@ -2,7 +2,7 @@
 // Configuração central de módulos e telas. Uma tela só aparece quando existe e quando o
 // servidor a libera em actor.modules; o servidor revalida cada consulta e comando.
 import {useEffect,useState} from 'react';
-import {ChartColumn,LayoutDashboard,Fuel,Warehouse,Bell,Truck,Users,Download,CalendarDays,KeyRound,LogOut,ChevronDown,Building2,MapPin,ListChecks,Tags,Workflow,Database,Droplets,CalendarRange,CalendarPlus,ListOrdered,HardHat,ClipboardList,Gauge,Wrench,ClipboardCheck,Timer,Activity,Radar,ClipboardX,ClipboardPlus,type LucideIcon,Landmark,Receipt,BadgeDollarSign,FileSpreadsheet,Settings2,Hammer,Boxes,ArrowLeftRight,LayoutList,Handshake,Layers,Briefcase,Inbox,Anchor,Tag} from 'lucide-react';
+import {ChartColumn,LayoutDashboard,Fuel,Warehouse,Bell,Truck,Users,Download,CalendarDays,KeyRound,LogOut,ChevronDown,Building2,MapPin,ListChecks,Tags,Workflow,Database,Droplets,CalendarRange,CalendarPlus,ListOrdered,HardHat,ClipboardList,Gauge,Wrench,ClipboardCheck,Timer,Activity,Radar,ClipboardX,ClipboardPlus,FileText,type LucideIcon,Landmark,Receipt,BadgeDollarSign,FileSpreadsheet,Settings2,Hammer,Boxes,ArrowLeftRight,LayoutList,Handshake,Layers,Briefcase,Inbox,Anchor,Tag} from 'lucide-react';
 import {Sidebar,SidebarContent,SidebarHeader,SidebarFooter,SidebarGroup,SidebarGroupLabel,SidebarMenu,SidebarMenuItem,SidebarMenuButton,SidebarMenuSub,SidebarMenuSubItem,SidebarMenuSubButton,useSidebar} from '@/components/ui/sidebar';
 import {signOut} from './login';
 import Bathy from './bathy';
@@ -39,6 +39,7 @@ export const MODULES:Module[]=[
   {id:'man-checklists',label:'Checklists',icon:ListChecks,subtitle:'Checklists pré-uso dos equipamentos com horímetro: conformidades, não conformidades e corretivas abertas.'},
   {id:'man-ncs',label:'Não conformidades',icon:ClipboardX,subtitle:'Não conformidades dos checklists ainda sem tratamento, agrupadas por equipamento e item.'},
   {id:'man-corretivas',label:'Corretivas',icon:Wrench,subtitle:'Manutenções não programadas: origem, parada, custos e lucro cessante de cada intervenção.'},
+  {id:'man-documentos',label:'Documentos',icon:FileText,subtitle:'Laudos, certificados e outros documentos de cada equipamento, com vencimento.'},
   {id:'man-leituras',label:'Leituras',icon:Timer,subtitle:'Horímetro e odômetro dos equipamentos, base dos critérios por leitura.'},
  ]},
  {id:'financeiro',label:'Financeiro',icon:Landmark,screens:[
