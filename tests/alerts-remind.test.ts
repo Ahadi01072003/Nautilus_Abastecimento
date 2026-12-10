@@ -266,3 +266,12 @@ test('causa: equipamento desativado encerra NC crítica, corretiva e solicitaç�
  for(const id of [nc,c.alert.id,apAlert])assert.ok((await alertRow(id))!.resolved_at,'resolved_at gravado');
  await db.run('UPDATE equipment SET active=1 WHERE id=?','eq1');
 });
+
+test('causa: combustível desativado encerra o estoque mínimo',async()=>{
+ const {rq,alert}=await lowStock();
+ assert.equal(await open('estoque_minimo',alert.id,{request:rq}),true);
+ await db.run("UPDATE fuels SET active=0 WHERE id='diesel'");
+ try{assert.equal(await open('estoque_minimo',alert.id,{request:rq}),false,'combustível inativo não repete')}
+ finally{await db.run("UPDATE fuels SET active=1 WHERE id='diesel'")}
+ assert.equal(await open('estoque_minimo',alert.id,{request:rq}),true,'reativado, volta a valer');
+});

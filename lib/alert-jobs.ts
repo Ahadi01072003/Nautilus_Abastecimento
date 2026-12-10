@@ -53,13 +53,13 @@ export async function sweepIfDue(now=new Date()):Promise<void>{
 }
 
 /** Causa de cada tipo que repete: a tabela e a condição que a mantêm aberta, e a ref do aviso que a aponta. Sem ref ou sem linha = resolvida (7.9).
- * Equipamento inativo também encerra a causa (nc_critica, corretiva_aberta, abast_solicitacao); ocorrência e reposição não dependem de equipamento. */
+ * Equipamento inativo (nc_critica, corretiva_aberta, abast_solicitacao) e combustível inativo (estoque_minimo) também encerram a causa; a ocorrência não depende de nenhum dos dois. */
 const CAUSES:Partial<Record<AlertType,{ref:keyof AlertRefs;sql:string}>>={
  nc_critica:{ref:'impediment',sql:'SELECT i.id FROM equipment_impediments i JOIN equipment e ON e.id=i.equipment_id AND e.active=1 WHERE i.id=ANY(?::text[]) AND i.released_at IS NULL'},
  corretiva_aberta:{ref:'registro',sql:"SELECT m.id FROM maintenance_records m JOIN equipment e ON e.id=m.equipment_id AND e.active=1 WHERE m.id=ANY(?::text[]) AND m.status='em_andamento'"},
  os_impacto:{ref:'occurrence',sql:"SELECT id FROM occurrences WHERE id=ANY(?::text[]) AND pauses_os=1 AND status='aberto'"},
  abast_solicitacao:{ref:'appointment',sql:"SELECT a.id FROM appointments a JOIN equipment e ON e.id=a.equipment_id AND e.active=1 WHERE a.id=ANY(?::text[]) AND a.status='requested'"},
- estoque_minimo:{ref:'request',sql:"SELECT id FROM requests WHERE id=ANY(?::text[]) AND status IN ('open','purchasing','partial')"}
+ estoque_minimo:{ref:'request',sql:"SELECT r.id FROM requests r JOIN fuels f ON f.id=r.fuel_id AND f.active=1 WHERE r.id=ANY(?::text[]) AND r.status IN ('open','purchasing','partial')"}
 };
 
 /** Os ids dos avisos cuja causa continua aberta: uma consulta por tipo (`id IN`). A preventiva atrasada fica aberta enquanto alguma das do aviso
