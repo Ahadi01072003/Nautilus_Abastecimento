@@ -60,7 +60,7 @@ export const MODULES:Module[]=[
   {id:'com-bercos',label:'Berços',icon:Anchor,subtitle:'Ocupação da semana por berço, cadastro dos berços e bloqueios de período.'},
   {id:'com-servicos',label:'Serviços',icon:Tag,subtitle:'Serviços que o cliente pede no portal, com valor por hora e o tipo de atividade da OS.'},
   {id:'com-equipamentos',label:'Equipamentos',icon:Truck,subtitle:'Preço por hora de cada tipo de equipamento por classe de cliente. O Spot é também a base do lucro cessante.'},
-  {id:'com-clientes',label:'Clientes do portal',icon:Building2,subtitle:'Empresas com portal, ativas ou não, e os usuários de cada uma com os links de senha.'},
+  {id:'com-clientes',label:'Clientes do portal',icon:Building2,subtitle:'Cadastro, classe, preços especiais e usuários de cada empresa com portal.'},
  ]},
  {id:'cadastros',label:'Cadastros gerais',icon:Database,screens:[
   {id:'cad-solicitantes',label:'Solicitantes e clientes',icon:Building2,subtitle:'Organizações solicitantes, etiquetas visuais e pessoas de contato.'},

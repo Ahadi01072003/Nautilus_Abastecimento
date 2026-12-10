@@ -96,7 +96,7 @@ export default function CommercialClients({refreshKey,initialTab,onChanged}:{ref
     {list.map(o=><TableRow key={o.org_id}><TableCell className="cm-wrap"><b>{o.name}</b> <small className="cm-muted">{o.acronym}</small></TableCell><TableCell data-label="Portal">{portalBadge(o.portal)}</TableCell><TableCell data-label="Classe">{o.client_class?classBadge(o.client_class as ClientClass):<span className="cm-muted">—</span>}</TableCell><TableCell className="text-right numeric" data-label="Usuários">{o.users}</TableCell>
      <TableCell className="cm-act-row"><div className="cm-row cm-end">{o.portal==='sem_portal'
       ?<Button size="sm" variant="outline" disabled={saving} onClick={async()=>{setSaving(true);try{await send('commercial/clients/create',{orgId:o.org_id});toast.success('Portal aberto.');await refreshList();openClient(o.org_id);}catch(e){toast.error(errorText(e));}finally{setSaving(false);}}}><Plus size={14}/> Abrir portal</Button>
-      :<Button size="sm" variant="outline" onClick={()=>openClient(o.org_id)}>Usuários</Button>}</div></TableCell></TableRow>)}
+      :<Button size="sm" variant="outline" onClick={()=>openClient(o.org_id)}>Ficha</Button>}</div></TableCell></TableRow>)}
    </TableBody></Table></div>:<Empty icon={Building2} title="Nenhuma empresa cliente" description="Crie o primeiro cliente do portal com o botão acima."/>}
   </Panel></TabsContent>
    <TabsContent value="cadastros"><SignupList status="em_analise" refreshKey={refreshKey+signupsTick} onAnalyze={setAnalyzeId} onChanged={signupsChanged}/></TabsContent>
