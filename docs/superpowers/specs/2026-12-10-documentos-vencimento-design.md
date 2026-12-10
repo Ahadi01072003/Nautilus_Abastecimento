@@ -1,6 +1,6 @@
 # Manutenção · Entrega 4: documentações dos equipamentos com vencimento
 
-Status: rascunho para aprovação do usuário (10/12/2026). Passou pela revisão do construtor em 10/12; os achados estão incorporados e marcados como "decisão da revisão".
+Status: aprovado pelo usuário em 10/12/2026. Passou pela revisão do construtor em 10/12; os achados estão incorporados e marcados como "decisão da revisão".
 
 ## 1. Para quem e por quê
 
