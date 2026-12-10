@@ -4,15 +4,15 @@
 - **Entrega 1 (base):** no teste desde 09/12/2026, com a simulação carregada no `nautilus_teste`. Falta a produção.
 - **Ajuste dos marcadores do Painel de preventivas:** no teste desde 09/12/2026 (PR #43).
 - **Entrega 2 (Indicadores/KPIs):** publicada no teste em 09/12/2026 (PR #45, squash `0c00ce0`; migração 0040 aplicada; lucro cessante da simulação refeito pela jornada). Falta a produção.
-- **Entrega 3 (notificações por perfil):** pronta e revisada em 10/12/2026 no ramo `claude/project-thread-fdgeao`, com PR para o `teste` aguardando o ok do usuário para aplicar a migração 0041 no `nautilus_teste` e mesclar. Detalhes em "Entrega 3 · decisões e pendências", abaixo.
-- **Próximas:** publicar a Entrega 3 no teste, depois a Entrega 4 (documentações com vencimento) e o Comercial v2.
+- **Entrega 3 (notificações por perfil):** publicada no teste em 10/12/2026 (PR #47, squash `df64fc6`; migração 0041 aplicada no `nautilus_teste`). Detalhes em "Entrega 3 · decisões e pendências", abaixo.
+- **Próximas:** a Entrega 4 (documentações com vencimento) e o Comercial v2.
 
 ## Onde está o código
-- `Ahadi01072003/Nautilus_Abastecimento`, ramo `teste` (último `0c00ce0`). Nada disso está em `main`.
+- `Ahadi01072003/Nautilus_Abastecimento`, ramo `teste` (código da Entrega 3 em `df64fc6`). Nada disso está em `main`.
 - Entrega 1: `docs/superpowers/specs/2026-12-08-manutencao-base-design.md` e o plano de mesmo nome.
 - Entrega 2: `docs/superpowers/specs/2026-12-09-manutencao-kpis-design.md` e `docs/superpowers/plans/2026-12-09-manutencao-kpis.md`.
 - Site de teste: https://nautilus-abastecimentos-git-teste-thiagoathaide6-8092.vercel.app (Manutenção › Indicadores é a primeira aba).
-- Migrações no `nautilus_teste`: até `0040_manutencao_kpis.sql`.
+- Migrações no `nautilus_teste`: até `0041_notificacoes.sql`.
 
 ## Decidido · Entrega 1
 - 6 tipos macro fixos (Empilhadeiras, Guindastes treliçados, Guindastes de apoio, Ponte rolante, PEMT, PTA) e valor/hora por tipo de equipamento.
