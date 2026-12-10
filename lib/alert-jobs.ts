@@ -4,6 +4,7 @@ import {dayOf} from './days';
 import {emitAlert,reminderCandidates,build,REPEATING,KEEP_DAYS,REMIND_MS,type AlertItem,type Access} from './alerts';
 import {ALERT_TYPES,type AlertType,type AlertRefs} from './alert-types';
 import {preventiveRows} from './maintenance';
+import {expiryStatus} from './document-status';
 import type {Member} from './permissions';
 
 const SWEEP_HOUR=8,LABELS=3,SWEEP_LOCK=7420901,RETRY_MS=600000,REMIND_MAX=20;
@@ -17,6 +18,37 @@ function labels(tags:string[]){
  const shown=tags.slice(0,LABELS),rest=tags.length-shown.length;
  const head=shown.length>1?shown.slice(0,-1).join(', ')+' e '+shown[shown.length-1]:shown[0];
  return rest>0?shown.join(', ')+' e mais '+rest:head;
+}
+
+/** "AAAA-MM-DD" → "DD/MM", ou "DD/MM/AAAA" quando o ano difere do ano de `day` (sem fuso). */
+const ddmm=(ymd:string,day:string)=>ymd.slice(8,10)+'/'+ymd.slice(5,7)+(ymd.slice(0,4)===day.slice(0,4)?'':'/'+ymd.slice(0,4));
+
+/** Avisos de documento (7.6): um de vencendo e um de vencido por dia, só com documento ativo, de tipo e equipamento ativos, pela versão mais recente.
+ * O vencendo vai do mais próximo ao mais distante; o vencido, do mais antigo; empate por TAG e nome do tipo. `null` do `emitAlert` desfaz a transação inteira. */
+export async function documentAlerts(tx:Executor,now:Date):Promise<{expiring:number;expired:number}>{
+ const day=dayOf(now),at=now.toISOString();
+ const rows=await tx.all<{tag:string;name:string;alert_days:number;expires_on:string}>(`SELECT e.tag,t.name,t.alert_days,v.expires_on
+  FROM equipment_documents d
+  JOIN document_types t ON t.id=d.document_type_id AND t.active=1 AND t.has_expiry
+  JOIN equipment e ON e.id=d.equipment_id AND e.active=1
+  JOIN LATERAL (SELECT expires_on FROM equipment_document_versions WHERE document_id=d.id ORDER BY created_at DESC,id DESC LIMIT 1) v ON true
+  WHERE d.status='ativo' AND v.expires_on IS NOT NULL`);
+ const groups={vencendo:[] as typeof rows,vencido:[] as typeof rows};
+ for(const r of rows){
+  const s=expiryStatus({hasExpiry:true,expiresOn:r.expires_on,alertDays:r.alert_days},day).status;
+  if(s==='vencendo'||s==='vencido')groups[s].push(r);
+ }
+ const cmp=(a:typeof rows[number],b:typeof rows[number])=>a.expires_on<b.expires_on?-1:a.expires_on>b.expires_on?1:a.tag.localeCompare(b.tag,'pt-BR')||a.name.localeCompare(b.name,'pt-BR');
+ const emit=async(filtro:'vencendo'|'vencido',list:typeof rows)=>{
+  if(!list.length)return 0;
+  list.sort(cmp);
+  const n=list.length,items=list.map(r=>`${r.tag} ${r.name} (${filtro==='vencido'?'venceu '+ddmm(r.expires_on,day):r.expires_on===day?'hoje':ddmm(r.expires_on,day)})`);
+  const id=await emitAlert(tx,{type:filtro==='vencendo'?'doc_vencendo':'doc_vencido',dedupeKey:`${filtro==='vencendo'?'doc_vencendo':'doc_vencido'}:${day}`,
+   title:filtro==='vencendo'?(n===1?'1 documento vencendo':`${n} documentos vencendo`):(n===1?'1 documento vencido':`${n} documentos vencidos`),detail:labels(items),refs:{filtro},at});
+  if(!id)throw new Error(`Aviso de documentos ${filtro==='vencendo'?'vencendo':'vencidos'} não gravado.`);
+  return n;
+ };
+ return {expiring:await emit('vencendo',groups.vencendo),expired:await emit('vencido',groups.vencido)};
 }
 
 /** Rotina do dia (Brasília): um aviso com as preventivas que ficaram atrasadas desde a última vez e limpeza dos avisos com mais de 90 dias.
@@ -37,6 +69,7 @@ export async function runDailySweep(now=new Date()):Promise<{ran:boolean;overdue
    if(!alertId)throw new Error('Aviso das preventivas atrasadas não gravado.');
    for(const r of fresh)await tx.run('INSERT INTO alert_preventive_seen(plan_id,cycle,alert_id,created_at) VALUES(?,?,?,?) ON CONFLICT (plan_id,cycle) DO NOTHING',r.planId,r.target,alertId,at);
   }
+  await documentAlerts(tx,now);
   await checkIn(tx,now);
   // A guarda de 90 dias poupa o aviso que repete e ainda tem causa aberta (`resolved_at` nulo).
   await tx.run('DELETE FROM alerts WHERE created_at<? AND NOT (type=ANY(?::text[]) AND resolved_at IS NULL)',new Date(now.getTime()-KEEP_DAYS*86400000).toISOString(),REPEATING);

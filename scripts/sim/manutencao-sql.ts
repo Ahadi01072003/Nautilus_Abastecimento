@@ -16,8 +16,8 @@ import type {Sim,EquipmentRow} from './manutencao-model';
 const FILE_LIMIT=1_350_000;
 const NOT_ON_PRODUCTION='Simulação não pode ser aplicada na produção.';
 
-const q=(v:string)=>`'${v.replace(/'/g,"''")}'`;
-function lit(v:unknown):string{
+export const q=(v:string)=>`'${v.replace(/'/g,"''")}'`;
+export function lit(v:unknown):string{
  if(v==null)return 'NULL';
  if(typeof v==='number'){if(!Number.isFinite(v))throw new Error(`Número inválido: ${v}.`);return String(v);}
  if(typeof v==='string')return q(v);
@@ -27,8 +27,8 @@ const textArray=(list:string[])=>q('{'+list.map(x=>'"'+x.replace(/["\\]/g,'\\$&'
 const json=(v:unknown)=>q(JSON.stringify(v));
 const values=(rows:string[])=>rows.join(',\n');
 const insert=(table:string,cols:string,rows:string[])=>rows.length?`INSERT INTO ${table}(${cols}) VALUES\n${values(rows)};\n`:'';
-const guard=(checks:string[])=>`DO $$\nBEGIN\n${checks.map(c=>'  '+c).join('\n')}\nEND $$;\n`;
-const productionCheck=(message:string)=>`IF current_schema() = 'nautilus' THEN RAISE EXCEPTION '${message}'; END IF;`;
+export const guard=(checks:string[])=>`DO $$\nBEGIN\n${checks.map(c=>'  '+c).join('\n')}\nEND $$;\n`;
+export const productionCheck=(message:string)=>`IF current_schema() = 'nautilus' THEN RAISE EXCEPTION '${message}'; END IF;`;
 const typeId=(name:string)=>`(SELECT id FROM equipment_types WHERE lower(name) = lower(${q(name)}))`;
 const slug=(s:string)=>s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const NOW_ISO=`to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
@@ -156,8 +156,18 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
  return {apply,remove:removeSql(sim),mirror:mirrorSql(sim)};
 }
 
+/** Trecho de remoção, usado no início do remove.sql da Manutenção e no documentos-remove.sql: travas das duas tabelas desligadas e religadas
+ * dentro do próprio arquivo; documento simulado com versão real fica (a versão real o segura). */
+export function removeDocumentsSql():string{
+ return "DO $$\nBEGIN\n  IF to_regclass('equipment_documents') IS NOT NULL AND to_regclass('equipment_document_versions') IS NOT NULL THEN\n"
+  +'    ALTER TABLE equipment_document_versions DISABLE TRIGGER USER;\n    ALTER TABLE equipment_documents DISABLE TRIGGER USER;\n'
+  +"    DELETE FROM equipment_document_versions WHERE id LIKE 'sim-docv-%';\n"
+  +"    DELETE FROM equipment_documents d WHERE d.id LIKE 'sim-doc-%' AND NOT EXISTS (SELECT 1 FROM equipment_document_versions v WHERE v.document_id = d.id);\n"
+  +'    ALTER TABLE equipment_documents ENABLE TRIGGER USER;\n    ALTER TABLE equipment_document_versions ENABLE TRIGGER USER;\n  END IF;\nEND $$;\n';
+}
+
 /** Tabelas com coluna equipment_id: uma linha real nelas apontando para um SIM- segura o equipamento. */
-const EQUIPMENT_DEPENDENTS=['appointments','supplies','reservations','checklist_links','checklist_requirements','checklist_instances','checklist_nc_closures',
+const EQUIPMENT_DEPENDENTS=['appointments','equipment_documents','supplies','reservations','checklist_links','checklist_requirements','checklist_instances','checklist_nc_closures',
  'equipment_impediments','equipment_readings','equipment_uses','maintenance_plans','maintenance_records','occurrences','recovery_rates'];
 /** Outras ligações de uma linha real com uma linha simulada: coluna, o que é a linha simulada, o que acontece com ela e de
  * onde vem o equipamento. */
@@ -186,6 +196,8 @@ function removeSql(sim:Sim){
  return header(sim,'remoção (só o simulado; a configuração fica)')
   +guard([productionCheck('Simulação não pode ser removida na produção.')])
   +"SET LOCAL lock_timeout = '15s';\n"
+  +'\n-- 0. Documentos simulados (se a simulação dos documentos foi carregada); os tipos de documento ficam.\n'
+  +removeDocumentsSql()
   +'\n-- 1. Linhas reais que dependem do simulado (o simulado que elas usam fica, desativado quando é equipamento, plano ou pessoa),\n'
   +'--    guardadas antes de apagar: saem em NOTICE e no resultado do fim do arquivo.\n'
   +'CREATE TEMP TABLE IF NOT EXISTS sim_dependencias (tabela text, id text, equipamento text, acao text, simulado text) ON COMMIT DROP;\n'

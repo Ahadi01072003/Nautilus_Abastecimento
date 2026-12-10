@@ -41,7 +41,7 @@ export async function readAttachmentBody(req:Request){
 }
 
 /** Nome guardado e devolvido no download: sem pastas, aspas nem caracteres de controle. */
-const fileName=(v:unknown)=>required(v,'Nome do arquivo',200).replace(/^.*[\\/]/,'').replace(/[\u0000-\u001f\u007f"]/g,'_')||'arquivo';
+export const fileName=(v:unknown)=>required(v,'Nome do arquivo',200).replace(/^.*[\\/]/,'').replace(/[\u0000-\u001f\u007f"]/g,'_')||'arquivo';
 
 export async function uploadAttachment(member:Member,params:URLSearchParams,body:Uint8Array){
  const a=await requireAny(member,['financeiro']) as Actor;

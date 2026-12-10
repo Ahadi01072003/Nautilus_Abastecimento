@@ -35,6 +35,7 @@ import RecoveryRequests from './finance-requests';
 import FinanceConfig from './finance-config';
 import MaintenanceKpis from './maintenance-kpis';
 import {PreventivePanel,MaintenanceCriteria,Correctives,Readings} from './maintenance';
+import {EquipmentDocuments} from './equipment-documents';
 import {EquipmentChecklists} from './equipment-checklist';
 import {OpenNonconformities} from './nc-open';
 import Central from './central';
@@ -71,9 +72,13 @@ export default function Workspace({identity}:{identity:Identity}){
  useEffect(()=>{const update=()=>{if(!document.hidden)void refresh()};const interval=setInterval(update,noticesInProgress?5000:45000);document.addEventListener('visibilitychange',update);return()=>{clearInterval(interval);document.removeEventListener('visibilitychange',update)}},[refresh,noticesInProgress]);
  // Corretiva aberta a partir de um aviso: fica na URL (?registro=) como o rascunho (?plano=); `registroN` reabre o mesmo registro depois de fechado.
  const [registroId,setRegistroId]=useState<string|null>(null),[registroN,setRegistroN]=useState(0),[osN,setOsN]=useState(0);
+ // Documentos aberta a partir de um aviso: o filtro (?situacao=) vale ao montar a tela; `docsN` remonta a tela quando o aviso é clicado de novo estando nela.
+ const [situacao,setSituacao]=useState<string|null>(null),[docsN,setDocsN]=useState(0);
+ // eslint-disable-next-line react-hooks/set-state-in-effect -- Lê o filtro da URL depois de montar.
+ useEffect(()=>{const read=()=>{setSituacao(new URLSearchParams(location.search).get('situacao'));setDocsN(n=>n+1)};setSituacao(new URLSearchParams(location.search).get('situacao'));window.addEventListener('popstate',read);return()=>window.removeEventListener('popstate',read)},[]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Lê o registro aberto da URL depois de montar.
  useEffect(()=>{setRegistroId(new URLSearchParams(location.search).get('registro'));const back=()=>setRegistroId(new URLSearchParams(location.search).get('registro'));window.addEventListener('popstate',back);return()=>window.removeEventListener('popstate',back)},[]);
- const navigate=useCallback((v:string)=>{setView(v);setRegistroId(null);setSearch('');setPage(0);const keep=v==='plan-atividade'?new URLSearchParams(location.search).get('plano'):null;const url=v==='painel'?'/':`/?modulo=${v}${keep?'&plano='+encodeURIComponent(keep):''}`;if(location.pathname+location.search!==url)history.pushState(null,'',url);window.scrollTo({top:0})},[]);
+ const navigate=useCallback((v:string)=>{setView(v);setRegistroId(null);setSituacao(null);setSearch('');setPage(0);const keep=v==='plan-atividade'?new URLSearchParams(location.search).get('plano'):null;const url=v==='painel'?'/':`/?modulo=${v}${keep?'&plano='+encodeURIComponent(keep):''}`;if(location.pathname+location.search!==url)history.pushState(null,'',url);window.scrollTo({top:0})},[]);
  // Voltar/avançar do navegador troca de tela de forma previsível.
  useEffect(()=>{const back=()=>{const target=new URLSearchParams(location.search).get('modulo')||'painel';setView(v=>data?.actor.modules.includes(target)?target:v)};window.addEventListener('popstate',back);return()=>window.removeEventListener('popstate',back)},[data]);
  const [registryTick,setRegistryTick]=useState(0);
@@ -93,7 +98,7 @@ export default function Workspace({identity}:{identity:Identity}){
  // `osN` entra na chave de Apontamentos: abrir outra OS estando já ali (aviso do sino) remonta a tela, que lê `?os=` ao montar.
  const openOrder=useCallback((id:string)=>{setView('op-os');setOsN(n=>n+1);setRegistroId(null);history.pushState(null,'','/?modulo=op-os&os='+encodeURIComponent(id));window.scrollTo({top:0})},[]);
  // Destino de um aviso (sino e pop-up): OS nos Apontamentos, corretiva aberta no registro, senão a tela.
- const openLink=useCallback((l:AlertLink)=>{if(l.os){openOrder(l.os);return}if(l.registro){setView('man-corretivas');setRegistroId(l.registro);setRegistroN(n=>n+1);history.pushState(null,'','/?modulo=man-corretivas&registro='+encodeURIComponent(l.registro));window.scrollTo({top:0});return}
+ const openLink=useCallback((l:AlertLink)=>{if(l.os){openOrder(l.os);return}if(l.filtro){setView('man-documentos');setSituacao(l.filtro);setDocsN(n=>n+1);setRegistroId(null);setPlanId(null);history.pushState(null,'','/?modulo=man-documentos&situacao='+encodeURIComponent(l.filtro));window.scrollTo({top:0});return}if(l.registro){setView('man-corretivas');setRegistroId(l.registro);setRegistroN(n=>n+1);history.pushState(null,'','/?modulo=man-corretivas&registro='+encodeURIComponent(l.registro));window.scrollTo({top:0});return}
   // Já na tela de destino: recarrega a lista (o item novo aparece na hora, sem esperar o ciclo de 45 s).
   if(l.view===view){void refresh();setRegistryTick(t=>t+1);window.scrollTo({top:0});return}
   navigate(l.view)},[openOrder,navigate,view,refresh]);
@@ -144,6 +149,7 @@ export default function Workspace({identity}:{identity:Identity}){
  {view==='man-checklists'&&<EquipmentChecklists refreshKey={registryTick} mode="manutencao"/>}
  {view==='man-ncs'&&<OpenNonconformities refreshKey={registryTick}/>}
  {view==='man-corretivas'&&<Correctives refreshKey={registryTick} initialRecordId={registroId}/>}
+ {view==='man-documentos'&&<EquipmentDocuments key={docsN} refreshKey={registryTick} initialStatus={situacao}/>}
  {view==='man-leituras'&&<Readings refreshKey={registryTick}/>}
  {view==='op-registro'&&<RealizedActivities refreshKey={registryTick} openOrder={openOrder}/>}
  {view==='op-os'&&<Apontamentos refreshKey={registryTick}/>}

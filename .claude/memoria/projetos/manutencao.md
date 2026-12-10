@@ -5,14 +5,16 @@
 - **Ajuste dos marcadores do Painel de preventivas:** no teste desde 09/12/2026 (PR #43).
 - **Entrega 2 (Indicadores/KPIs):** publicada no teste em 09/12/2026 (PR #45, squash `0c00ce0`; migração 0040 aplicada; lucro cessante da simulação refeito pela jornada). Falta a produção.
 - **Entrega 3 (notificações por perfil):** publicada no teste em 10/12/2026 (PR #47, squash `df64fc6`; migração 0041 aplicada no `nautilus_teste`). Detalhes em "Entrega 3 · decisões e pendências", abaixo.
-- **Próximas:** a Entrega 4 (documentações com vencimento) e o Comercial v2.
+- **Entrega 4 (documentos com vencimento):** publicada no teste em 10/12/2026 (PR #49; migração 0042 aplicada no `nautilus_teste`; documentos simulados nos 27 `SIM-`). Detalhes em "Entrega 4 · decisões e pendências", abaixo.
+- **Próximo:** decidir com o usuário entre levar as Entregas 1 a 4 para a produção e começar o Comercial v2.
 
 ## Onde está o código
-- `Ahadi01072003/Nautilus_Abastecimento`, ramo `teste` (código da Entrega 3 em `df64fc6`). Nada disso está em `main`.
+- `Ahadi01072003/Nautilus_Abastecimento`, ramo `teste` (código da Entrega 4 no PR #49). Nada disso está em `main`.
 - Entrega 1: `docs/superpowers/specs/2026-12-08-manutencao-base-design.md` e o plano de mesmo nome.
 - Entrega 2: `docs/superpowers/specs/2026-12-09-manutencao-kpis-design.md` e `docs/superpowers/plans/2026-12-09-manutencao-kpis.md`.
 - Site de teste: https://nautilus-abastecimentos-git-teste-thiagoathaide6-8092.vercel.app (Manutenção › Indicadores é a primeira aba).
-- Migrações no `nautilus_teste`: até `0041_notificacoes.sql`.
+- Entrega 4: `docs/superpowers/specs/2026-12-10-documentos-vencimento-design.md` e `docs/superpowers/plans/2026-12-10-documentos-vencimento.md`.
+- Migrações no `nautilus_teste`: até `0042_documentos.sql`.
 
 ## Decidido · Entrega 1
 - 6 tipos macro fixos (Empilhadeiras, Guindastes treliçados, Guindastes de apoio, Ponte rolante, PEMT, PTA) e valor/hora por tipo de equipamento.
@@ -32,7 +34,7 @@
 ## Peças técnicas
 - Entrega 1: `lib/maintenance.ts`, `lib/maintenance-cost.ts` (`exclusiveHours`, `lostCents`, `lostOf`, `frozenOf`), `lib/equipment-checklist.ts`, `lib/maintenance-macro.ts`; telas `app/equipment-checklist.tsx`, `app/nc-open.tsx`, `app/maintenance.tsx`.
 - Entrega 2: `lib/maintenance-jornada.ts`, `lib/maintenance-kpis-calc.ts`, `lib/maintenance-kpis.ts`, `lib/maintenance-kpis-nc.ts`; rotas GET `maint/kpis`, `maint/kpis/equipment` e POST `maint/jornada`; telas `app/maintenance-kpis*.tsx`, `app/kpi-visuals.tsx`, `app/kpis.css` (tudo sob `.kpi`).
-- Testes: 597 em 09/12. Telas conferidas em 320/390/820/1280 com `scripts/ui/check-telas.cjs --modules man-kpis --dialogs "man-kpis:Jornada"`.
+- Testes: 597 em 09/12; 727 em 10/12 (com a Entrega 4). Telas conferidas em 320/390/820/1280 com `scripts/ui/check-telas.cjs --modules man-kpis --dialogs "man-kpis:Jornada"`.
 - **Simulação:** `npx tsx scripts/sim/manutencao-sim.ts --out <pasta> --today <data> --skip-real all` (semente 20261208). O teste foi carregado com `--today 2026-12-09` (264 manutenções SIM). Em 09/12 o lucro cessante das 82 corretivas que mudaram com a jornada foi atualizado direto no teste (trava `maintenance_guard` desligada só dentro da transação): total 754,76 h e R$ 441.569,30.
 - **Banco local de telas (nuvem nova):** Postgres 16 já instalado; `initdb` na porta 55432; `migrate.mjs` no `nautilus_ui`; `create-admin.mjs uiteste` e `must_change_password=0`; criar em `equipment_types` Empilhadeira, Guindaste, Guindaste de apoio, Pórtico, Ponte 130t, Ponte 50t, PEMT e PTA; gerar a simulação e aplicar `apply-*.sql` com `psql --single-transaction`.
 
@@ -47,5 +49,12 @@
   - Liberação de impedimento serializada pela trava do equipamento (ordem equipamento → registro → impedimento), o que resolve a pendência antiga de travas.
   - Telas locais: banco `nautilus_ui`, `scripts/ui/seed-alerts.ts`, `check-alerts-fila.cjs`, `check-cadastro.cjs`, `check-final-fix.cjs` e `check-telas.cjs --alerts --reset`.
   - **Antes da produção:** conferir que o papel do app é dono de `members` e `maintenance_records` (a 0041 altera e indexa); `orderContext` fora do ponto de salvamento (risco pequeno); `EXPLAIN` com volume real; menores adiados ("e mais k" não atualiza numa segunda rajada, `readAll` sem tempo limite, folha do celular sem trava de rolagem). Teste instável antigo: `tests/maintenance-base.test.ts:152`.
-- **Entrega 4 · documentações:** documentos por equipamento com vencimento; alerta diário a partir de 3 dias antes e de vencido até trocar o certificado.
+- **Entrega 4 · decisões e pendências (10/12/2026):**
+  - Decisões do usuário: tipos de documento num catálogo, exigidos por tipo de equipamento (a tela aponta o que falta); documento vencido NÃO impede o equipamento, só alerta; prazo de aviso por tipo de documento, padrão 3 dias.
+  - Aba Manutenção › Documentos (`man-documentos`): quadro da frota e ficha do equipamento com histórico ("atual"/"anterior") e download. Atualizar exige arquivo + nova data; versões imutáveis; "Encerrar" com motivo; quem edita: Manutenção e Gestão.
+  - Avisos `doc_vencendo` (atenção) e `doc_vencido` (crítico) na rotina das 08h, agrupados, uma vez por dia; Manutenção e Gestão por padrão; abrem a aba filtrada por `?situacao=`.
+  - Módulos: `lib/document-status.ts` (situação calculada, nunca gravada), `lib/documents.ts`, `documentAlerts` em `lib/alert-jobs.ts`; telas `app/equipment-documents*.tsx`, `app/documents.css` (escopo `.docs`), `app/image-reduce.ts`. A 0042 recria `nautilus_audit_actor_guard` (0039 + a linha do download).
+  - Simulação: `npx tsx scripts/sim/documentos-sim.ts --out <pasta> --today <dia> --skip-real all` (27 `SIM-`; sem `--skip-real`, 14). No teste foi carregada com `--today 2026-12-10` por `execute_sql` (o PDF repetido foi enviado uma vez só, num `CROSS JOIN`). Remoção: `documentos-remove.sql`.
+  - Decisões tomadas na implementação: `/mnt/project-files/documentos/decisoes-entrega4.md`. Testes: 727. Telas conferidas em 320/390/820/1280 (`check-telas.cjs --modules man-documentos --dialogs "man-documentos:Tipos de documento"`).
+  - **Antes da produção:** 0042 antes do código; espaço no banco (cerca de 60 MB por ano em bytea); menores adiados (teste negativo da guarda de auditoria, teste do caminho de erro da rotina das 08h, nota dupla no diálogo de tipo sem vencimento).
 - Contexto completo: `projetos/nautilus-contexto-geral.md`.

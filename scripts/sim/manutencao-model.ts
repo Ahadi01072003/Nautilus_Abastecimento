@@ -205,7 +205,7 @@ const iso=(ms:number)=>new Date(ms).toISOString();
 const weekday=(day:number)=>new Date(day*DAY).getUTCDay();
 
 type Rng=()=>number;
-function rngOf(seed:number,label:string):Rng{
+export function rngOf(seed:number,label:string):Rng{
  let h=2166136261;for(const c of label){h^=c.codePointAt(0)!;h=Math.imul(h,16777619);}
  let a=(h^seed)>>>0;
  return ()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};
