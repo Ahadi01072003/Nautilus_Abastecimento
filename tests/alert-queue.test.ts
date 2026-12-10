@@ -52,6 +52,13 @@ test('o cartão "Você tem N avisos não lidos" fica sempre no fim', () => {
  assert.deepEqual(ids(q),['r','n2','n1','resumo']);
  assert.equal(q.waiting.at(-1)?.kind,'summary');assert.equal(q.waiting.at(-1)?.count,3);
 });
+test('o cartão "e mais k avisos no sino" fica no fim, depois dos avisos, e não se repete', () => {
+ let q=enqueue(emptyQueue(),[item('a'),item('b')],[],0,3);
+ assert.deepEqual(ids(q),['a','b','mais']);
+ assert.equal(q.waiting.at(-1)?.kind,'more');assert.equal(q.waiting.at(-1)?.count,3);
+ q=enqueue(q,[item('c','critico')],[],0,2);
+ assert.deepEqual(ids(q),['a','c','b','mais'],'crítico passa à frente do cartão do fim; ele não duplica');
+});
 test('"Pular" esvazia a fila e zera a rodada; o próximo aviso começa uma rodada nova', () => {
  let q=enqueue(emptyQueue(),[item('a'),item('b'),item('c')],[]);
  q=skipAll(q);

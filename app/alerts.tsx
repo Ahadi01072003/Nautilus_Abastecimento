@@ -10,10 +10,10 @@ import {MODULE_LABEL,type AlertLink,type AlertModule} from '@/lib/alert-types';
 import {emptyQueue,enqueue,advance,skipAll,ageLabel,sinceLabel,badgeLabel,type Queue,type QCard} from '@/lib/alert-queue';
 import type {AlertItem} from '@/lib/alerts';
 
-type Feed={unread:number;items:AlertItem[];cursor:string;remind?:AlertItem[]};
+type Feed={unread:number;items:AlertItem[];cursor:string;remind?:AlertItem[];more?:number;session?:string};
 const POLL_MS=30000,SHOW_MS=5000,LEAVE_MS=180,LOAD_MS=15000;
 const ICON:Record<AlertModule,typeof Wrench>={manutencao:Wrench,os:ClipboardList,abastecimento:Fuel};
-const SEEN_KEY='al-resumo';
+const SEEN_KEY='al-resumo';// localStorage: marca do login em que o resumo já apareceu (vale para todas as abas)
 /** Diálogo da tela (ou a gaveta do menu no celular) aberto: ele recebe o Esc e cobre o cartão, que fica sob ele. */
 const dialogOpen=()=>!!document.querySelector('[role=dialog][data-state=open]');
 /** `dialogOpen` que reage à abertura e ao fechamento: observa só `data-state` e a entrada e saída de nós, sem polling. */
@@ -39,9 +39,10 @@ function Popup({card,count,hold,leaving,onOpen,onClose,onSkip,onExpire}:{card:QC
   return()=>{window.clearTimeout(t);left.current=Math.max(0,left.current-(Date.now()-started))};
  },[paused,leaving]);
  const it=card.item,summary=card.kind==='summary';
- const meta=summary?'AVISOS · não lidos':`${MODULE_LABEL[it!.module].toUpperCase()} · ${it!.reminder?`lembrete · desde ${sinceLabel(it!.createdAt)}`:ageLabel(it!.createdAt)}`;
- const title=summary?`Você tem ${card.count} ${card.count===1?'aviso não lido':'avisos não lidos'}`:it!.title;
- const detail=summary?'Toque para abrir a lista de avisos.':it!.detail;
+ const tail=card.kind!=='alert',more=card.kind==='more';
+ const meta=more?'AVISOS · no sino':summary?'AVISOS · não lidos':`${MODULE_LABEL[it!.module].toUpperCase()} · ${it!.reminder?`lembrete · desde ${sinceLabel(it!.createdAt)}`:ageLabel(it!.createdAt)}`;
+ const title=more?`e mais ${card.count} ${card.count===1?'aviso':'avisos'} no sino`:summary?`Você tem ${card.count} ${card.count===1?'aviso não lido':'avisos não lidos'}`:it!.title;
+ const detail=tail?'Toque para abrir a lista de avisos.':it!.detail;
  return <div className={`al-card al-${card.severity}${leaving?' al-out':''}`} role={card.severity==='critico'?'alert':undefined}
   onPointerEnter={e=>{if(e.pointerType==='mouse')setHover(true)}} onPointerLeave={e=>{if(e.pointerType==='mouse')setHover(false)}}
   onTouchStart={()=>setTouch(true)} onTouchEnd={()=>setTouch(false)} onTouchCancel={()=>setTouch(false)}
@@ -69,9 +70,9 @@ export default function Alerts({onGo}:{onGo:(link:AlertLink)=>void}){
    if(!alive.current)return;
    cursor.current=f.cursor;setUnread(f.unread);
    const remind=f.remind||[];let rest=0;
-   // Abrir o sistema: o que não repete e está não lido vira um único cartão "Você tem N avisos não lidos", uma vez por sessão.
-   if(first){try{if(!sessionStorage.getItem(SEEN_KEY)){rest=f.unread-remind.filter(r=>!r.read).length;if(rest>0)sessionStorage.setItem(SEEN_KEY,'1')}}catch{/* sem sessionStorage: o cartão só não é lembrado entre recargas */}}
-   if(f.items.length||remind.length||rest>0)setQueue(q=>enqueue(q,f.items,remind,Math.max(0,rest)));
+   // Abrir o sistema: o que não repete e está não lido vira um único cartão "Você tem N avisos não lidos", uma vez por login (não por aba).
+   if(first){try{if(localStorage.getItem(SEEN_KEY)!==f.session){rest=f.unread-remind.filter(r=>!r.read).length;if(rest>0&&f.session)localStorage.setItem(SEEN_KEY,f.session)}}catch{/* sem localStorage: o cartão só não é lembrado entre abas */}}
+   if(f.items.length||remind.length||rest>0||f.more)setQueue(q=>enqueue(q,f.items,remind,Math.max(0,rest),f.more||0));
    if(openRef.current&&f.items.length)void loadList();
   }catch{/* rede ou limite (429): tenta na próxima volta, sem aviso de erro */}finally{busy.current=false}
  },[loadList]);
@@ -110,7 +111,7 @@ export default function Alerts({onGo}:{onGo:(link:AlertLink)=>void}){
   post('alerts/read',{ids:[id]}).then(r=>{if(alive.current&&typeof r.unread==='number')setUnread(r.unread)},()=>{});
  }
  function openCard(c:QCard){
-  if(c.kind==='summary'){dismiss();if(!openRef.current)togglePanel();return}
+  if(c.kind!=='alert'){dismiss();if(!openRef.current)togglePanel();return}
   dismiss();go(c.id,c.item!.link);
  }
  function openRow(it:AlertItem){

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {cookies} from 'next/headers';
 import {after} from 'next/server';
 import {state,mutate} from '@/lib/service';
@@ -69,7 +70,7 @@ export async function GET(req:Request){try{
   await runDailySweep().catch(e=>{failed.push('rotina');console.error('[cron] rotina diária falhou:',e instanceof Error?e.message:e);});
   return failed.length?json({error:'Falha no cron: '+failed.join(', ')+'.'},500):json({ok:true});
  }
- const {member}=await session();
+ const {member,token}=await session();
  if(path==='state'){await rateLimit(member.id,'read');const result=await state(member,Number(url.searchParams.get('page')||0));flushLater(req);return json(result);}
  if(path==='export'){await rateLimit(member.id,'export');return await exportData(member,url);}
  if(path==='export/preview'){await rateLimit(member.id,'read');return json(await exportPreview(member,url));}
@@ -79,7 +80,8 @@ export async function GET(req:Request){try{
  if(path==='flows/version'){await rateLimit(member.id,'read');return json(await flowVersion(member,url.searchParams.get('id')||''));}
  if(path==='alerts/poll'){await rateLimit(member.id,'alerts');after(()=>sweepIfDue());// Primeiro os novos (já marcados como mostrados), depois os lembretes: o mesmo aviso não volta nas duas listas.
   const me=await alertAccess(member);// um só cadastro lido por requisição
-  const feed=await pollAlerts(member,url.searchParams.get('after'),me);return json({...feed,remind:await dueReminders(member,new Date(),me)});}
+  const feed=await pollAlerts(member,url.searchParams.get('after'),me);// `session`: marca do login atual (não é o token), para o resumo "avisos não lidos" aparecer uma vez por login e não por aba.
+  return json({...feed,remind:await dueReminders(member,new Date(),me),session:createHash('sha256').update('alertas|'+token).digest('hex').slice(0,16)});}
  if(path==='alerts'){await rateLimit(member.id,'read');return json(await listAlerts(member));}
  if(path==='alerts/profile-defaults'){await rateLimit(member.id,'read');return json(await profileDefaults(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}

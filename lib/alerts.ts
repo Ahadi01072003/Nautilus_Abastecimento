@@ -133,12 +133,13 @@ export async function pollAlerts(member:Member,afterCursor:string|null,loaded?:A
  const unread=(await db().first<{n:number}>(`SELECT count(*)::int n ${FROM}${q.sql} AND r.created_at>=? AND r.read_at IS NULL`,...q.args,since))!.n;
  const ms=Date.parse(afterCursor.split('|')[0]),floor=Number.isNaN(ms)?afterCursor:new Date(ms-OVERLAP_MS).toISOString()+'|';
  const from=!Number.isNaN(ms)&&floor.slice(0,-1)>since?floor.slice(0,-1):since;
- const rows=await db().all<Row>(`SELECT ${COLS},count(*) OVER ()::int total ${FROM}${q.sql} AND r.created_at>=? AND ${CURSOR}>? ${ORDER} LIMIT ${POLL_MAX}`,...q.args,from,floor);
+ // `fresh`: os realmente novos (acima do cursor, e não só da sobreposição de 60 s); os que o corte deixou de fora viram `more`.
+ const rows=await db().all<Row>(`SELECT ${COLS},(count(*) FILTER (WHERE ${CURSOR}>?) OVER ())::int fresh ${FROM}${q.sql} AND r.created_at>=? AND ${CURSOR}>? ${ORDER} LIMIT ${POLL_MAX}`,afterCursor,...q.args,from,floor);
  const news=rows.reverse();
  const items=await build(me,news);
  // Os novos devolvidos contam como mostrados: o lembrete deles só vence 1 h depois (a sobreposição de 60 s não renova a hora).
  if(news.length)await db().run('UPDATE alert_receipts SET shown_at=? WHERE member_id=? AND shown_at IS NULL AND alert_id=ANY(?::text[])',new Date().toISOString(),me.id,news.map(r=>r.id));
- const more=news.length?news[0].total-news.length:0;
+ const more=news.length?news[0].fresh-news.filter(r=>cursorOf(r)>afterCursor).length:0;
  return {unread,items,cursor:news.length?cursorOf(news[news.length-1]):afterCursor,...(more>0?{more}:{})};
 }
 /** Os 50 mais recentes, do mais novo ao mais antigo. */

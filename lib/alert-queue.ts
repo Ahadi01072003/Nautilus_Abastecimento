@@ -2,21 +2,22 @@
 // Lógica pura, sem React e sem servidor: usada pela tela (`app/alerts.tsx`) e testada em `tests/alert-queue.test.ts`.
 import type {AlertItem} from './alerts';
 
-/** Cartão da fila: um aviso, ou o resumo "Você tem N avisos não lidos" (abre o sino). */
-export type QCard={id:string;kind:'alert'|'summary';severity:AlertItem['severity'];item?:AlertItem;count?:number};
+/** Cartão da fila: um aviso, o resumo "Você tem N avisos não lidos" ou o "e mais k avisos no sino" (os dois últimos abrem o sino). */
+export type QCard={id:string;kind:'alert'|'summary'|'more';severity:AlertItem['severity'];item?:AlertItem;count?:number};
 /** `shown`/`total`: "k de n" da rodada, ou seja, o que entrou desde que a fila ficou vazia. `seen`: ids de avisos novos já enfileirados (o poll repete até 60 s). */
 export type Queue={current:QCard|null;waiting:QCard[];shown:number;total:number;seen:string[]};
 
 export const emptyQueue=():Queue=>({current:null,waiting:[],shown:0,total:0,seen:[]});
-export const SUMMARY_ID='resumo';
+export const SUMMARY_ID='resumo',MORE_ID='mais';
 
 const card=(item:AlertItem):QCard=>({id:item.id,kind:'alert',severity:item.severity,item});
-const isSummary=(c:QCard)=>c.kind==='summary';
+/** Cartões do fim da fila (resumo e "e mais k"): nunca passam à frente de um aviso. */
+const isSummary=(c:QCard)=>c.kind!=='alert';
 
 /** Põe um cartão na espera: o crítico vai depois dos críticos que já esperam e antes dos demais; os outros, no fim, mas antes do resumo. */
 function place(waiting:QCard[],c:QCard):QCard[]{
  const list=[...waiting];
- if(isSummary(c)){if(!list.some(isSummary))list.push(c);return list;}
+ if(isSummary(c)){if(!list.some(w=>w.id===c.id))list.push(c);return list;}
  const firstOther=list.findIndex(w=>w.severity!=='critico'||isSummary(w));
  const summary=list.findIndex(isSummary);
  const at=c.severity==='critico'?(firstOther<0?list.length:firstOther):(summary<0?list.length:summary);
@@ -26,9 +27,10 @@ function place(waiting:QCard[],c:QCard):QCard[]{
 
 /**
  * Avisos novos (deduplicados por id contra tudo o que já entrou) e lembretes (deduplicados só contra a fila de agora: um lembrete
- * já mostrado antes volta); `unreadRest` > 0 acrescenta o resumo no fim. O primeiro cartão com a fila vazia vira o da vez.
+ * já mostrado antes volta); `unreadRest` > 0 acrescenta o resumo no fim; `more` > 0 (avisos novos que o poll cortou) acrescenta "e mais k avisos no sino" no fim.
+ * O primeiro cartão com a fila vazia vira o da vez.
  */
-export function enqueue(q:Queue,news:AlertItem[],remind:AlertItem[],unreadRest=0):Queue{
+export function enqueue(q:Queue,news:AlertItem[],remind:AlertItem[],unreadRest=0,more=0):Queue{
  let cur=q.current,waiting=q.waiting,total=q.total,shown=q.shown;
  const seen=new Set(q.seen),inQueue=()=>new Set([cur?.id,...waiting.map(w=>w.id)]);
  if(!cur&&!waiting.length){total=0;shown=0;}
@@ -39,6 +41,7 @@ export function enqueue(q:Queue,news:AlertItem[],remind:AlertItem[],unreadRest=0
  for(const it of news){if(seen.has(it.id))continue;seen.add(it.id);add(card(it));}
  for(const it of remind){if(inQueue().has(it.id))continue;seen.add(it.id);add(card(it));}
  if(unreadRest>0&&!inQueue().has(SUMMARY_ID))add({id:SUMMARY_ID,kind:'summary',severity:'info',count:unreadRest});
+ if(more>0&&!inQueue().has(MORE_ID))add({id:MORE_ID,kind:'more',severity:'info',count:more});
  return {current:cur,waiting,shown,total,seen:[...seen]};
 }
 

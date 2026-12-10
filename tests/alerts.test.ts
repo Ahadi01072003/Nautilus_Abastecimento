@@ -85,7 +85,7 @@ test('leitura: escopo mudado esconde aviso de outra organização',async()=>{
  await db.run("UPDATE members SET org_scope='{org-a}' WHERE id=?",o.id);
  const f=await listAlerts(o);assert.equal(f.items.length,0);assert.equal(f.unread,0);
 });
-test('poll: cursor com sobreposição de 60 s, os 10 mais novos',async()=>{
+test('poll: cursor com sobreposição de 60 s, os 10 mais novos e o `more` do resto',async()=>{
  await clean();
  const t=(i:number)=>new Date(Date.now()+i*1000).toISOString();
  await emit('corretiva_aberta',{at:t(-100)});
@@ -95,10 +95,12 @@ test('poll: cursor com sobreposição de 60 s, os 10 mais novos',async()=>{
  const p1=await pollAlerts(mant,first.cursor);
  assert.deepEqual(p1.items.map(i=>i.title),Array.from({length:10},(_,i)=>'N'+(i+2)));
  assert.equal(p1.cursor,(await pollAlerts(mant,null)).cursor);assert.equal(p1.unread,13);
+ assert.equal(p1.more,2,'os 2 mais antigos ficaram fora do corte: a tela avisa "e mais 2"');
  await emit('corretiva_aberta',{at:t(13),title:'N12'});
  const p2=await pollAlerts(mant,p1.cursor);
  assert.ok(p2.items.length<=10);assert.equal(p2.items[p2.items.length-1].title,'N12');
  assert.ok(p2.items.some(i=>i.title==='N11'),'repete os itens dos últimos 60 s');
+ assert.equal(p2.more,undefined,'a sobreposição de 60 s não conta como aviso a mais');
  const p3=await pollAlerts(mant,p2.cursor);assert.equal(p3.items[p3.items.length-1].title,'N12');
  // Aviso mais antigo que o cursor, mas dentro dos 60 s (transação que confirmou tarde), ainda aparece.
  await emit('corretiva_aberta',{at:t(5),title:'tardio'});
