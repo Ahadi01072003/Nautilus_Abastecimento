@@ -64,9 +64,10 @@ O atraso não nasce de uma ação de alguém: é a passagem do tempo. É preciso
 ### 7.2 Equipamento bloqueado
 
 - **Quando:** ao abrir um impedimento manual (`condition/open`) e ao parar o equipamento por manutenção (`stopEquipment` em `lib/maintenance.ts`: corretiva com parada pela tela, corretiva aberta pelo checklist ou pela NC comum com parada, e preventiva com parada). A NC crítica (`kind='nc_critica'`) não emite este aviso.
-- **Texto:** título "EMP-03 bloqueado"; detalhe com o motivo e quem bloqueou, e, se houver, as etapas programadas afetadas: "Em manutenção corretiva: vazamento · por Ana · afeta OS 024321 (Içamento) e mais 1". As etapas afetadas vêm da mesma consulta da tela de Condição técnica (reservas ainda não liberadas que terminam no futuro).
+- **Texto:** título "EMP-03 bloqueado"; detalhe com as OS lançadas afetadas primeiro (para não serem cortadas), depois o motivo e quem bloqueou: "Afeta OS 024321 (Içamento) e mais 1 · Em manutenção corretiva: vazamento · por Ana". As etapas afetadas vêm da mesma consulta da tela de Condição técnica (reservas ainda não liberadas que terminam no futuro).
 - **Destino:** igual ao da NC crítica (Corretivas, Painel da operação ou Painel, o primeiro que a pessoa abre).
 - **Duplicidade:** chave `equipamento_bloqueado:<impedimento>`. O "Equipamento liberado" que já existe fecha o ciclo.
+- **Um pop-up por fato:** na corretiva com parada, quem também recebe "Corretiva aberta" (que já diz "equipamento parado", caso da Gestão) fica só com ela. Na preventiva com parada e no bloqueio manual, a Gestão recebe o bloqueado.
 
 ### 7.3 Etapa ou OS em atraso
 
