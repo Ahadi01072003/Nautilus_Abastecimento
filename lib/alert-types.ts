@@ -1,13 +1,13 @@
 // Notificações: catálogo dos 18 tipos (rótulo, módulo, gravidade), padrão por perfil e regra de quem recebe e para
 // onde o aviso leva. Sem dependências de servidor (usa só as regras puras de `access.ts`): usado nas telas e no servidor.
 import {AppError} from './domain';
-import {canPlan,canRecord,canSeeOrders,effectiveCaps,has,isManager,modules,type Member,type Profile} from './access';
+import {canCommercial,canPlan,canRecord,canSeeOrders,effectiveCaps,has,isManager,modules,type Member,type Profile} from './access';
 
 export type AlertType='nc_critica'|'corretiva_aberta'|'equipamento_bloqueado'|'equipamento_liberado'|'preventiva_atrasada'|'os_lancada'|'os_cancelada'|'os_impacto'|'os_atraso'|'os_impacto_apontado'|'abast_solicitacao'|'abast_agendado'|'estoque_minimo'|'doc_vencendo'|'doc_vencido'|'portal_cadastro'|'portal_pedido'|'portal_resposta';
 export type AlertSeverity='critico'|'atencao'|'info'|'ok';
 export type AlertModule='manutencao'|'os'|'abastecimento'|'comercial';
-/** Ids de que o link precisa e ids do item cuja situação define a causa do aviso (a checagem de causa aberta usa `occurrence`, `appointment` e `request`). */
-export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string;occurrence?:string;appointment?:string;request?:string;filtro?:'vencendo'|'vencido'};
+/** Ids de que o link precisa e ids do item cuja situação define a causa do aviso (a checagem de causa aberta usa `occurrence`, `appointment`, `request`, `signup` e `booking`). */
+export type AlertRefs={os?:string;registro?:string;equipment?:string;impediment?:string;occurrence?:string;appointment?:string;request?:string;signup?:string;booking?:string;filtro?:'vencendo'|'vencido'};
 export type AlertLink={view:string;os?:string;registro?:string;filtro?:string};
 
 /** `repeats`: o aviso volta de hora em hora até a causa ser resolvida, só para quem resolve (`canResolve`, desenho 7.9). */
@@ -45,8 +45,17 @@ export const DEFAULT_PROFILE_TYPES:Record<Profile,AlertType[]>={
  almoxarife:[]
 };
 
+/** Avisos do Comercial: quem tem o acesso `comercial` os recebe por padrão, seja qual for o perfil (padrão por acesso). */
+export const COMMERCIAL_TYPES:AlertType[]=['portal_cadastro','portal_pedido','portal_resposta'];
+
 const isType=(v:unknown):v is AlertType=>typeof v==='string'&&(ALERT_ORDER as string[]).includes(v);
 const inOrder=(list:unknown[])=>ALERT_ORDER.filter(t=>list.includes(t));
+
+/** Padrão de quem tem estes acessos: o do perfil mais os do Comercial quando há o acesso `comercial` (acessos gravados, sem o que o perfil já dá).
+ * Na ordem do catálogo e sem repetição. A Gestão não passa por aqui: os três vêm no padrão do perfil, e editá-lo vale (a lista personalizada da pessoa vence sempre). */
+export function defaultTypesFor(profileDefaults:string[],capabilities:string[]):AlertType[]{
+ return inOrder(capabilities.includes('comercial')?[...profileDefaults,...COMMERCIAL_TYPES]:profileDefaults);
+}
 
 /** Tela de destino: a primeira da lista que a pessoa pode abrir; `null` quando ela não pode receber o tipo. */
 export function targetFor(type:AlertType,a:Member,refs:AlertRefs):AlertLink|null{
@@ -64,21 +73,23 @@ export function targetFor(type:AlertType,a:Member,refs:AlertRefs):AlertLink|null
   case 'abast_agendado':if(!canRecord(a))return null;view=first('solicitacoes');break;
   case 'estoque_minimo':if(!isManager(a))return null;view=first('alertas');break;
   case 'doc_vencendo':case 'doc_vencido':if(!has(a,'manutencao'))return null;view=first('man-documentos');break;
-  // Destino e quem recebe os avisos do Comercial entram na Tarefa 5 (Entrega 1); até lá ninguém os recebe.
-  case 'portal_cadastro':case 'portal_pedido':case 'portal_resposta':return null;
+  case 'portal_cadastro':if(!canCommercial(a))return null;view=first('com-clientes');break;
+  case 'portal_pedido':case 'portal_resposta':if(!canCommercial(a))return null;view=first('com-pedidos');break;
  }
  if(!view)return null;
  const link:AlertLink={view};
  if(view==='man-corretivas'&&refs.registro)link.registro=refs.registro;
  if(view==='op-os'&&refs.os)link.os=refs.os;
  if(view==='man-documentos'&&refs.filtro)link.filtro=refs.filtro;
+ if(type==='portal_cadastro')link.filtro='cadastros';
  return link;
 }
 
 /** Quem resolve a causa (e por isso é lembrado). Tabela simples por tipo: o que não repete não tem quem resolva. A Gestão passa por `has`. */
 const RESOLVERS:Partial<Record<AlertType,(a:Member)=>boolean>>={
  nc_critica:a=>has(a,'manutencao'),corretiva_aberta:a=>has(a,'manutencao'),preventiva_atrasada:a=>has(a,'manutencao'),
- os_impacto:a=>has(a,'planejamento'),abast_solicitacao:canPlan,estoque_minimo:isManager
+ os_impacto:a=>has(a,'planejamento'),abast_solicitacao:canPlan,estoque_minimo:isManager,
+ portal_cadastro:canCommercial,portal_pedido:canCommercial,portal_resposta:canCommercial
 };
 export const canResolve=(type:AlertType,a:Member):boolean=>ALERT_TYPES[type].repeats&&!!RESOLVERS[type]?.(a);
 

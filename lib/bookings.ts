@@ -12,6 +12,7 @@ import {cancelOrderInTx} from './cancel';
 import {portalMailer} from './portal-mail';
 import {CLASS_RANK} from './commercial-pricing';
 import {servicePriceFor} from './commercial-prices';
+import {emitAlert,brShort} from './alerts';
 
 export type BookingStatus='em_validacao'|'proposta_enviada'|'aceita'|'confirmada'|'recusada'|'recusada_cliente'|'cancelada';
 export const BOOKING_STATUSES:BookingStatus[]=['em_validacao','proposta_enviada','aceita','confirmada','recusada','recusada_cliente','cancelada'];
@@ -70,8 +71,19 @@ export async function submitBooking(ex:Executor,s:PortalSession,input:{serviceId
   const id=crypto.randomUUID();
   await tx.run(`INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,client_class,notes,created_at)
    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,seq!.n,orgId,s.user.id,service.id,vesselId,starts.toISOString(),ends.toISOString(),hours,cents,hours*cents,clientClass,notes,nowIso());
+  await notifyCommercial(tx,'portal_pedido','portal_pedido:'+id,'Novo pedido do portal',id,async sp=>{
+   const o=await sp.first<{acronym:string;service:string}>('SELECT o.acronym,sv.name service FROM requester_orgs o,portal_services sv WHERE o.id=? AND sv.id=?',orgId,service.id);
+   return `${o?.acronym??'—'} · ${o?.service??''} · ${brShort(starts.toISOString())} a ${brShort(ends.toISOString())}`;
+  });
   return {id,osNumber:seq!.n};
  });
+}
+
+/** Aviso do Comercial no sino (nunca com preço). Montar o detalhe e gravar rodam num ponto de salvamento: se algo falhar, registra e segue, a ação não cai por causa do aviso. */
+async function notifyCommercial(tx:Executor,type:'portal_pedido'|'portal_resposta',dedupeKey:string,title:string,bookingId:string,detail:(sp:Executor)=>Promise<string>):Promise<void>{
+ try{
+  await tx.savepoint(async sp=>{await emitAlert(sp,{type,dedupeKey,title,detail:await detail(sp),refs:{booking:bookingId}});});
+ }catch(e){console.error('[alertas] aviso não gravado:',type,dedupeKey,e instanceof Error?e.message:e);}
 }
 
 /** Pedidos do cliente da sessão. Nunca traz o preço calculado nem a nota interna; o valor proposto só depois da proposta. */
@@ -91,13 +103,20 @@ export async function listMyBookings(ex:Executor,s:PortalSession):Promise<Row[]>
 
 export async function answerProposal(ex:Executor,s:PortalSession,input:{id:unknown;accept:boolean;proposalVersion:unknown;reason?:unknown}){
  const id=idOf(input.id),reason=input.accept?'':text(input.reason,500);
- if(!await ex.first('SELECT 1 FROM berth_bookings WHERE id=? AND org_id=?',id,s.user.org_id))throw new AppError(NOT_FOUND,404);
- const pv=input.proposalVersion;
- if(typeof pv!=='number'||!Number.isInteger(pv))throw new AppError(PROPOSAL_CHANGED,409);
- const changed=await ex.run(`UPDATE berth_bookings SET status=?,client_reason=?,answered_at=?,version=version+1
-  WHERE id=? AND org_id=? AND status='proposta_enviada' AND proposal_version=?`,input.accept?'aceita':'recusada_cliente',reason,nowIso(),id,s.user.org_id,pv);
- if(changed!==1)throw new AppError(PROPOSAL_CHANGED,409);
- return {ok:true};
+ // Numa transação: a resposta e o aviso ao Comercial saem juntos (o aviso nunca a derruba).
+ return atomic(ex,async tx=>{
+  if(!await tx.first('SELECT 1 FROM berth_bookings WHERE id=? AND org_id=?',id,s.user.org_id))throw new AppError(NOT_FOUND,404);
+  const pv=input.proposalVersion;
+  if(typeof pv!=='number'||!Number.isInteger(pv))throw new AppError(PROPOSAL_CHANGED,409);
+  const changed=await tx.run(`UPDATE berth_bookings SET status=?,client_reason=?,answered_at=?,version=version+1
+   WHERE id=? AND org_id=? AND status='proposta_enviada' AND proposal_version=?`,input.accept?'aceita':'recusada_cliente',reason,nowIso(),id,s.user.org_id,pv);
+  if(changed!==1)throw new AppError(PROPOSAL_CHANGED,409);
+  await notifyCommercial(tx,'portal_resposta',`portal_resposta:${id}:${pv}`,input.accept?'Proposta aceita pelo cliente':'Proposta recusada pelo cliente',id,async sp=>{
+   const o=await sp.first<{acronym:string;os_number:number}>('SELECT o.acronym,k.os_number FROM berth_bookings k JOIN requester_orgs o ON o.id=k.org_id WHERE k.id=?',id);
+   return `${o?.acronym??'—'} · pedido ${o?.os_number??''}`;
+  });
+  return {ok:true};
+ });
 }
 
 // ---------------------------------------------------------------- Comercial

@@ -12,6 +12,7 @@ import {normalizeEmail} from './portal-rules';
 import {linkBase,linkOf,newOrgFields,insertClientOrg} from './portal';
 import {TERMS_VERSION} from './portal-terms';
 import {audit} from './registry';
+import {emitAlert} from './alerts';
 import type {Member} from './permissions';
 
 const SUCCESS='Cadastro enviado. O Comercial da Nautilus vai analisar. Quando for aprovado, você receberá um link para criar a sua senha.';
@@ -62,9 +63,11 @@ export async function submitSignup(ex:Database,input:Row):Promise<{ok:true;messa
     const root=await tx.first<{id:string}>('SELECT o.id FROM org_cnpjs k JOIN requester_orgs o ON o.id=k.org_id WHERE substr(k.cnpj,1,8)=? ORDER BY o.created_at,o.id LIMIT 1',cnpjRoot(cnpj));
     target=root?.id??null;
    }
-   const t=nowIso();
+   const t=nowIso(),id=randomUUID();
    await tx.run(`INSERT INTO portal_signups(id,kind,cnpj,legal_name,trade_name,company_phone,city,uf,person_name,email,person_phone,job_title,terms_version,terms_accepted_at,target_org_id,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),kind,cnpj,f.legalName,f.tradeName,f.companyPhone,f.city,uf,f.personName,f.email,f.personPhone,f.jobTitle,TERMS_VERSION,t,target,t);
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,kind,cnpj,f.legalName,f.tradeName,f.companyPhone,f.city,uf,f.personName,f.email,f.personPhone,f.jobTitle,TERMS_VERSION,t,target,t);
+   // Aviso do sino na mesma transação; falha do aviso não derruba o cadastro (ponto de salvamento do `emitAlert`).
+   await emitAlert(tx,{type:'portal_cadastro',dedupeKey:'portal_cadastro:'+id,title:'Cadastro do portal em análise',detail:`${f.legalName} · ${f.personName}`,refs:{signup:id},at:t});
   });
  }catch(e){
   if(isUnique(e))throw new AppError(GENERIC);

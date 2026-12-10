@@ -4,7 +4,7 @@ import {AppError} from './domain';
 import {osNumber} from './os-number';
 import {db,type Executor,type Row} from './db';
 import {loadAccess,effectiveCaps,isManager,type Member} from './permissions';
-import {ALERT_TYPES,ALERT_ORDER,targetFor,canResolve,effectiveTypes,type AlertType,type AlertSeverity,type AlertModule,type AlertRefs,type AlertLink} from './alert-types';
+import {ALERT_TYPES,ALERT_ORDER,targetFor,canResolve,effectiveTypes,defaultTypesFor,type AlertType,type AlertSeverity,type AlertModule,type AlertRefs,type AlertLink} from './alert-types';
 
 export type AlertInput={type:AlertType;dedupeKey:string;title:string;detail?:string;refs?:AlertRefs;orgId?:string|null;actorId?:string|null;at?:string;
  /** Quem também receberia este outro tipo (mesmos tipos efetivos, escopo e destino) fica só com ele: um pop-up por fato. */
@@ -51,7 +51,7 @@ async function insertAlert(tx:Executor,input:AlertInput):Promise<string|null>{
  if(!row)return null;
  const members=await tx.all<Row>('SELECT id,profile,capabilities,org_scope,alert_types FROM members WHERE active=1');
  const defaults=new Map((await tx.all<{profile:string;types:string[]}>('SELECT profile,types FROM alert_profile_defaults')).map(d=>[d.profile,d.types]));
- const getsType=(m:Row,type:AlertType)=>effectiveTypes(m.alert_types,defaults.get(m.profile)||[]).includes(type)
+ const getsType=(m:Row,type:AlertType)=>effectiveTypes(m.alert_types,defaultTypesFor(defaults.get(m.profile)||[],m.capabilities||[])).includes(type)
   &&inScope(input.orgId??null,m as {profile:string;org_scope:string[]|null})
   &&targetFor(type,asMember(m),refs)!==null;
  const gets=(m:Row)=>getsType(m,input.type);
@@ -114,8 +114,8 @@ const access=async(member:Member,me?:Access)=>me??await alertAccess(member);
  * e ainda com o tipo marcado (lista da pessoa ou padrão do perfil) e `canResolve`. Sem a guarda de 90 dias: aviso com causa aberta continua lembrando. */
 export async function reminderCandidates(member:Member,now:Date,loaded?:Access){
  const me=await access(member,loaded);
- const mine=await db().first<{alert_types:string[]|null;types:string[]|null}>('SELECT m.alert_types,d.types FROM members m LEFT JOIN alert_profile_defaults d ON d.profile=m.profile WHERE m.id=?',me.id);
- const marked=new Set(effectiveTypes(mine?.alert_types,mine?.types||[]));
+ const mine=await db().first<{alert_types:string[]|null;types:string[]|null;capabilities:string[]|null}>('SELECT m.alert_types,m.capabilities,d.types FROM members m LEFT JOIN alert_profile_defaults d ON d.profile=m.profile WHERE m.id=?',me.id);
+ const marked=new Set(effectiveTypes(mine?.alert_types,defaultTypesFor(mine?.types||[],mine?.capabilities||[])));
  const types=openTypes(me).filter(t=>marked.has(t)&&REPEATING.includes(t)&&canResolve(t,me));
  const q=readable(me,types,true);// o recibo oculto do autor também volta como lembrete (e então deixa de ser oculto)
  const rows=await db().all<Row>(`SELECT a.id,a.type,a.org_id,r.created_at,r.read_at,r.shown_at,r.hidden ${FROM}${q.sql} AND a.resolved_at IS NULL AND (r.shown_at IS NULL OR r.shown_at<=?)`,

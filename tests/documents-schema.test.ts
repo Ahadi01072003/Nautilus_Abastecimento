@@ -75,10 +75,8 @@ test('migração 0042: avisos de documento nos padrões e nas listas personaliza
   const db=t.database;
   for(const profile of ['manager','maintainer']){
    const r=await db.first('SELECT types FROM alert_profile_defaults WHERE profile=?',profile);
-   // Gestão ganha depois os avisos do Comercial (0044): os de documento seguem juntos, nesta ordem.
-   const i=r?.types.indexOf('doc_vencendo');
-   assert.ok(i>=0,profile);
-   assert.deepEqual(r?.types.slice(i,i+2),['doc_vencendo','doc_vencido'],profile);
+   // A 0044 acrescenta ao fim da Gestão os três do Comercial; sem eles, os de documento seguem sendo os dois últimos.
+   assert.deepEqual(r?.types.filter((x:string)=>!x.startsWith('portal_')).slice(-2),['doc_vencendo','doc_vencido'],profile);
   }
   for(const profile of ['planner','operator','fueler','almoxarife']){
    const r=await db.first('SELECT types FROM alert_profile_defaults WHERE profile=?',profile);

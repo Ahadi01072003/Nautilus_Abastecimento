@@ -6,7 +6,7 @@ import {toast} from 'sonner';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
 import {Choice,Badge,Toggle,load,post} from './kit';
-import {ALERT_TYPES,ALERT_ORDER,MODULE_LABEL,visibleTypes,withType,effectiveTypes,sameTypes,type AlertType,type AlertModule} from '@/lib/alert-types';
+import {ALERT_TYPES,ALERT_ORDER,MODULE_LABEL,visibleTypes,withType,effectiveTypes,defaultTypesFor,sameTypes,type AlertType,type AlertModule} from '@/lib/alert-types';
 import type {Profile} from '@/lib/access';
 import './alert-settings.css';
 
@@ -22,7 +22,8 @@ function Switches({shown,marked,onToggle}:{shown:AlertType[],marked:Set<AlertTyp
 /** Seção do diálogo do usuário. `value` nulo = segue o padrão do perfil; a lista só mostra o que o perfil e os acessos do formulário permitem. */
 export function AlertTypesField({profile,capabilities,orgScope,value,defaults,onChange}:{profile:string,capabilities:string[],orgScope:string[],value:AlertType[]|null,defaults:AlertDefaults,onChange:(v:AlertType[]|null)=>void}){
  const custom=value!==null;
- const effective=useMemo(()=>effectiveTypes(value,defaults[profile]||[]),[value,defaults,profile]);
+ // Padrão por acesso: quem tem o acesso comercial já vem com os três avisos do Comercial marcados (a lista personalizada vence).
+ const effective=useMemo(()=>effectiveTypes(value,defaultTypesFor(defaults[profile]||[],capabilities)),[value,defaults,profile,capabilities]);
  const shown=useMemo(()=>visibleTypes(profile,capabilities,orgScope),[profile,capabilities,orgScope]);
  const marked=new Set(effective),hidden=ALERT_ORDER.length-shown.length;
  // Mudar uma chave a partir do padrão grava a lista efetiva com a mudança (os tipos escondidos acompanham a lista).

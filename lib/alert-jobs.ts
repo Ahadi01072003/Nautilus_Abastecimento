@@ -133,7 +133,10 @@ const CAUSES:Partial<Record<AlertType,{ref:keyof AlertRefs;sql:string}>>={
  corretiva_aberta:{ref:'registro',sql:"SELECT m.id FROM maintenance_records m JOIN equipment e ON e.id=m.equipment_id AND e.active=1 WHERE m.id=ANY(?::text[]) AND m.status='em_andamento'"},
  os_impacto:{ref:'occurrence',sql:"SELECT id FROM occurrences WHERE id=ANY(?::text[]) AND pauses_os=1 AND status='aberto'"},
  abast_solicitacao:{ref:'appointment',sql:"SELECT a.id FROM appointments a JOIN equipment e ON e.id=a.equipment_id AND e.active=1 WHERE a.id=ANY(?::text[]) AND a.status='requested'"},
- estoque_minimo:{ref:'request',sql:"SELECT r.id FROM requests r JOIN fuels f ON f.id=r.fuel_id AND f.active=1 WHERE r.id=ANY(?::text[]) AND r.status IN ('open','purchasing','partial')"}
+ estoque_minimo:{ref:'request',sql:"SELECT r.id FROM requests r JOIN fuels f ON f.id=r.fuel_id AND f.active=1 WHERE r.id=ANY(?::text[]) AND r.status IN ('open','purchasing','partial')"},
+ portal_cadastro:{ref:'signup',sql:"SELECT id FROM portal_signups WHERE id=ANY(?::text[]) AND status='em_analise'"},
+ portal_pedido:{ref:'booking',sql:"SELECT id FROM berth_bookings WHERE id=ANY(?::text[]) AND status='em_validacao'"},
+ portal_resposta:{ref:'booking',sql:"SELECT id FROM berth_bookings WHERE id=ANY(?::text[]) AND status='aceita'"}
 };
 
 /** Os ids dos avisos cuja causa continua aberta: uma consulta por tipo (`id IN`). A preventiva atrasada fica aberta enquanto alguma das do aviso

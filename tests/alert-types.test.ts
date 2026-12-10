@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {freshDatabase} from './helpers';
-import {ALERT_ORDER,ALERT_TYPES,DEFAULT_PROFILE_TYPES,MODULE_LABEL,cleanTypes,effectiveTypes,sameTypes,targetFor,visibleTypes,withType} from '../lib/alert-types';
+import {ALERT_ORDER,ALERT_TYPES,COMMERCIAL_TYPES,DEFAULT_PROFILE_TYPES,MODULE_LABEL,canResolve,cleanTypes,defaultTypesFor,effectiveTypes,sameTypes,targetFor,visibleTypes,withType} from '../lib/alert-types';
 import type {Member} from '../lib/permissions';
 
 const who=(profile:Member['profile'],capabilities:string[]=[]):Member=>({id:'1',name:'x',profile,capabilities});
@@ -100,8 +100,8 @@ test('visibleTypes: só o que o perfil e os acessos do formulário permitem rece
  assert.ok(!visibleTypes('planner',[],[]).includes('abast_solicitacao'));
  assert.ok(visibleTypes('planner',['abastecimento'],[]).includes('abast_solicitacao'));
  assert.ok(visibleTypes('operator',['manutencao'],[]).includes('corretiva_aberta'));
- // Os 3 avisos do Comercial ainda não têm destino (`targetFor` devolve null até a Tarefa 5 da Entrega 1): ficam fora da lista do formulário.
- assert.equal(visibleTypes('manager',[],[]).length,ALERT_ORDER.length-3);
+ // A Gestão abre todos os tipos, inclusive os três do Comercial.
+ assert.equal(visibleTypes('manager',[],[]).length,ALERT_ORDER.length);
 });
 
 test('withType: liga ou desliga um tipo mantendo a ordem do catálogo e sem repetir',()=>{
@@ -117,4 +117,39 @@ test('sameTypes: compara as listas como conjunto, na ordem do catálogo',()=>{
  assert.equal(sameTypes(['nc_critica'],['nc_critica','os_lancada']),false);
  assert.equal(sameTypes([],[]),true);
  assert.equal(sameTypes(['nc_critica'],['os_lancada']),false);
+});
+
+test('targetFor: avisos do Comercial levam a Cadastros ou a Pedidos, só a quem tem o acesso comercial',()=>{
+ for(const who_ of [who('manager'),who('operator',['comercial']),who('planner',['planejamento','comercial'])]){
+  assert.deepEqual(targetFor('portal_cadastro',who_,{}),{view:'com-clientes',filtro:'cadastros'},who_.profile);
+  assert.deepEqual(targetFor('portal_pedido',who_,{}),{view:'com-pedidos'},who_.profile);
+  assert.deepEqual(targetFor('portal_resposta',who_,{}),{view:'com-pedidos'},who_.profile);
+ }
+ for(const p of ['operator','planner','maintainer','fueler','almoxarife'] as const)
+  for(const t of ['portal_cadastro','portal_pedido','portal_resposta'] as const)assert.equal(targetFor(t,who(p,p==='planner'?['planejamento']:[]),{}),null,p+' '+t);
+ for(const t of COMMERCIAL_TYPES)assert.ok(canResolve(t,who('operator',['comercial']))&&!canResolve(t,who('operator')),t);
+});
+
+test('defaultTypesFor: padrão do perfil mais os do Comercial para quem tem o acesso, na ordem do catálogo',()=>{
+ assert.deepEqual(COMMERCIAL_TYPES,['portal_cadastro','portal_pedido','portal_resposta']);
+ assert.deepEqual(defaultTypesFor(DEFAULT_PROFILE_TYPES.operator,[]),DEFAULT_PROFILE_TYPES.operator);
+ assert.deepEqual(defaultTypesFor(DEFAULT_PROFILE_TYPES.operator,['planejamento']),DEFAULT_PROFILE_TYPES.operator);
+ assert.deepEqual(defaultTypesFor(DEFAULT_PROFILE_TYPES.operator,['comercial']),[...DEFAULT_PROFILE_TYPES.operator,...COMMERCIAL_TYPES]);
+ assert.deepEqual(defaultTypesFor(['portal_pedido','nc_critica'],['comercial']),['nc_critica','portal_cadastro','portal_pedido','portal_resposta'],'sem repetir e na ordem do catálogo');
+ assert.deepEqual(defaultTypesFor([],['comercial']),COMMERCIAL_TYPES);
+});
+
+test('formulário: o padrão por acesso nunca marca o que a pessoa não veria, e a Gestão vê tudo o que marca',()=>{
+ // O padrão da Gestão (16) é um subconjunto do que ela abre (18): a lista só difere do padrão quando o usuário mexe.
+ const padrao=effectiveTypes(null,defaultTypesFor(DEFAULT_PROFILE_TYPES.manager,[]));
+ const vis=visibleTypes('manager',[],[]);
+ assert.ok(padrao.every(t=>vis.includes(t)));
+ assert.ok(!sameTypes(padrao,vis),'os dois que a Gestão não recebe por padrão continuam desmarcados');
+ assert.deepEqual(vis.filter(t=>!padrao.includes(t)),['os_lancada','abast_agendado']);
+ assert.ok(sameTypes(withType(withType(padrao,'os_lancada',true),'os_lancada',false),padrao),'ligar e desligar volta ao padrão');
+ // Planejador com Comercial vê os três e eles já vêm marcados no padrão por acesso; sem o acesso, nem aparecem.
+ const planner=visibleTypes('planner',['planejamento','comercial'],[]);
+ const marcados=effectiveTypes(null,defaultTypesFor(DEFAULT_PROFILE_TYPES.planner,['planejamento','comercial']));
+ for(const t of COMMERCIAL_TYPES){assert.ok(planner.includes(t),t);assert.ok(marcados.includes(t),t);}
+ assert.ok(!visibleTypes('planner',['planejamento'],[]).includes('portal_pedido'));
 });
