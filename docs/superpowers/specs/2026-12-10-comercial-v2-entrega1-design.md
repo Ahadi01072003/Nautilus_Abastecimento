@@ -1,6 +1,7 @@
 # Comercial v2 · Entrega 1: cadastro próprio do cliente, classes e tabelas de preço
 
-Status: rascunho para aprovação (10/12/2026). Ambiente: teste (ramo `teste`, schema `nautilus_teste`).
+Status: para aprovação do usuário (10/12/2026). Passou pela revisão do construtor; os achados estão incorporados e
+marcados como "decisão da revisão". Ambiente: teste (ramo `teste`, schema `nautilus_teste`).
 Base: desenho geral `2026-12-08-portal-comercial-v2-design.md` (Parte A, já aprovada pelo usuário em 08/12) e o portal
 enxuto publicado no teste. Este documento detalha só a Entrega 1 e registra o que mudou desde 08/12.
 
@@ -65,11 +66,19 @@ quatro entregas, cada uma publicada no teste e validada antes da próxima:
   2. Duas tabelas: a Manutenção mantém o valor do lucro cessante e o Comercial tem os seus três. Descartada: dois preços
      para a mesma hora.
   3. Uma tabela editada pelas duas áreas. Descartada: o preço de venda passaria a ser mudado por quem não vende.
-- **Pessoa em análise (decisão do construtor, para o usuário conferir):** o desenho geral dizia "entra e só vê a
-  mensagem". Aqui a pessoa em análise **não abre sessão**: na tela de entrar, com a senha certa, ela vê a situação
-  ("em análise" ou "não aprovado + motivo"). O efeito para ela é o mesmo, e nenhuma rota do portal precisa aprender a
-  lidar com usuário sem empresa aprovada. Os dados do cadastro ficam numa tabela própria até a aprovação; só então viram
-  usuário do portal.
+- **Senha (decidida pelo usuário em 10/12, depois da revisão).** Dois caminhos:
+  1. **Senha só depois da aprovação (escolhida).** O cadastro não pede senha. Aprovado, o sistema gera o link de
+     definição de senha (o mesmo convite de hoje, 7 dias, uso único): vai por e-mail quando o e-mail está ligado
+     (produção) e, no teste, o Comercial copia e entrega. Quem define a senha prova que o e-mail é dele.
+  2. Senha no próprio cadastro (como dizia o desenho geral). Descartada: alguém poderia se cadastrar com o e-mail de
+     outra pessoa e, se aprovado, entrar com a própria senha; e o cadastro pendente teria uma senha sem bloqueio por
+     tentativas.
+  Os dados do cadastro ficam numa tabela própria até a aprovação; só então viram usuário do portal. Quem está em
+  análise não tem senha e não entra; o portal não mostra a situação do cadastro.
+- **CNPJ (decidido pelo usuário em 10/12, depois da revisão).** Dois caminhos:
+  1. **Mesma empresa, vários CNPJs (escolhida).** Uma empresa guarda quantos CNPJs tiver (matriz e filiais), com a
+     mesma classe e os mesmos preços. Os 8 primeiros dígitos (raiz) identificam o grupo.
+  2. Cada CNPJ é uma empresa. Descartada: duplicaria um cliente como a Equinor em várias empresas com preços diferentes.
 
 ## 7. Desenho
 
@@ -79,27 +88,29 @@ quatro entregas, cada uma publicada no teste e validada antes da próxima:
 - Formulário:
   - **Empresa:** CNPJ (validado pelos dígitos verificadores, guardado só com os 14 números), razão social, nome fantasia
     (opcional), telefone, cidade, UF.
-  - **Você:** nome, cargo, telefone, e-mail (será o login), senha e confirmação (mesma regra de senha do portal),
-    caixa "Li e aceito os termos de uso" com link para `/portal/termos`.
-- Ao enviar, o servidor procura o CNPJ nas empresas (coluna nova `cnpj` em `requester_orgs`):
-  - **CNPJ de empresa com portal ativo:** vira **pedido de acesso** àquela empresa.
-  - **CNPJ de empresa sem portal, ou CNPJ desconhecido:** vira **empresa nova em análise**. Na aprovação, a empresa já
-    cadastrada com aquele CNPJ aparece selecionada para vincular.
+  - **Você:** nome, cargo, telefone, e-mail (será o login) e a caixa "Li e aceito os termos de uso" com link para
+    `/portal/termos`. Sem senha (ver 6).
+- Ao enviar, o servidor procura o CNPJ nos CNPJs das empresas (tabela nova, vários por empresa):
+  - **CNPJ exato de empresa com portal ativo:** vira **pedido de acesso** àquela empresa.
+  - **CNPJ exato de empresa sem portal:** vira **empresa nova em análise**, com essa empresa já selecionada para
+    vincular na aprovação.
+  - **CNPJ novo com a mesma raiz de uma empresa cadastrada (filial):** vira **empresa nova em análise**, com a empresa do
+    grupo já selecionada para vincular ("Mesmo grupo pela raiz do CNPJ"). Vincular acrescenta o CNPJ a ela.
+  - **CNPJ desconhecido:** **empresa nova em análise**.
   - Para quem se cadastra, os dois casos têm a mesma resposta e a mesma tela. Nunca aparece o nome da empresa
     encontrada nem os usuários dela.
-- Resposta depois de enviar: "Cadastro enviado. O Comercial da Nautilus vai analisar. Você poderá entrar com este e-mail
-  e senha quando ele for aprovado."
+- Resposta depois de enviar: "Cadastro enviado. O Comercial da Nautilus vai analisar. Quando for aprovado, você
+  receberá um link para criar a sua senha."
 - Recusas genéricas, sem revelar o motivo real: e-mail que já tem conta, cadastro em análise ou recusado com o mesmo
   e-mail, CNPJ igual a um cadastro em análise do mesmo e-mail. Mensagem: "Não foi possível concluir o cadastro com estes
-  dados." Erros de preenchimento (CNPJ inválido, senha fraca, campo vazio) continuam com mensagem clara.
+  dados." Erros de preenchimento (CNPJ inválido, campo vazio) continuam com mensagem clara.
 - Limite: no máximo 3 cadastros por minuto por endereço de rede (mecanismo `rateLimit` existente, ação nova
   `portal_signup`), no máximo 10 cadastros em análise com o mesmo CNPJ e um **teto geral de 100 cadastros em análise**
   (acima dele: "Cadastro temporariamente indisponível. Tente mais tarde."). Decisão da revisão: o limite por endereço
   sozinho não segura quem varia o CNPJ.
-- Tela de entrar, com a senha certa de um cadastro não aprovado:
-  - em análise: "Seu cadastro está em análise pelo Comercial. Você poderá pedir assim que ele for aprovado.";
-  - recusado: "Cadastro não aprovado. Motivo: …".
-  - Senha errada recebe a mesma mensagem de sempre ("E-mail ou senha inválidos.").
+- A tela de entrar não muda: quem ainda não definiu senha recebe a mensagem de sempre ("E-mail ou senha inválidos.").
+- Recusa: com o e-mail ligado (produção), a pessoa recebe "Cadastro não aprovado" com o motivo. No teste, sem e-mail, o
+  motivo fica só no Comercial.
 - O convite feito pelo Comercial (fluxo atual) continua. Criar usuário com um e-mail que está num cadastro em análise
   é recusado com "Este e-mail tem um cadastro em análise. Analise-o na aba Cadastros."
 - **Termos de uso:** página `/portal/termos` com um texto provisório (uso do portal, responsabilidade pelas informações,
@@ -113,20 +124,21 @@ quatro entregas, cada uma publicada no teste e validada antes da próxima:
   pessoa (nome, cargo, e-mail, telefone). Mais antigos primeiro.
 - **Analisar empresa nova** (diálogo):
   - dados enviados (empresa e pessoa);
-  - "Empresas parecidas já cadastradas": mesmo CNPJ (se houver, já selecionada) e nomes parecidos com a razão social ou
+  - "Empresas parecidas já cadastradas": mesmo CNPJ ou mesma raiz (se houver, já selecionada) e nomes parecidos com a razão social ou
     o nome fantasia;
   - escolha **Criar empresa nova** (nome no sistema, pré-preenchido com o nome fantasia ou a razão social, sigla e cor,
-    porque o cadastro de solicitantes exige) ou **Vincular a uma existente** (grava o CNPJ nela; recusado se ela já tem
-    outro CNPJ);
+    porque o cadastro de solicitantes exige) ou **Vincular a uma existente** (acrescenta o CNPJ a ela; recusado se o
+    CNPJ já for de outra empresa);
   - **Classe** obrigatória: Spot, Recorrente ou Fixo;
-  - botões Aprovar e Recusar (motivo obrigatório, que o cliente verá).
+  - botões Aprovar e Recusar (motivo obrigatório, que vai ao cliente por e-mail quando o e-mail está ligado).
   - Aprovar cria ou vincula a empresa (categoria Cliente), abre o portal dela se ainda não tiver (com a classe
-    escolhida; se já tinha portal, a classe dela não muda), cria o usuário com a senha que a pessoa escolheu e grava
-    tudo na auditoria.
+    escolhida; se já tinha portal, a classe dela não muda), cria o usuário sem senha, gera o link de definição de senha
+    e grava tudo na auditoria. O link segue o padrão de hoje: aparece na tela para o Comercial copiar e entregar
+    ("link para entrega manual") e, com o e-mail ligado, vai também por e-mail.
 - **Analisar pedido de acesso:** mostra a pessoa, a empresa (com a classe atual) e os usuários ativos dela com o
   domínio do e-mail. Se o domínio do e-mail novo for diferente do de todos os usuários atuais, aparece o aviso
   "E-mail de domínio diferente dos usuários desta empresa: confirme com o cliente antes de aprovar." Aprovar cria o
-  usuário naquela empresa; Recusar pede motivo. Decisão da revisão: quem aprova acesso a uma empresa existente libera os
+  usuário naquela empresa e gera o link de senha, como acima; Recusar pede motivo. Decisão da revisão: quem aprova acesso a uma empresa existente libera os
   pedidos e propostas dela, então o diálogo precisa dar ao Comercial o que conferir.
 - **Recusados:** lista com o motivo e o botão "Reabrir análise" (volta para em análise; serve para engano do Comercial).
 - Tudo auditado: quem aprovou ou recusou, quando, classe escolhida, empresa criada ou vinculada.
@@ -135,7 +147,7 @@ quatro entregas, cada uma publicada no teste e validada antes da próxima:
 
 - `spot`, `recorrente`, `fixo`. Toda empresa com portal tem uma classe.
 - As empresas que já têm portal começam como **Spot** (no teste, só a Equinor). O Comercial ajusta.
-- Na ficha do cliente: selo da classe, botão "Trocar classe" (motivo opcional) e o histórico (quem, quando, de → para).
+- Na ficha do cliente: os CNPJs da empresa, selo da classe, botão "Trocar classe" (motivo opcional) e o histórico (quem, quando, de → para).
 - A troca vale para pedidos novos e para propostas revisadas. Proposta já enviada mantém o valor enviado.
 - O pedido guarda a classe do momento do envio (para ordenar e para o Comercial saber com que tabela foi calculado).
   Os pedidos que já existem recebem a classe atual da empresa (Spot) na migração.
@@ -216,7 +228,6 @@ Portal, cadastro (no celular vira uma coluna):
 │ VOCÊ                                                   │
 │  Nome [          ]  Cargo [          ]                 │
 │  Telefone [        ]  E-mail (login) [            ]    │
-│  Senha [        ]  Repita a senha [        ]           │
 │  [ ] Li e aceito os termos de uso                      │
 │  [ Enviar cadastro ]           Já tem acesso? Entrar   │
 └────────────────────────────────────────────────────────┘
@@ -233,6 +244,7 @@ Comercial › Clientes do portal › Cadastros em análise, e o diálogo de empr
 │ Navemar Offshore Ltda (Navemar) · 12.345.678/0001-90   │
 │ Macaé/RJ · (22) 0000-0000 · Ana Souza, Compradora      │
 │ Empresas parecidas: Navemar (sem CNPJ)                 │
+│   ou "Mesmo grupo pela raiz do CNPJ: …" quando houver  │
 │ (•) Criar nova: Nome [Navemar] Sigla [NVM] Cor [■]     │
 │ ( ) Vincular a: [Navemar ▾]                            │
 │ Classe *  [ Spot ] [ Recorrente ] [ Fixo ]             │
@@ -249,7 +261,7 @@ Empilhadeira       Empilhadeira        11       180,00    160,00      140,00  [E
 ⓘ O Spot é também a base do lucro cessante da Manutenção.
 ```
 
-Ficha do cliente: cabeçalho com nome, CNPJ e selo da classe ("Fixo" + Trocar classe); seções Usuários e Embarcações
+Ficha do cliente: cabeçalho com nome, CNPJs e selo da classe ("Fixo" + Trocar classe); seções Usuários e Embarcações
 (como hoje), **Preços especiais** (item, tabela da classe, especial, editar, remover, "+ Preço especial") e **Histórico
 de classe**.
 
@@ -265,10 +277,11 @@ virando cartões no celular, no padrão do Comercial.
 
 ## 8. Dados (migração 0044, só estrutura e valores iniciais)
 
-- `requester_orgs.cnpj`: 14 dígitos, opcional, único quando preenchido.
+- CNPJs das empresas (tabela nova): empresa, CNPJ de 14 dígitos (único no sistema), quando e por quem foi gravado.
+  Uma empresa pode ter vários; nenhum é obrigatório.
 - `portal_clients.client_class`: `spot` | `recorrente` | `fixo`, obrigatório (existentes = `spot`).
 - Histórico de classe: empresa, de, para, motivo, quando, quem.
-- Cadastros do portal (tabela nova): tipo (empresa nova ou acesso), dados da empresa e da pessoa, hash da senha, versão
+- Cadastros do portal (tabela nova): tipo (empresa nova ou acesso), dados da empresa e da pessoa (sem senha), versão
   e data do aceite dos termos, empresa alvo (acesso), situação (em análise, aprovado, recusado), motivo, quem decidiu e
   quando, empresa e usuário resultantes.
 - `portal_services`: valores Recorrente e Fixo (o atual vira o Spot), obrigatórios depois do preenchimento inicial.
@@ -284,10 +297,11 @@ virando cartões no celular, no padrão do Comercial.
 
 - Cadastro: CNPJ válido e inválido; empresa nova; pedido de acesso; mesma resposta para CNPJ conhecido e desconhecido;
   e-mail repetido com a mensagem genérica; limite por endereço; aceite dos termos gravado.
-- Entrar: em análise e recusado só com a senha certa; senha errada com a mensagem de sempre; nenhuma rota do portal
-  responde para quem não foi aprovado.
-- Aprovação: criar nova, vincular à existente (grava o CNPJ; recusa CNPJ diferente), pedido de acesso, recusa com
-  motivo, reabrir, auditoria, sem acesso `comercial` recusado.
+- Quem está em análise não entra (sem senha); o link de senha só existe depois da aprovação e define a senha uma vez.
+- CNPJ: exato com portal vira acesso; exato sem portal e mesma raiz viram empresa nova com sugestão de vínculo;
+  vincular acrescenta o CNPJ; CNPJ de outra empresa é recusado.
+- Aprovação: criar nova, vincular à existente, pedido de acesso, link de senha gerado, recusa com motivo, reabrir,
+  auditoria, sem acesso `comercial` recusado.
 - Classes: troca com histórico; proposta enviada não muda; pedido novo usa a classe nova.
 - Preços: classe, especial, congelado no envio; valores iniciais da migração (arredondamento); tipo com três ou nenhum.
 - Manutenção e Cadastros não alteram mais o valor/hora; lucro cessante usa o Spot.
@@ -305,12 +319,13 @@ virando cartões no celular, no padrão do Comercial.
 
 - O CNPJ só é conferido pelos dígitos; uma empresa pode digitar o CNPJ de outra. A aprovação humana é a barreira.
 - O limite por minuto não impede um cadastro lento e insistente; o limite por CNPJ e a aba de recusados ajudam.
-- Sem e-mail no teste, a pessoa só sabe da aprovação tentando entrar.
+- Sem e-mail no teste, a pessoa só sabe da aprovação ou da recusa pelo Comercial (que entrega o link de senha).
 - Mudar o Spot de um tipo muda a estimativa das corretivas em andamento (como já acontecia com o valor/hora).
 
 ## 12. Decisões do construtor para o usuário conferir
 
-1. Pessoa em análise não abre o portal: a tela de entrar mostra a situação depois da senha certa (6, 7.1).
+1. Aviso de domínio de e-mail diferente no pedido de acesso a empresa existente, e teto geral de 100 cadastros em
+   análise (7.1, 7.2; decisões da revisão).
 2. Na aprovação de empresa nova, o Comercial define o nome no sistema, a sigla e a cor (7.2).
 3. Recusado pode ter a análise reaberta pelo Comercial (7.2).
 4. Clientes que já têm portal começam como Spot (7.3).
