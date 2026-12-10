@@ -1,12 +1,12 @@
 // Rotinas diárias das notificações. Fica no topo do grafo de imports (importa alerts e maintenance; só as rotas importam este arquivo).
 import {db,type Executor,type Row} from './db';
 import {dayOf} from './days';
-import {emitAlert,reminderCandidates,build,REPEATING,type AlertItem} from './alerts';
+import {emitAlert,reminderCandidates,build,REPEATING,KEEP_DAYS,REMIND_MS,type AlertItem} from './alerts';
 import {ALERT_TYPES,type AlertType,type AlertRefs} from './alert-types';
 import {preventiveRows} from './maintenance';
 import type {Member} from './permissions';
 
-const KEEP_DAYS=90,SWEEP_HOUR=8,LABELS=3,SWEEP_LOCK=7420901,RETRY_MS=600000,REMIND_MS=3600000,REMIND_MAX=20;
+const SWEEP_HOUR=8,LABELS=3,SWEEP_LOCK=7420901,RETRY_MS=600000,REMIND_MAX=20;
 let lastFailure=0;
 /** Só para teste: zera o freio de falha de sweepIfDue. */
 export function resetSweepBrake(){lastFailure=0;}

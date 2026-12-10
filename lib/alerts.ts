@@ -2,13 +2,15 @@
 // (lista, consulta de novos, marcar como lido). O acesso é reconferido a cada leitura (cadastro atual), nunca só na emissão.
 import {AppError} from './domain';
 import {db,type Executor,type Row} from './db';
-import {loadAccess,effectiveCaps,type Member} from './permissions';
+import {loadAccess,effectiveCaps,isManager,type Member} from './permissions';
 import {ALERT_TYPES,ALERT_ORDER,targetFor,canResolve,effectiveTypes,type AlertType,type AlertSeverity,type AlertModule,type AlertRefs,type AlertLink} from './alert-types';
 
 export type AlertInput={type:AlertType;dedupeKey:string;title:string;detail?:string;refs?:AlertRefs;orgId?:string|null;actorId?:string|null;at?:string};
 export type AlertItem={id:string;type:AlertType;severity:AlertSeverity;module:AlertModule;title:string;detail:string;createdAt:string;read:boolean;link:AlertLink;reminder?:boolean};
 export type AlertFeed={unread:number;items:AlertItem[];cursor:string};
-const KEEP_DAYS=90,POLL_MAX=10,LIST_MAX=50,READ_MAX=200,REMIND_MS=3600000;
+/** Guarda de 90 dias do sino e da limpeza; intervalo do lembrete (1 h). Um lugar só: a rotina e o sino têm de concordar. */
+export const KEEP_DAYS=90,REMIND_MS=3600000;
+const POLL_MAX=10,LIST_MAX=50,READ_MAX=200;
 /** Tipos que repetem (lembrete até resolver a causa). */
 export const REPEATING=ALERT_ORDER.filter(t=>ALERT_TYPES[t].repeats);
 
@@ -17,7 +19,7 @@ const SHORT=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2
 export function brShort(iso:string){const p=Object.fromEntries(SHORT.formatToParts(new Date(iso)).map(x=>[x.type,x.value]));return `${p.day}/${p.month} ${p.hour}:${p.minute}`;}
 const cut=(s:string,max:number)=>s.length>max?s.slice(0,max-1)+'…':s;
 /** Escopo de organizações: aviso sem organização, ou pessoa sem escopo, vale para todos. */
-const inScope=(orgId:string|null,scope:string[]|null|undefined)=>!orgId||!scope?.length||scope.includes(orgId);
+const inScope=(orgId:string|null,me:{profile:string;org_scope?:string[]|null})=>!orgId||isManager(me as Member)||!me.org_scope?.length||me.org_scope.includes(orgId);
 
 /** Grava o aviso e um recibo por destinatário. Devolve o id, ou `null` se a `dedupeKey` já existia.
  * Quem fez a ação não recebe o pop-up; mas, se o tipo repete e ele resolve a causa, ganha o recibo já lido e já "mostrado" (`shown_at` = `created_at`):
@@ -35,7 +37,7 @@ async function insertAlert(tx:Executor,input:AlertInput):Promise<string|null>{
  const members=await tx.all<Row>('SELECT id,profile,capabilities,org_scope,alert_types FROM members WHERE active=1');
  const defaults=new Map((await tx.all<{profile:string;types:string[]}>('SELECT profile,types FROM alert_profile_defaults')).map(d=>[d.profile,d.types]));
  const gets=(m:Row)=>effectiveTypes(m.alert_types,defaults.get(m.profile)||[]).includes(input.type)
-  &&inScope(input.orgId??null,m.org_scope)
+  &&inScope(input.orgId??null,m as {profile:string;org_scope:string[]|null})
   &&targetFor(input.type,asMember(m),refs)!==null;
  const to=members.filter(m=>m.id!==input.actorId&&gets(m)).map(m=>m.id);
  if(to.length)await tx.run('INSERT INTO alert_receipts(alert_id,member_id,created_at) SELECT ?,unnest(?::text[]),?',id,to,at);
@@ -58,7 +60,7 @@ export async function equipmentReleased(tx:Executor,a:Member,equipmentId:string,
 }
 
 /** O que a pessoa pode ver hoje no cadastro atual: tipo conhecido, organização no escopo e tela de destino aberta. */
-const seeable=(me:Member&{org_scope:string[]})=>(r:Row)=>r.type in ALERT_TYPES&&inScope(r.org_id,me.org_scope)&&targetFor(r.type,me,{})!==null;
+const seeable=(me:Member&{org_scope:string[]})=>(r:Row)=>r.type in ALERT_TYPES&&inScope(r.org_id,me)&&targetFor(r.type,me,{})!==null;
 /** Recibo do autor que resolve (ver `emitAlert`): fica fora do sino e da consulta até o primeiro lembrete (que muda `shown_at`). */
 const hidden=(r:Row)=>r.shown_at===r.created_at&&r.read_at===r.created_at;
 
