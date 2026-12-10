@@ -1,7 +1,7 @@
 'use client';
 // Cadastro próprio da empresa no portal (sem senha): o Comercial analisa e, na aprovação, o cliente recebe o link para criar a senha.
 import Link from 'next/link';
-import {useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {AccessFrame,Alert,errorText,portalPost} from '../portal-kit';
 
 const UFS=['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
@@ -19,19 +19,31 @@ export default function CadastroPage(){
  const [f,setF]=useState<Form>(EMPTY);
  const [accept,setAccept]=useState(false);
  const [busy,setBusy]=useState(false);
- const [error,setError]=useState('');
+ const [error,setError]=useState<{text:string;n:number}|null>(null);
+ const alertRef=useRef<HTMLDivElement>(null);
+ const sending=useRef(false);
  const [done,setDone]=useState('');
  const set=(k:keyof Form)=>(ev:{target:{value:string}})=>setF(s=>({...s,[k]:ev.target.value}));
 
  async function submit(ev:FormEvent){
   ev.preventDefault();
-  setBusy(true);setError('');
+  if(sending.current)return;
+  sending.current=true;
+  setBusy(true);setError(null);
   try{
    const r=await portalPost<{message:string}>('signup',{...f,acceptTerms:accept},{redirect:false});
    setDone(r.message);
-  }catch(e){setError(errorText(e));}
-  finally{setBusy(false);}
+  }catch(e){setError(s=>({text:errorText(e),n:(s?.n??0)+1}));}
+  finally{sending.current=false;setBusy(false);}
  }
+
+ // Erro novo (mesmo com o mesmo texto): leva o alerta para a vista e o foco para ele.
+ useEffect(()=>{
+  if(!error)return;
+  const el=alertRef.current;
+  el?.scrollIntoView({block:'center'});
+  el?.focus({preventScroll:true});
+ },[error]);
 
  if(done)return <AccessFrame>
   <header><h2>Cadastro enviado</h2></header>
@@ -42,7 +54,7 @@ export default function CadastroPage(){
  return <AccessFrame>
   <div className="e-box-wide" style={{display:'grid',gap:24}}>
    <header><h2>Cadastre sua empresa</h2><p>O Comercial da Nautilus analisa o cadastro. Não há senha agora: o link para criá-la chega quando for aprovado.</p></header>
-   {error&&<Alert kind="error"><span>{error}</span>{error===GENERIC&&<small className="c-fine">Se precisar, fale com o Comercial da Nautilus.</small>}</Alert>}
+   {error&&<Alert kind="error" alertRef={alertRef}><span>{error.text}</span>{error.text===GENERIC&&<small className="c-fine">Se precisar, fale com o Comercial da Nautilus.</small>}</Alert>}
    <form className="p-form" onSubmit={submit}>
     <fieldset className="c-group">
      <legend>Empresa</legend>
@@ -95,7 +107,7 @@ export default function CadastroPage(){
      <input type="checkbox" checked={accept} onChange={ev=>setAccept(ev.target.checked)} required/>
      <span>Li e aceito os <Link href="/portal/termos" target="_blank" rel="noopener noreferrer">termos de uso</Link> (abre em outra aba).</span>
     </label>
-    <button className="p-btn p-btn-main" disabled={busy}>{busy?'Enviando…':'Enviar cadastro'}</button>
+    <button type="submit" className="p-btn p-btn-main" aria-disabled={busy}>{busy?'Enviando…':'Enviar cadastro'}</button>
    </form>
    <div className="e-links"><span>Já tem acesso?</span><Link href="/portal/entrar">Entrar</Link></div>
   </div>

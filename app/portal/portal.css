@@ -220,7 +220,6 @@ textarea.p-input{resize:vertical;min-height:0}
 .t-wrap header{display:grid;gap:8px}
 .t-wrap section{display:grid;gap:6px}
 .t-wrap section p{max-width:68ch}
-.t-wrap .t-back{display:inline-flex;align-items:center;min-height:44px}
 @media (max-width:560px){
  .c-grid>.p-field,.c-grid>.c-half,.c-grid>.c-third{grid-column:span 6}
  .t-wrap{padding:28px 16px 56px}

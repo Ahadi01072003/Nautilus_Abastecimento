@@ -3,7 +3,7 @@
 // Ao receber 401 AUTH_REQUIRED, leva para /portal/entrar.
 import Link from 'next/link';
 import {usePathname} from 'next/navigation';
-import {createContext,useCallback,useContext,useEffect,useState,type ReactNode} from 'react';
+import {createContext,useCallback,useContext,useEffect,useState,type ReactNode,type Ref} from 'react';
 
 const BASE='/api/portal/v1/';
 export const ENTRAR='/portal/entrar';
@@ -75,8 +75,8 @@ export function ErrorState({message,onRetry}:{message:string;onRetry?:()=>void})
 export function Empty({children,action}:{children:ReactNode;action?:ReactNode}){
  return <div className="p-state"><p>{children}</p>{action}</div>;
 }
-export function Alert({kind,children}:{kind:'error'|'ok'|'note';children:ReactNode}){
- return <div className={`p-alert p-alert-${kind}`} role={kind==='error'?'alert':'status'}>{children}</div>;
+export function Alert({kind,children,alertRef}:{kind:'error'|'ok'|'note';children:ReactNode;alertRef?:Ref<HTMLDivElement>}){
+ return <div ref={alertRef} tabIndex={alertRef?-1:undefined} className={`p-alert p-alert-${kind}`} role={kind==='error'?'alert':'status'}>{children}</div>;
 }
 
 /* Valores */
