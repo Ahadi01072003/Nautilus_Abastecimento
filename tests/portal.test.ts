@@ -1,6 +1,6 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,seedBooking} from './helpers';
+import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,seedBooking,servicePrices} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {createInvite} from '../lib/portal-auth';
 import {saveBerth} from '../lib/berths';
@@ -22,7 +22,7 @@ before(async()=>{
  setPortalMailer({available:()=>mailOn,send:async(to,subject,body)=>{sent.push({to,subject,body});}});
  actor=await addMember(db,'manager');loc=await addLocation(db);
  const flow=(await flowsMutate('flows/save',{code:'ATR',name:'Atracação',steps:[{key:'atra-0001',name:'Atracação'}]},actor) as {id:string}).id;
- serviceId=(await saveService(db,actor,{name:'Atracação Sigilosa',description:'Atracação no cais',hourlyCents:150000,activityTypeId:flow,active:true})).id;
+ serviceId=(await saveService(db,actor,{name:'Atracação Sigilosa',description:'Atracação no cais',...servicePrices(150000),activityTypeId:flow,active:true})).id;
 });
 after(async()=>{setPortalMailer(null);await ctx.drop();});
 beforeEach(()=>{sent=[];mailOn=true;});

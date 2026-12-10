@@ -15,7 +15,7 @@ import {Textarea} from '@/components/ui/textarea';
 import {Choice,Badge,Empty,Field,MultiCheck,Toggle,OrgTag,UNITS,fmt,post,load,type R} from './kit';
 import Condition from './condition';
 import {MACRO_TYPES,MACRO_LABEL,type MacroType} from '@/lib/maintenance-macro';
-import {money,centsToReais} from '@/lib/commercial-ui';
+import {money} from '@/lib/commercial-ui';
 import {AlertTypesField,ProfileDefaultsDialog} from './alert-settings';
 
 const roles:Record<string,string>={fueler:'Abastecedor',planner:'Planejador',operator:'Operador',maintainer:'Mantenedor',almoxarife:'Almoxarife',manager:'Gestão'};
@@ -59,7 +59,7 @@ export default function Registry({view,actorId,manager,refreshKey,onChanged}:{vi
   if(kind==='org')setForm({...base,name:item?.name||'',acronym:item?.acronym||'',category:item?.category||'cliente',color:item?.color||'#167FA3'});
   else if(kind==='person')setForm({...base,orgId:item?.org_id||'',name:item?.name||'',role:item?.role||'',email:item?.email||'',phone:item?.phone||''});
   else if(kind==='location')setForm({...base,kind:item?.kind||'unidade',parentId:item?.parent_id||'',name:item?.name||'',code:item?.code||'',description:item?.description||''});
-  else if(kind==='type')setForm({...base,name:item?.name||'',description:item?.description||'',macroType:item?.macro_type||'none',hourlyValue:centsToReais(item?.hourly_cents)});
+  else if(kind==='type')setForm({...base,name:item?.name||'',description:item?.description||'',macroType:item?.macro_type||'none'});
   else if(kind==='function')setForm({...base,name:item?.name||'',description:item?.description||''});
   else if(kind==='material')setForm({...base,name:item?.name||'',unit:item?.unit||'un',description:item?.description||''});
   else if(kind==='sector')setForm({...base,code:item?.code||'',name:item?.name||'',description:item?.description||''});
@@ -80,7 +80,7 @@ export default function Registry({view,actorId,manager,refreshKey,onChanged}:{vi
     case 'org':path='registry/orgs';body={id:f.id,updatedAt:f.updatedAt,name:f.name,acronym:f.acronym,category:f.category,color:f.color,bar:f.bar||null,active:f.active};break;
     case 'person':path='registry/people';body={id:f.id,updatedAt:f.updatedAt,orgId:f.orgId,name:f.name,role:f.role,email:f.email||null,phone:f.phone,active:f.active};break;
     case 'location':path='registry/locations';body={id:f.id,updatedAt:f.updatedAt,kind:f.kind,parentId:f.kind==='unidade'?null:f.parentId,name:f.name,code:f.code,description:f.description,active:f.active};break;
-    case 'type':path='registry/equipment-types';body={id:f.id,updatedAt:f.updatedAt,name:f.name,description:f.description,macroType:f.macroType==='none'?'':f.macroType,hourlyValue:f.hourlyValue,active:f.active};break;
+    case 'type':path='registry/equipment-types';body={id:f.id,updatedAt:f.updatedAt,name:f.name,description:f.description,macroType:f.macroType==='none'?'':f.macroType,active:f.active};break;
     case 'sector':path='registry/sectors';body={id:f.id,updatedAt:f.updatedAt,code:f.code,name:f.name,description:f.description,active:f.active};break;
     case 'material':path='registry/materials';body={id:f.id,updatedAt:f.updatedAt,name:f.name,unit:f.unit,description:f.description,active:f.active};break;
     case 'function':path='registry/functions';body={id:f.id,updatedAt:f.updatedAt,name:f.name,description:f.description,active:f.active};break;

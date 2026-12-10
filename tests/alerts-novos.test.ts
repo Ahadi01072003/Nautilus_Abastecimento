@@ -2,7 +2,7 @@ import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {freshDatabase,addMember,seedOperation} from './helpers';
+import {freshDatabase,addMember,seedOperation,priceType} from './helpers';
 import {emitAlert,labels} from '../lib/alerts';
 import {osNumber} from '../lib/os-number';
 import {DEFAULT_PROFILE_TYPES} from '../lib/alert-types';
@@ -83,7 +83,8 @@ const W=()=>world??=(async()=>{
  // Lista personalizada que omite a corretiva aberta, mas pede o bloqueado.
  await db.run("UPDATE members SET alert_types=ARRAY['equipamento_bloqueado']::text[] WHERE id=?",gestor2.id);
  const reg=(p:string,b:Row)=>registryMutate('registry/'+p,b,gestor) as Promise<{id:string}>;
- const typeId=(await reg('equipment-types',{name:'Empilhadeira',macroType:'empilhadeira',hourlyValue:'180,00'})).id;
+ const typeId=(await reg('equipment-types',{name:'Empilhadeira',macroType:'empilhadeira'})).id;
+ await priceType(db,typeId,18000);
  const org=(await reg('orgs',{name:'Operação',acronym:'OPS',category:'interna',color:'#103B52'})).id;
  const loc=(await reg('locations',{kind:'unidade',name:'Base Açu'})).id;
  const flow=(await flowsMutate('flows/save',{code:'ICA',name:'Içamento',steps:[{key:'ica-0001',name:'Içamento',needs:[{equipmentTypeId:typeId,quantity:1}]}]},gestor) as {id:string}).id;

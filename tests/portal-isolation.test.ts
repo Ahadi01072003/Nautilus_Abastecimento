@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation} from './helpers';
+import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,servicePrices} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {portalLogin} from '../lib/portal-auth';
 import {saveBerth} from '../lib/berths';
@@ -24,7 +24,7 @@ before(async()=>{
  actor=await addMember(db,'manager');
  await saveBerth(db,actor,{name:'Berço Isolado',locationId:await addLocation(db),active:true});
  const flow=(await flowsMutate('flows/save',{code:'ATR',name:'Atracação',steps:[{key:'atra-0001',name:'Atracação'}]},actor) as {id:string}).id;
- serviceId=(await saveService(db,actor,{name:'Atracação',hourlyCents:100000,activityTypeId:flow,active:true})).id;
+ serviceId=(await saveService(db,actor,{name:'Atracação',...servicePrices(100000),activityTypeId:flow,active:true})).id;
 });
 after(async()=>{setPortalMailer(null);await ctx.drop();});
 

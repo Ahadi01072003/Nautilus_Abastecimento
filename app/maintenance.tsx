@@ -492,9 +492,9 @@ function HourlyDialog({types,onClose,onSaved}:{types:R[],onClose:()=>void,onSave
 }
 function TypeRow({type:t,onSaved}:{type:R,onSaved:()=>Promise<void>}){
  const [macro,setMacro]=useState<string>(t.macro_type||'none'),[value,setValue]=useState(()=>reaisInput(t.hourly_cents)),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const dirty=macro!==(t.macro_type||'none')||value.trim()!==reaisInput(t.hourly_cents);
+ const dirty=macro!==(t.macro_type||'none');
  async function save(e:FormEvent){e.preventDefault();if(!dirty||busy)return;setBusy(true);setError('');
-  try{const x=await post('maint/equipment-type',{id:t.id,updatedAt:t.updated_at,macroType:macro==='none'?'':macro,hourlyValue:value.trim()});toast.success(`${t.name}: ${x.message||'tipo atualizado.'}`);await onSaved()}
+  try{const x=await post('maint/equipment-type',{id:t.id,updatedAt:t.updated_at,macroType:macro==='none'?'':macro});toast.success(`${t.name}: ${x.message||'tipo atualizado.'}`);await onSaved()}
   catch(err){setError((err as Error).message)}finally{setBusy(false)}}
  return <form className="mtc-type" onSubmit={save}>
   <b>{t.name}</b>

@@ -9,6 +9,7 @@ import {Table,TableHeader,TableRow,TableHead,TableBody,TableCell} from '@/compon
 import {Skeleton} from '@/components/ui/skeleton';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {derivedPrices} from '@/lib/commercial-pricing';
 import {Textarea} from '@/components/ui/textarea';
 import {Badge,Choice,Empty,Field,Toggle,load,type R} from './kit';
 import {Panel,send,errorText,money,reaisToCents,centsToReais} from './commercial-kit';
@@ -33,7 +34,9 @@ export default function CommercialServices({refreshKey}:{refreshKey:number}){
   if(cents==null){setFormError('Informe o valor por hora em reais, por exemplo 1.500,00.');return;}
   setSaving(true);setFormError('');
   try{
-   await send('commercial/services/save',{id:modal.item?.id,version:modal.item?.version,name:form.name,description:form.description,hourlyCents:cents,activityTypeId:form.activityTypeId,active:!!form.active});
+   // Transitório até a tela de preços por classe (Tarefa 8): Spot igual mantém Recorrente e Fixo; Spot novo repete a regra de sempre.
+   const item=modal.item,same=!!item&&item.hourly_cents===cents,d=derivedPrices(cents);
+   await send('commercial/services/save',{id:modal.item?.id,version:modal.item?.version,name:form.name,description:form.description,hourlyCents:cents,recorrenteCents:same?item.recorrente_cents:d.recorrenteCents,fixoCents:same?item.fixo_cents:d.fixoCents,activityTypeId:form.activityTypeId,active:!!form.active});
    toast.success(modal.item?'Serviço alterado.':'Serviço cadastrado.');setModal(null);await refresh();
   }catch(err){setFormError(errorText(err));}finally{setSaving(false);}
  }

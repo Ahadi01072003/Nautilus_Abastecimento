@@ -2,7 +2,7 @@
 // equipamento na hora e corretiva que só abre quando o checklist é concluído. O checklist da OS continua como era.
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,seedOperation} from './helpers';
+import {freshDatabase,addMember,seedOperation,priceType} from './helpers';
 import {mutate} from '../lib/service';
 import {registryMutate} from '../lib/registry';
 import {flowsMutate} from '../lib/flows';
@@ -42,7 +42,8 @@ before(async()=>{
  viewer=await set(await addMember(db,'fueler'),['acompanhamento'],'fueler');// interno: sem escopo de organização
  const reg=(p:string,b:Row)=>registryMutate('registry/'+p,b,manager) as Promise<{id:string}>;
  external=await set(await addMember(db,'fueler'),['acompanhamento'],'fueler',[(await reg('orgs',{name:'Cliente externo',acronym:'CLX',category:'cliente',color:'#F2C94C'})).id]);
- typeId=(await reg('equipment-types',{name:'Empilhadeira',macroType:'empilhadeira',hourlyValue:'180,00'})).id;
+ typeId=(await reg('equipment-types',{name:'Empilhadeira',macroType:'empilhadeira'})).id;
+ await priceType(db,typeId,18000);
  await db.run("UPDATE equipment SET type_id=? WHERE id IN ('eq1','eq2')",typeId);
  templateId=(await reg('checklists',{code:'PRE-EMP',title:'Pré-uso da empilhadeira',moment:'pre_uso',links:{equipmentTypeIds:[typeId]},questions:QUESTIONS})).id;
  // OS com o equipamento (checklist da OS e etapas em andamento).
@@ -674,7 +675,8 @@ test('rascunho respondido antes do tratamento e concluído depois reaparece como
 
 test('item com maiúscula acentuada: abrir corretiva do grupo não dá 409',async()=>{
  const reg=(p:string,b:Row)=>registryMutate('registry/'+p,b,manager) as Promise<{id:string}>;
- const ty=(await reg('equipment-types',{name:'Redutor',macroType:'pta',hourlyValue:'50,00'})).id;
+ const ty=(await reg('equipment-types',{name:'Redutor',macroType:'pta'})).id;
+ await priceType(db,ty,5000);
  const tpl=(await reg('checklists',{code:'PRE-OLEO',title:'Pré-uso com óleo',moment:'pre_uso',links:{equipmentTypeIds:[ty]},
   questions:[{text:'ÓLEO do redutor',required:true,critical:false,target:'equipamento',allowNa:true,noteOn:['NC']}]})).id;
  const eq=await equipment(ty);

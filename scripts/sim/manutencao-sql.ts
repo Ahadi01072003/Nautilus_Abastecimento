@@ -11,6 +11,7 @@
 // Os arquivos não abrem nem fecham transação (quem roda dá a transação), não trocam de papel e não citam esquema:
 // rodam como o dono das tabelas.
 import type {Sim,EquipmentRow} from './manutencao-model';
+import {derivedPrices} from '../../lib/commercial-pricing';
 
 /** Limite de cada arquivo de carga (o teste exige menos de 1,5 MB; sobra folga). */
 const FILE_LIMIT=1_350_000;
@@ -110,9 +111,9 @@ export function toSql(sim:Sim):{apply:string[],remove:string,mirror:string}{
    `  RAISE EXCEPTION 'Faltam equipamentos reais do teste (em banco local, rode mirror-teste.sql antes): %', (SELECT string_agg(t, ', ') FROM unnest(${tags}) t WHERE NOT EXISTS (SELECT 1 FROM equipment e WHERE e.tag = t));`,
    'END IF;',...realChecks])
   +'\n-- Configuração (fica depois da remoção): tipos que faltam, tipo macro e valor/hora onde ainda estão vazios.\n'
-  +sim.types.filter(t=>t.id).map(t=>`INSERT INTO equipment_types(id,name,description,active,macro_type,hourly_cents,recorrente_cents,fixo_cents,created_at,updated_at)\nSELECT ${[t.id,t.name].map(lit).join(',')},'',1,${lit(t.macro)},${t.hourlyCents},round(${t.hourlyCents}*0.9/1000.0)*1000,round(${t.hourlyCents}*0.8/1000.0)*1000,${lit(sim.startIso)},${lit(sim.startIso)}\nWHERE NOT EXISTS (SELECT 1 FROM equipment_types WHERE lower(name) = lower(${q(t.name)}));\n`).join('')
+  +sim.types.filter(t=>t.id).map(t=>`INSERT INTO equipment_types(id,name,description,active,macro_type,hourly_cents,recorrente_cents,fixo_cents,created_at,updated_at)\nSELECT ${[t.id,t.name].map(lit).join(',')},'',1,${lit(t.macro)},${t.hourlyCents},${derivedPrices(t.hourlyCents).recorrenteCents},${derivedPrices(t.hourlyCents).fixoCents},${lit(sim.startIso)},${lit(sim.startIso)}\nWHERE NOT EXISTS (SELECT 1 FROM equipment_types WHERE lower(name) = lower(${q(t.name)}));\n`).join('')
   +`UPDATE equipment_types t SET macro_type = v.macro, updated_at = ${NOW_ISO}\nFROM (VALUES ${sim.types.map(t=>`(${lit(t.name)},${lit(t.macro)})`).join(',')}) v(name, macro)\nWHERE lower(t.name) = lower(v.name) AND t.macro_type IS NULL;\n`
-  +`UPDATE equipment_types t SET hourly_cents = v.cents, recorrente_cents = round(v.cents*0.9/1000.0)*1000, fixo_cents = round(v.cents*0.8/1000.0)*1000, updated_at = ${NOW_ISO}\nFROM (VALUES ${sim.types.map(t=>`(${lit(t.name)},${t.hourlyCents})`).join(',')}) v(name, cents)\nWHERE lower(t.name) = lower(v.name) AND t.hourly_cents IS NULL;\n`
+  +`UPDATE equipment_types t SET hourly_cents = v.cents, recorrente_cents = v.rec, fixo_cents = v.fix, updated_at = ${NOW_ISO}\nFROM (VALUES ${sim.types.map(t=>`(${lit(t.name)},${t.hourlyCents},${derivedPrices(t.hourlyCents).recorrenteCents},${derivedPrices(t.hourlyCents).fixoCents})`).join(',')}) v(name, cents, rec, fix)\nWHERE lower(t.name) = lower(v.name) AND t.hourly_cents IS NULL;\n`
   +'\n-- Modelos pré-uso por tipo macro (versão 1, itens do Anexo A, opcionais: o pré-uso do equipamento é preenchido fora da OS), ligados a cada tipo do macro. O autor é o primeiro gestor ativo.\n'
   +sim.templates.map(t=>`DO $$\nDECLARE author record;\nBEGIN\n  SELECT id, name INTO author FROM members WHERE profile = 'manager' AND active = 1 ORDER BY created_at, id LIMIT 1;\n`
    +`  IF NOT EXISTS (SELECT 1 FROM checklist_templates WHERE code = ${q(t.code)}) THEN\n`

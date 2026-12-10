@@ -9,6 +9,7 @@ import {normalizeEmail} from './portal-rules';
 import {listVessels} from './vessels';
 import {saveBerth,listBerths,addBlock,removeBlock,freeBerths,occupancy} from './berths';
 import {saveService,listServices} from './portal-services';
+import {listEquipmentPrices,saveEquipmentPrices} from './commercial-prices';
 import {proposeBooking,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
 import {cancelOrder} from './cancel';
 import {afterResponse,trustedOrigin} from './portal';
@@ -24,6 +25,13 @@ const param=(url:URL,name:string,label:string)=>{const v=url.searchParams.get(na
 const optId=(v:unknown)=>typeof v==='string'&&v?v:undefined;
 const bool=(v:unknown)=>v===true||v===1;
 const str=(v:unknown)=>typeof v==='string'?v:'';
+/** `prices` da tela: `null` limpa os três; objeto traz Spot, Recorrente e Fixo (validados em `priceTriple`). */
+function pricesOf(v:unknown){
+ if(v==null)return null;
+ if(typeof v!=='object'||Array.isArray(v))throw new AppError('Valor por hora inválido.');
+ const o=v as Row;
+ return {spotCents:o.spotCents,recorrenteCents:o.recorrenteCents,fixoCents:o.fixoCents};
+}
 const DAY_RE=/^\d{4}-\d{2}-\d{2}$/;
 
 /** Empresa nova vinda do Comercial: nome (até 120), sigla (até 12, maiúsculas) e cor opcional da etiqueta. */
@@ -118,6 +126,7 @@ const reads:Record<string,Get>={
   ]);
   return {services,activityTypes};
  },
+ 'commercial/equipment-prices':()=>listEquipmentPrices(db()),
  'commercial/bookings':url=>listBookings(db(),{status:url.searchParams.get('status')||undefined}),
  'commercial/booking':url=>bookingDetail(db(),param(url,'id','Pedido')),
  async 'commercial/booking/free-berths'(url){
@@ -191,7 +200,8 @@ const actions:Record<string,Post>={
  'commercial/berths/save':(b,m)=>saveBerth(db(),m,{id:optId(b.id),name:b.name,locationId:b.locationId,active:bool(b.active),position:b.position,version:b.version}),
  'commercial/blocks/add':(b,m)=>addBlock(db(),m,{berthId:idOf(b.berthId,'Berço'),startsAt:str(b.startsAt),endsAt:str(b.endsAt),reason:b.reason}),
  async 'commercial/blocks/remove'(b,m){await removeBlock(db(),m,idOf(b.id,'Bloqueio'));return {ok:true};},
- 'commercial/services/save':(b,m)=>saveService(db(),m,{id:optId(b.id),name:b.name,description:b.description,hourlyCents:b.hourlyCents,activityTypeId:b.activityTypeId,active:bool(b.active),version:b.version}),
+ 'commercial/services/save':(b,m)=>saveService(db(),m,{id:optId(b.id),name:b.name,description:b.description,hourlyCents:b.hourlyCents,recorrenteCents:b.recorrenteCents,fixoCents:b.fixoCents,activityTypeId:b.activityTypeId,active:bool(b.active),version:b.version}),
+ 'commercial/equipment-prices/save':(b,m)=>saveEquipmentPrices(db(),m,{id:b.id,updatedAt:b.updatedAt,prices:pricesOf(b.prices)}),
  'commercial/bookings/propose':(b,m)=>withMail('proposta',proposeBooking(db(),m,{id:b.id,proposedCents:b.proposedCents,proposalText:b.proposalText,internalNote:b.internalNote,version:b.version})),
  'commercial/bookings/refuse':(b,m)=>withMail('recusado',refuseBooking(db(),m,{id:b.id,reason:b.reason,version:b.version})),
  'commercial/bookings/confirm':(b,m)=>withMail('confirmado',confirmBooking(db(),m,{id:b.id,berthId:b.berthId,version:b.version})),

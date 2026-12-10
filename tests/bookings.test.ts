@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait,seedBooking} from './helpers';
+import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait,seedBooking,servicePrices} from './helpers';
 import {submitBooking,listMyBookings,proposeBooking,refuseBooking,answerProposal,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,bookingMail,sendBookingMail,mailData} from '../lib/bookings';
 import {saveBerth,addBlock,availability,freeBerths} from '../lib/berths';
 import {cancelOrder} from '../lib/cancel';
@@ -59,7 +59,7 @@ before(async()=>{
   {key:'atra-0001',name:'Atracação'},
   {key:'desa-0001',name:'Desatracação',dependsOn:['atra-0001']},
  ]},actor) as {id:string}).id;
- service=(await saveService(db,actor,{name:'Atracação',hourlyCents:150000,activityTypeId:flow,active:true})).id;
+ service=(await saveService(db,actor,{name:'Atracação',...servicePrices(150000),activityTypeId:flow,active:true})).id;
  sA=await session((await addPortalClient(db)).orgId);
  sB=await session((await addPortalClient(db)).orgId);
 });
@@ -88,7 +88,7 @@ test('envio recusa hora vermelha, passado, além de 90 dias, fim antes do iníci
  await submit(sA,'2030-04-10T02:00:00Z','2030-04-10T03:00:00Z'); // última hora do horizonte
  await rejects(submit(sA,'2030-01-17T15:00:00Z','2030-01-17T12:00:00Z'),400,/Período inválido\./);
  await rejects(submit(sA,'2030-01-17T12:30:00Z','2030-01-17T15:00:00Z'),400,/Período inválido\./);
- const inactive=(await saveService(db,actor,{name:'Serviço parado',hourlyCents:100,activityTypeId:await addActivityType(db),active:false})).id;
+ const inactive=(await saveService(db,actor,{name:'Serviço parado',...servicePrices(100),activityTypeId:await addActivityType(db),active:false})).id;
  await rejects(submit(sA,'2030-01-18T12:00:00Z','2030-01-18T13:00:00Z',{serviceId:inactive}),400,/Serviço/);
  const other=await submit(sB,'2030-01-18T12:00:00Z','2030-01-18T13:00:00Z');
  const vesselB=(await row(other.id)).vessel_id;

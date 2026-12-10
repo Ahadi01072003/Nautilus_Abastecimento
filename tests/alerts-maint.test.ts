@@ -1,7 +1,7 @@
 // Notificações · ganchos da Manutenção: NC crítica, corretiva aberta e equipamento liberado, dentro das transações das ações.
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,seedOperation} from './helpers';
+import {freshDatabase,addMember,seedOperation,priceType} from './helpers';
 import {registryMutate} from '../lib/registry';
 import {flowsMutate} from '../lib/flows';
 import {planningMutate,planDetail} from '../lib/planning';
@@ -60,7 +60,8 @@ before(async()=>{
  await db.run("UPDATE members SET capabilities='{planejamento}' WHERE id=?",planner.id);
  planner={...planner,capabilities:['planejamento']} as Member;
  const reg=(p:string,b:Row)=>registryMutate('registry/'+p,b,manager) as Promise<{id:string}>;
- typeId=(await reg('equipment-types',{name:'Empilhadeira',macroType:'empilhadeira',hourlyValue:'180,00'})).id;
+ typeId=(await reg('equipment-types',{name:'Empilhadeira',macroType:'empilhadeira'})).id;
+ await priceType(db,typeId,18000);
  await reg('checklists',{code:'PRE-EMP',title:'Pré-uso da empilhadeira',moment:'pre_uso',links:{equipmentTypeIds:[typeId]},questions:QUESTIONS});
  org=(await reg('orgs',{name:'Operação',acronym:'OPS',category:'interna',color:'#103B52'})).id;
  loc=(await reg('locations',{kind:'unidade',name:'Base Açu'})).id;
