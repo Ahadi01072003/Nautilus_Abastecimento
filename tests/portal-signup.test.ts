@@ -120,7 +120,6 @@ test('cadastro: termos não aceitos, CNPJ inválido e UF inválida têm mensagem
  await rejects(submitSignup(db,base({cnpj:'11111111111111'})),400,'CNPJ inválido.');
  await rejects(submitSignup(db,base({cnpj:'12345'})),400,'CNPJ inválido.');
  await rejects(submitSignup(db,base({uf:'XX'})),400,/UF/);
- await rejects(submitSignup(db,base({uf:'rj'})),400,/UF/);
  await rejects(submitSignup(db,base({email:'sem-arroba'})),400,/e-mail/i);
  await rejects(submitSignup(db,base({legalName:''})),400,/obrigat/i);
  await rejects(submitSignup(db,base({legalName:'x'.repeat(121)})),400);
@@ -154,6 +153,36 @@ test('cadastro: teto por CNPJ (11º) e teto geral (101º)',async()=>{
  await rejects(submitSignup(db,base({uf:'XX'})),400,/UF/);
  assert.equal(await pendingSignups(db),100);
  await db.run('DELETE FROM portal_signups');
+});
+
+test('cadastro: campo-isca website preenchido devolve o sucesso sem gravar nada',async()=>{
+ const b=base({website:'http://spam.example'});
+ const antes=(await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,alertas=(await db.first<{n:number}>("SELECT count(*)::int n FROM alerts WHERE type='portal_cadastro'"))!.n;
+ assert.deepEqual(await submitSignup(db,b),{ok:true,message:OK});
+ // Mesmo com dados inválidos o robô recebe o sucesso, sem aviso.
+ assert.deepEqual(await submitSignup(db,base({website:'x',cnpj:'1',acceptTerms:false})),{ok:true,message:OK});
+ assert.equal((await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,antes);
+ assert.equal((await db.first<{n:number}>("SELECT count(*)::int n FROM alerts WHERE type='portal_cadastro'"))!.n,alertas);
+ assert.equal(await open(b.email as string),null);
+ // Vazio ou ausente: cadastro normal.
+ await submitSignup(db,base({website:''}));
+ assert.equal((await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,antes+1);
+});
+
+test('cadastro: caractere nulo, quebra de linha no telefone e UF em minúsculas',async()=>{
+ // Nulo nunca vira erro 500 (o Postgres recusa \u0000 em texto): é removido.
+ const nulo=base({legalName:'Empresa\u0000 Nula Ltda',city:'Ma\u0000caé',email:'nulo@cliente.com'});
+ await submitSignup(db,nulo);
+ const r=await open('nulo@cliente.com');
+ assert.equal(r.legal_name,'Empresa Nula Ltda');assert.equal(r.city,'Macaé');
+ await submitSignup(db,base({email:'nulo2@clie\u0000nte.com'}));
+ assert.ok(await open('nulo2@cliente.com'));
+ await rejects(submitSignup(db,base({companyPhone:'(21) 3333\n4444'})),400,/telefone/i);
+ await rejects(submitSignup(db,base({personPhone:'21\t99999-0000'})),400,/telefone/i);
+ await submitSignup(db,base({email:'minus@cliente.com',uf:'rj'}));
+ assert.equal((await open('minus@cliente.com')).uf,'RJ');
+ await submitSignup(db,base({email:'minus2@cliente.com',uf:' sp '}));
+ assert.equal((await open('minus2@cliente.com')).uf,'SP');
 });
 
 test('rota: signup sem sessão, limitado a 3 por minuto por endereço',async()=>{

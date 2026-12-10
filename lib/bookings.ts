@@ -113,7 +113,7 @@ export async function answerProposal(ex:Executor,s:PortalSession,input:{id:unkno
   if(changed!==1)throw new AppError(PROPOSAL_CHANGED,409);
   await notifyCommercial(tx,'portal_resposta',`portal_resposta:${id}:${pv}`,input.accept?'Proposta aceita pelo cliente':'Proposta recusada pelo cliente',id,async sp=>{
    const o=await sp.first<{acronym:string;os_number:number}>('SELECT o.acronym,k.os_number FROM berth_bookings k JOIN requester_orgs o ON o.id=k.org_id WHERE k.id=?',id);
-   return `${o?.acronym??'—'} · pedido ${o?.os_number??''}`;
+   return `${o?.acronym??'—'} · ${o?osNumber(o.os_number):''}`;
   });
   return {ok:true};
  });

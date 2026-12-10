@@ -6,6 +6,7 @@ import {emitAlert,listAlerts,pollAlerts} from '../lib/alerts';
 import {dueReminders} from '../lib/alert-jobs';
 import {submitSignup,approveSignup,refuseSignup} from '../lib/portal-signup';
 import {submitBooking,proposeBooking,answerProposal,confirmBooking} from '../lib/bookings';
+import {osNumber as osNumberLabel} from '../lib/os-number';
 import {saveBerth} from '../lib/berths';
 import {saveService} from '../lib/portal-services';
 import {flowsMutate} from '../lib/flows';
@@ -144,7 +145,7 @@ test('proposta aceita gera aviso que lembra até confirmar; recusada pelo client
  assert.ok(a);
  assert.equal(a.title,'Proposta aceita pelo cliente');
  const acr=(await db.first<{acronym:string}>('SELECT acronym FROM requester_orgs WHERE id=?',session.user.org_id))!.acronym;
- assert.equal(a.detail,`${acr} · pedido ${osNumber}`);
+ assert.equal(a.detail,`${acr} · ${osNumberLabel(osNumber)}`);
  assert.equal(a.dedupe_key,`portal_resposta:${id}:1`);assert.deepEqual(a.refs,{booking:id});
  assert.deepEqual((await listAlerts(com)).items.map(i=>[i.type,i.link]),[['portal_resposta',{view:'com-pedidos'}]]);
  await pollAlerts(com,'');

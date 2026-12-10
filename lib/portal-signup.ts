@@ -22,9 +22,12 @@ const STALE='Outra pessoa já analisou este cadastro. Atualize a tela.';
 const CNPJ_TAKEN='Este CNPJ já é de outra empresa.';
 const MAX_PER_CNPJ=10,MAX_OPEN=100;
 const UFS=['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
-const PHONE_RE=/^[\d\s()+-]{8,20}$/;
+const PHONE_RE=/^[\d ()+-]{8,20}$/;
 const nowIso=()=>new Date().toISOString();
 const isUnique=(e:unknown)=>(e as {code?:string}|null)?.code==='23505';
+
+/** Remove caracteres de controle (o `\u0000` derruba o INSERT do Postgres), mantendo tab e quebras de linha para as regras de cada campo. */
+const clean=(v:unknown)=>typeof v==='string'?v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,''):v;
 
 function phone(v:unknown,label:string){
  const s=text(v,20);
@@ -36,11 +39,14 @@ function phone(v:unknown,label:string){
 const lockQueue=(tx:Executor)=>tx.first("SELECT pg_advisory_xact_lock(hashtext('portal_signups'))");
 
 /** Cadastro vindo do portal, sem sessão. Validação clara → teto (503) → e-mail existente (recusa genérica) → classificação e INSERT, numa transação. */
-export async function submitSignup(ex:Database,input:Row):Promise<{ok:true;message:string}>{
+export async function submitSignup(ex:Database,raw:Row):Promise<{ok:true;message:string}>{
+ // Campo-isca `website` (escondido na tela): preenchido só por robô. Mesma resposta de sucesso, sem gravar nem avisar.
+ if(typeof raw.website==='string'&&raw.website.trim())return {ok:true,message:SUCCESS};
+ const input:Row=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,clean(v)]));
  if(input.acceptTerms!==true)throw new AppError('Aceite os termos de uso para continuar.');
  const cnpj=cnpjDigits(input.cnpj);
- const uf=String(input.uf??'').trim();
- if(!UFS.includes(uf))throw new AppError('UF inválida. Use a sigla do estado, em maiúsculas (por exemplo, RJ).');
+ const uf=String(input.uf??'').trim().toUpperCase();
+ if(!UFS.includes(uf))throw new AppError('UF inválida. Use a sigla do estado (por exemplo, RJ).');
  const f={
   legalName:required(input.legalName,'Razão social',120),tradeName:text(input.tradeName,120),companyPhone:phone(input.companyPhone,'Telefone da empresa'),
   city:required(input.city,'Cidade',120),personName:required(input.personName,'Nome',120),jobTitle:required(input.jobTitle,'Cargo',120),
