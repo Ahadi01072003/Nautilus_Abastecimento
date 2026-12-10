@@ -95,7 +95,7 @@ test('OS cancelada avisa Operador e Gestão, não quem cancelou',async()=>{
  await cancelOrder({workOrderId,version:w.version,reason:'Cliente adiou'},planner);
  const [a]=await db.all<Row>("SELECT * FROM alerts WHERE type='os_cancelada' AND refs->>'os'=?",workOrderId);
  assert.equal(a.title,`OS ${String(number).padStart(6,'0')} cancelada`);
- assert.equal(a.detail,'Movimentação · motivo: Cliente adiou');
+ assert.equal(a.detail,'Movimentação · OPS · motivo: Cliente adiou');
  assert.equal(a.org_id,org);
  const who=await receipts(a.id);
  assert.ok(who.includes(operator.id)&&who.includes(manager.id));
@@ -115,7 +115,7 @@ test('impacto que pausa a OS avisa a Gestão e o Planejador; impacto sem pausa n
  assert.equal(rest.length,0);
  assert.equal(a.dedupe_key,'os_impacto:'+r.id);
  assert.equal(a.title,`OS ${String(number).padStart(6,'0')} pausada por impacto`);
- assert.equal(a.detail,'Atraso de material: Material não chegou');
+ assert.equal(a.detail,'Movimentação · OPS · Atraso de material: Material não chegou');
  assert.equal(a.refs.occurrence,r.id);assert.equal(a.refs.os,workOrderId);
  assert.equal(a.org_id,org);assert.equal(a.actor_id,operator.id);
  const who=await receipts(a.id);

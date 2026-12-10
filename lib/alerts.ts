@@ -21,6 +21,12 @@ const cut=(s:string,max:number)=>s.length>max?s.slice(0,max-1)+'…':s;
 /** Escopo de organizações: aviso sem organização, ou pessoa sem escopo, vale para todos. */
 const inScope=(orgId:string|null,me:{profile:string;org_scope?:string[]|null})=>!orgId||isManager(me as Member)||!me.org_scope?.length||me.org_scope.includes(orgId);
 
+/** "Título · SIGLA" da OS, para o detalhe dos avisos de OS (o pop-up diz de quem é a OS, inclusive para a Gestão, que vê todas as organizações). */
+export async function orderContext(ex:Executor,workOrderId:string):Promise<string>{
+ const w=await ex.first<{name:string|null;acronym:string|null}>("SELECT coalesce(nullif(w.title,''),t.name) name,o.acronym FROM work_orders w JOIN activity_types t ON t.id=w.activity_type_id LEFT JOIN requester_orgs o ON o.id=w.org_id WHERE w.id=?",workOrderId);
+ return `${w?.name??''} · ${w?.acronym??'—'}`;
+}
+
 /** Grava o aviso e um recibo por destinatário. Devolve o id, ou `null` se a `dedupeKey` já existia.
  * Quem fez a ação não recebe o pop-up; mas, se o tipo repete e ele resolve a causa, ganha o recibo já lido e já "mostrado" (`shown_at` = `created_at`):
  * não aparece na hora, nem no sino, e volta como lembrete 1 h depois se a causa seguir aberta (7.9). */

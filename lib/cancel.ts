@@ -10,7 +10,7 @@ import {osNumber} from './planning';
 import {event} from './operation';
 import {closeOpenUses} from './finance';
 import {onOrderCancelled} from './recovery-link';
-import {emitAlert} from './alerts';
+import {emitAlert,orderContext} from './alerts';
 
 const now=()=>new Date().toISOString();
 const idOf=(value:unknown,label:string)=>required(value,label,100);
@@ -79,8 +79,7 @@ export async function cancelOrderInTx(tx:Executor,a:Member,w:Row,reason:string){
  await closeOpenUses(tx,a,w.id,t,'cancelamento');
  // Solicitação de recobrável em execução volta a "Autorizada", sem OS.
  await onOrderCancelled(tx,a,w.id);
- const kind=await tx.first("SELECT coalesce(nullif(w.title,''),t.name) name FROM work_orders w JOIN activity_types t ON t.id=w.activity_type_id WHERE w.id=?",w.id);
- await emitAlert(tx,{type:'os_cancelada',dedupeKey:'os_cancelada:'+w.id,title:`${osNumber(w.number)} cancelada`,detail:`${kind?.name??''} · motivo: ${reason}`,refs:{os:w.id},orgId:w.org_id,actorId:a.id});
+ await emitAlert(tx,{type:'os_cancelada',dedupeKey:'os_cancelada:'+w.id,title:`${osNumber(w.number)} cancelada`,detail:`${await orderContext(tx,w.id)} · motivo: ${reason}`,refs:{os:w.id},orgId:w.org_id,actorId:a.id});
  await audit(tx,a,'Planejamento: OS cancelada',w.id,{number:w.number,reason,inProgress:running,openSteps:steps.length});
  return {ok:true,message:running?`${osNumber(w.number)} cancelada. As etapas abertas foram encerradas e os equipamentos liberados.`:`${osNumber(w.number)} cancelada. As reservas foram liberadas.`};
 }
