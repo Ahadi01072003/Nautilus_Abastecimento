@@ -33,6 +33,8 @@ export async function runDailySweep(now=new Date()):Promise<{ran:boolean;overdue
    const tags=[...new Set(fresh.map(r=>r.tag as string))];
    const alertId=await emitAlert(tx,{type:'preventiva_atrasada',dedupeKey:'preventiva_atrasada:'+day,
     title:fresh.length===1?'1 preventiva atrasada':`${fresh.length} preventivas atrasadas`,detail:labels(tags),refs:{},at});
+   // `null` = o ponto de salvamento engoliu um erro (ou a chave já existia): não marca as preventivas como vistas; a transação inteira desfaz e o dia não fica reservado.
+   if(!alertId)throw new Error('Aviso das preventivas atrasadas não gravado.');
    for(const r of fresh)await tx.run('INSERT INTO alert_preventive_seen(plan_id,cycle,alert_id,created_at) VALUES(?,?,?,?) ON CONFLICT (plan_id,cycle) DO NOTHING',r.planId,r.target,alertId,at);
   }
   await checkIn(tx,now);

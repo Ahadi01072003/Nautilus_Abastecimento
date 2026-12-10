@@ -57,6 +57,18 @@ test('rotina: um aviso para as atrasadas novas e nenhum no dia seguinte sem novi
  assert.equal(b.length,2);assert.equal(b[1].detail,'EG-4,5-01');
 });
 
+test('rotina: aviso não gravado desfaz tudo (dia não reservado, preventivas não marcadas) e o erro sobe',async()=>{
+ await overdue('FALHA-01');
+ await db.run('ALTER TABLE alert_receipts RENAME TO alert_receipts_off');
+ try{await assert.rejects(runDailySweep(D1),/preventivas atrasadas/);}
+ finally{await db.run('ALTER TABLE alert_receipts_off RENAME TO alert_receipts');}
+ assert.equal((await sweeps()).length,0,'o dia não ficou reservado');
+ assert.equal((await db.all('SELECT 1 FROM alert_preventive_seen')).length,0);
+ assert.equal((await prevAlerts()).length,0);
+ assert.deepEqual(await runDailySweep(D1),{ran:true,overdue:1},'refeita sem a falha, o aviso nasce');
+ assert.equal((await prevAlerts()).length,1);
+});
+
 test('rotina: roda uma vez por dia mesmo com duas chamadas simultâneas',async()=>{
  await overdue('SIM-01');
  const r=await Promise.all([runDailySweep(D1),runDailySweep(D1)]);
