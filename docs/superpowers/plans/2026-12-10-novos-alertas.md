@@ -94,7 +94,7 @@
 
 - [ ] **Step 1: Testes que falham:**
   - `impacto sem pausa avisa Planejamento e Gestão` — título `"Impacto apontado na OS 0000NN"`; detalhe `"<Título> · <SIGLA> · em aberto · Atraso de material: <descrição>"` (sem fim); com fim informado, sem "em aberto"; sem categoria, sem o "Categoria: ".
-  - `impacto que pausa: quem tem os dois tipos recebe só "OS pausada por impacto"` — planejador e gestor ficam sem recibo do apontado; um operador com `alert_types=['os_impacto_apontado']` (e acesso de OS) recebe o apontado, com detalhe contendo `"pausou a OS"`.
+  - `impacto que pausa: quem tem os dois tipos recebe só "OS pausada por impacto"` — planejador e gestor ficam sem recibo do apontado; um operador que não é quem apontou, da mesma organização, com `alert_types=['os_impacto_apontado']`, recebe o apontado, com detalhe contendo `"pausou a OS"`.
   - `ocorrência e bloqueio de etapa não avisam impacto apontado`.
   - `atividade realizada (passado) não avisa` — apontamento de impacto via `lib/realized.ts` não grava `os_impacto_apontado`.
 - [ ] **Step 2: Rodar e ver falhar.**
@@ -121,7 +121,7 @@
   - `concluída, dispensada, cancelada, OS cancelada ou realizada não avisam`.
   - `estreia: atraso com mais de 24 h não avisa e fica visto` — `runLateCheck(fim+25h)`: nenhum aviso, linha em `alert_step_late_seen` com `alert_id` nulo; nova chamada também não avisa.
   - `OS revista com novo fim vencido avisa de novo` — depois do aviso, trocar o `planned_end` da etapa (ou revisar pela rota de revisão) para um fim que também vence: segundo aviso; sem mudança, nada.
-  - `checagem concorrente avisa uma vez` — `Promise.all([runLateCheck(t),runLateCheck(t)])`: um aviso; uma das duas devolve `ran:false`.
+  - `checagem concorrente avisa uma vez` — `Promise.all([runLateCheck(t),runLateCheck(t)])`: um aviso só e uma linha vista por etapa (não exigir qual das duas devolve `ran:false`: a segunda pode começar depois de a primeira confirmar).
   - `lateCheckIfDue respeita o intervalo de 5 min` — duas chamadas com 1 min de diferença rodam a checagem uma vez (conferir por `alerted`/linhas vistas); com 6 min, de novo.
 - [ ] **Step 2: Rodar e ver falhar.**
 - [ ] **Step 3: Implementar**
