@@ -25,10 +25,16 @@ body:has(.portal){background:#EEF2F6}
 .portal .p-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (prefers-reduced-motion:reduce){.portal *{animation:none!important;transition:none!important}}
 
+/* Curvas batimétricas animadas (canvas decorativo, atrás do conteúdo) */
+.portal{isolation:isolate}
+.p-bathy{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.p-bathy canvas{width:100%;height:100%;display:block}
+.p-bathy-page{position:fixed}
+
 /* Cabeçalho */
 .ps-skip{position:absolute;left:12px;top:-60px;z-index:20;background:var(--p-accent);color:var(--p-navy)!important;padding:10px 14px;border-radius:8px;font-weight:600}
 .ps-skip:focus{top:12px}
-.ps-bar{background:var(--p-navy);color:var(--p-on-navy);border-bottom:4px solid var(--p-accent)}
+.ps-bar{position:relative;isolation:isolate;background:var(--p-navy);color:var(--p-on-navy);border-bottom:4px solid var(--p-accent)}
 .ps-bar :focus-visible{outline-color:var(--p-accent)}
 .ps-bar-in{max-width:1180px;margin:0 auto;padding:0 32px;display:flex;align-items:stretch;gap:32px;min-height:68px}
 .ps-brand{display:flex;align-items:center;gap:14px;text-decoration:none!important;color:var(--p-on-navy)!important;flex:none}
@@ -186,7 +192,7 @@ textarea.p-input{resize:vertical;min-height:0}
 
 /* Telas de acesso: painel marinho e formulário */
 .e-wrap{min-height:100dvh;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
-.e-side{background:var(--p-navy);color:var(--p-on-navy);padding:48px 56px;display:flex;flex-direction:column;justify-content:space-between;gap:40px;position:relative;overflow:hidden}
+.e-side{background:var(--p-navy);color:var(--p-on-navy);padding:48px 56px;display:flex;flex-direction:column;justify-content:space-between;gap:40px;position:relative;isolation:isolate;overflow:hidden}
 .e-side::after{content:"";position:absolute;left:0;right:0;bottom:0;height:10px;background:var(--p-accent)}
 .e-side img{height:44px;width:auto;align-self:flex-start}
 .e-side h1{color:var(--p-on-navy);font-size:clamp(2.25rem,1.4rem + 3vw,4rem);font-stretch:125%;font-weight:800;line-height:1.02;max-width:9ch}
