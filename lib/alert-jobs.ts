@@ -1,7 +1,8 @@
 // Rotinas diárias das notificações. Fica no topo do grafo de imports (importa alerts e maintenance; só as rotas importam este arquivo).
 import {db,type Executor,type Row} from './db';
-import {dayOf} from './days';
-import {emitAlert,labels,reminderCandidates,build,REPEATING,KEEP_DAYS,REMIND_MS,type AlertItem,type Access} from './alerts';
+import {dayOf,isDayBoundary,lastDay,dayText} from './days';
+import {osNumber} from './os-number';
+import {emitAlert,orderContext,brShort,labels,reminderCandidates,build,REPEATING,KEEP_DAYS,REMIND_MS,type AlertItem,type Access} from './alerts';
 import {ALERT_TYPES,type AlertType,type AlertRefs} from './alert-types';
 import {preventiveRows} from './maintenance';
 import {expiryStatus} from './document-status';
@@ -80,6 +81,49 @@ export async function sweepIfDue(now=new Date()):Promise<void>{
   if(await db().first('SELECT 1 FROM alert_sweeps WHERE day=?',day)){sweptDay=day;return;}
   if((await runDailySweep(now)).ran)sweptDay=day;
  }catch(e){lastFailure=now.getTime();console.error('[alertas] rotina diária falhou:',e instanceof Error?e.message:e);}
+}
+
+const LATE_LOCK=7420902,LATE_EVERY_MS=300000,LATE_BATCH=50,LATE_STALE_MS=86400000,LATE_STATUS:Record<string,string>={nao_iniciada:'não iniciada',em_execucao:'em execução',pausada:'pausada',bloqueada:'bloqueada'};
+let lateLastRun=0,lateFailure=0;
+/** Só para teste: zera o intervalo e o freio de falha de lateCheckIfDue. */
+export function resetLateBrake(){lateLastRun=0;lateFailure=0;}
+
+/** Etapa ou OS em atraso (7.3): passou do fim planejado sem concluir (`now<=fim` ainda não é atraso, como na linha do tempo da OS). Um aviso por etapa e fim planejado
+ * (`alert_step_late_seen`; a revisão troca a etapa do plano e um novo fim vencido avisa de novo). Atraso de mais de 24 h na primeira vez que a checagem o vê só fica marcado (estreia sem rajada).
+ * Numa transação, com trava consultiva (quem não pega sai na hora); no máximo 50 etapas por rodada, do fim mais antigo ao mais novo. Erro numa etapa desfaz a rodada inteira. */
+export async function runLateCheck(now=new Date()):Promise<{ran:boolean;alerted:number;skipped:number}>{
+ const at=now.toISOString();
+ return db().tx(async tx=>{
+  if(!(await tx.first<{ok:boolean}>('SELECT pg_try_advisory_xact_lock(?) ok',LATE_LOCK))?.ok)return {ran:false,alerted:0,skipped:0};
+  const rows=await tx.all<{id:string;status:string;name:string;planned_end:string;wo:string;number:number;org_id:string;free:number}>(`SELECT s.id,s.status,p.name,p.planned_end,w.id wo,w.number,w.org_id,t.system free
+   FROM os_steps s JOIN work_orders w ON w.id=s.work_order_id AND w.status IN ('programada','em_andamento') AND w.origin='planejada'
+   JOIN plan_steps p ON p.id=s.plan_step_id JOIN activity_types t ON t.id=w.activity_type_id
+   WHERE s.status IN ('nao_iniciada','em_execucao','pausada','bloqueada') AND p.planned_end IS NOT NULL AND p.planned_end<?
+   AND NOT EXISTS (SELECT 1 FROM alert_step_late_seen l WHERE l.os_step_id=s.id AND l.planned_end=p.planned_end)
+   ORDER BY p.planned_end,s.id LIMIT ?`,at,LATE_BATCH);
+  let alerted=0,skipped=0;
+  for(const r of rows){
+   const mark=(alertId:string|null)=>tx.run('INSERT INTO alert_step_late_seen(os_step_id,planned_end,alert_id,created_at) VALUES(?,?,?,?) ON CONFLICT (os_step_id,planned_end) DO NOTHING',r.id,r.planned_end,alertId,at);
+   if(now.getTime()-Date.parse(r.planned_end)>LATE_STALE_MS){await mark(null);skipped++;continue;}
+   const key='os_atraso:'+r.id+':'+r.planned_end,until=isDayBoundary(r.planned_end)?dayText(lastDay(r.planned_end)).slice(0,5):brShort(r.planned_end);
+   const id=await emitAlert(tx,{type:'os_atraso',dedupeKey:key,title:r.free?`${osNumber(r.number)} em atraso`:`Etapa “${r.name}” da ${osNumber(r.number)} em atraso`,
+    detail:`${await orderContext(tx,r.wo)} · previsto até ${until} · ${LATE_STATUS[r.status]}`,refs:{os:r.wo},orgId:r.org_id,at});
+   // `null` = erro engolido pelo ponto de salvamento ou chave já existente: com a chave em `alerts` só falta o visto; sem ela, desfaz a rodada.
+   const prior=id?null:await tx.first<{id:string}>('SELECT id FROM alerts WHERE dedupe_key=?',key);
+   if(!id&&!prior)throw new Error('Aviso de atraso não gravado.');
+   await mark(id??prior!.id);alerted+=id?1:0;
+  }
+  return {ran:true,alerted,skipped};
+ });
+}
+
+/** Roda a checagem de atraso no máximo a cada 5 min por instância (memória). Falha vai para o log, nunca derruba a consulta; depois de uma falha espera 10 minutos (o cron não usa o freio). */
+export async function lateCheckIfDue(now=new Date()):Promise<void>{
+ const t=now.getTime();
+ if(t-lateLastRun<LATE_EVERY_MS||t-lateFailure<RETRY_MS)return;
+ lateLastRun=t;
+ try{await runLateCheck(now);}
+ catch(e){lateFailure=t;console.error('[alertas] checagem de atraso falhou:',e instanceof Error?e.message:e);}
 }
 
 /** Causa de cada tipo que repete: a tabela e a condição que a mantêm aberta, e a ref do aviso que a aponta. Sem ref ou sem linha = resolvida (7.9).
