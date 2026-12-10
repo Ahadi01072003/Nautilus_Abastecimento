@@ -2,10 +2,11 @@
 // e ficha do equipamento. A situação é calculada (lib/document-status.ts), nunca gravada. Nada é apagado.
 // Acesso a tudo: quem tem "Manutenção" (a Gestão passa).
 import {db,type Row} from './db';
-import {AppError,required} from './domain';
+import {AppError,required,text} from './domain';
 import {type Member,requireAny} from './permissions';
 import {audit,idList} from './registry';
 import {saoPauloDate} from './sp-date';
+import {fileName,sniff,MAX_ATTACHMENT} from './finance-files';
 import {equipmentLines,type DocLine,type DocRecord,type DocTypeInfo} from './document-status';
 
 const id=()=>crypto.randomUUID();
@@ -144,8 +145,78 @@ async function saveType(a:Actor,b:Row){
  return {id:tid,message:'Tipo de documento salvo.'};
 }
 
+/** Data civil AAAA-MM-DD que existe no calendário (2026-02-30 não vale). */
+function civilDate(v:string){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;
+ const d=new Date(`${v}T00:00:00Z`);
+ return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v;
+}
+
+/** Anexa (documento novo) ou atualiza (versão nova) o documento ativo do par equipamento + tipo. Corpo binário; campos na URL. */
+export async function uploadDocument(member:Member,params:URLSearchParams,body:Uint8Array){
+ const a=await requireAny(member,['manutencao']) as Actor;
+ // Primeiro o corpo, depois os parâmetros e o banco.
+ if(!body.byteLength)throw new AppError('Arquivo vazio.');
+ if(body.byteLength>MAX_ATTACHMENT)throw new AppError('Arquivo acima de 4 MB.',413);
+ const contentType=sniff(body);
+ if(!contentType)throw new AppError('Envie PDF, JPG ou PNG.',415);
+ const equipmentId=required(params.get('equipment'),'Equipamento',100),typeId=required(params.get('type'),'Tipo de documento',100);
+ const expires=text(params.get('expires'),10),notes=text(params.get('notes'),300),name=fileName(params.get('name'));
+ if(expires&&!civilDate(expires))throw new AppError('Validade inválida.');
+ return await db().tx(async tx=>{
+  // Equipamento e tipo travados: dois envios do mesmo par esperam um ao outro, e o tipo não troca "Tem vencimento" no meio.
+  const e=await tx.first('SELECT id,tag,active FROM equipment WHERE id=? FOR UPDATE',equipmentId);
+  if(!e||e.active!==1)throw new AppError('Equipamento não encontrado ou inativo.',404);
+  const t=await tx.first('SELECT id,name,has_expiry,active FROM document_types WHERE id=? FOR UPDATE',typeId);
+  if(!t)throw new AppError('Tipo de documento não encontrado.',404);
+  if(t.has_expiry&&!expires)throw new AppError('Informe a validade.');
+  const expiresOn=t.has_expiry?expires:null;
+  let doc=await tx.first('SELECT id FROM equipment_documents WHERE equipment_id=? AND document_type_id=? AND status=?',e.id,t.id,'ativo');
+  const created=!doc,at=now();
+  if(!doc){
+   if(t.active!==1)throw new AppError('Tipo de documento inativo.');
+   doc={id:id()};
+   await tx.run('INSERT INTO equipment_documents(id,equipment_id,document_type_id,status,created_at,created_by,created_by_name) VALUES(?,?,?,?,?,?,?)',doc.id,e.id,t.id,'ativo',at,a.id,a.name);
+  }
+  const versionId=id();
+  await tx.run('INSERT INTO equipment_document_versions(id,document_id,expires_on,notes,file_name,content_type,size_bytes,content,created_at,created_by,created_by_name) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+   versionId,doc.id,expiresOn,notes,name,contentType,body.byteLength,Buffer.from(body.buffer,body.byteOffset,body.byteLength),at,a.id,a.name);
+  await audit(tx,a,created?'Manutenção: documento anexado':'Manutenção: documento atualizado',doc.id,
+   {equipment:e.tag,type:t.name,expiresOn,file:name,contentType,size:body.byteLength,versionId});
+  return {documentId:doc.id as string,versionId,created,message:created?`Documento anexado a ${e.tag}.`:`Documento de ${e.tag} atualizado.`};
+ });
+}
+
+/** Encerra um documento ativo com motivo; anexar de novo cria outro documento. */
+async function closeDocument(a:Actor,b:Row){
+ const docId=required(b.documentId,'Documento',100),reason=required(b.reason,'Motivo',300);
+ await db().tx(async tx=>{
+  const d=await tx.first('SELECT d.id,d.status,d.equipment_id,e.tag,t.name type_name FROM equipment_documents d JOIN equipment e ON e.id=d.equipment_id JOIN document_types t ON t.id=d.document_type_id WHERE d.id=? FOR UPDATE OF d',docId);
+  if(!d)throw new AppError('Documento não encontrado.',404);
+  if(d.status!=='ativo')throw new AppError('Este documento já está encerrado.',409);
+  await tx.run("UPDATE equipment_documents SET status='encerrado',closed_at=?,closed_by=?,closed_by_name=?,close_reason=? WHERE id=?",now(),a.id,a.name,reason,d.id);
+  await audit(tx,a,'Manutenção: documento encerrado',d.id,{equipment:d.tag,type:d.type_name,reason});
+ });
+ return {ok:true,message:'Documento encerrado.'};
+}
+
+/** Baixa o arquivo de uma versão, com os mesmos cabeçalhos do anexo do Financeiro; a leitura entra na auditoria. */
+export async function downloadDocument(member:Member,versionId:string){
+ const a=await requireAny(member,['manutencao']) as Actor;
+ const v=await db().first<Row>('SELECT v.*,d.id doc_id,e.tag,t.name type_name FROM equipment_document_versions v JOIN equipment_documents d ON d.id=v.document_id JOIN equipment e ON e.id=d.equipment_id JOIN document_types t ON t.id=d.document_type_id WHERE v.id=?',required(versionId,'Versão',100));
+ if(!v)throw new AppError('Documento não encontrado.',404);
+ await db().tx(tx=>audit(tx,a,'Exportação: documento de equipamento',v.doc_id,{equipment:v.tag,type:v.type_name,version:v.id,file:v.file_name}));
+ const content=Uint8Array.from(v.content as Uint8Array);
+ return new Response(content,{headers:{
+  'Content-Type':v.content_type,'Content-Length':String(content.byteLength),
+  'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(v.file_name)}`,
+  'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store',
+ }});
+}
+
 export async function documentsMutate(path:string,b:Row,member:Member):Promise<unknown>{
  const a=await requireAny(member,['manutencao']) as Actor;
  if(path==='maint/documents/type')return saveType(a,b);
+ if(path==='maint/documents/close')return closeDocument(a,b);
  throw new AppError('Ação não encontrada.',404);
 }

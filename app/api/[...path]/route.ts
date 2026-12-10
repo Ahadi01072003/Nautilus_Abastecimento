@@ -13,7 +13,7 @@ import {centralState} from '@/lib/central';
 import {pollAlerts,discountMore,listAlerts,markAlertsRead,alertAccess} from '@/lib/alerts';
 import {runDailySweep,sweepIfDue,dueReminders} from '@/lib/alert-jobs';
 import {profileDefaults,saveProfileDefaults} from '@/lib/alert-config';
-import {documentsBoard,documentsEquipment,documentsMutate} from '@/lib/documents';
+import {documentsBoard,documentsEquipment,documentsMutate,uploadDocument,downloadDocument} from '@/lib/documents';
 import {maintenancePanel,maintenanceCriteria,maintenanceRecord,maintenanceRecords,maintenanceReadings,maintenanceMutate} from '@/lib/maintenance';
 import {maintenanceKpis,maintenanceKpisEquipment} from '@/lib/maintenance-kpis';
 import {equipmentChecklists,equipmentChecklist,equipmentChecklistMutate,openNcGroups} from '@/lib/equipment-checklist';
@@ -87,6 +87,7 @@ export async function GET(req:Request){try{
  if(path==='alerts/profile-defaults'){await rateLimit(member.id,'read');return json(await profileDefaults(member));}
  if(path==='central'){await rateLimit(member.id,'read');return json(await centralState(member));}
  if(path==='maint/documents'){await rateLimit(member.id,'read');return json(await documentsBoard(member));}
+ if(path==='maint/documents/download'){await rateLimit(member.id,'read');return await downloadDocument(member,url.searchParams.get('id')||'');}
  if(path==='maint/documents/equipment'){await rateLimit(member.id,'read');return json(await documentsEquipment(member,url.searchParams.get('id')||''));}
  if(path==='maint/kpis'){await rateLimit(member.id,'read');return json(await maintenanceKpis(member,url));}
  if(path==='maint/kpis/equipment'){await rateLimit(member.id,'read');return json(await maintenanceKpisEquipment(member,url));}
@@ -154,6 +155,8 @@ export async function POST(req:Request){try{
  await rateLimit(member.id,'write');if(path==='emails/test')await rateLimit(member.id,'email_test');
  // Anexo do Financeiro: corpo binário (até 4 MB), lido antes e no lugar do JSON.
  if(path==='finance/attachments')return json(await uploadAttachment(member,new URL(req.url).searchParams,await readAttachmentBody(req)));
+ // Documento de equipamento: corpo binário (até 4 MB), como o anexo do Financeiro.
+ if(path==='maint/documents/file')return json(await uploadDocument(member,new URL(req.url).searchParams,await readAttachmentBody(req)));
  if(path==='tools/loan-file')return json(await uploadLoanFile(member,new URL(req.url).searchParams,await readAttachmentBody(req)));
  // Fluxos e checklists levam várias etapas/perguntas por envio.
  // Empréstimo, assinatura e devolução levam as duas assinaturas feitas na tela (até 400 KB cada).
