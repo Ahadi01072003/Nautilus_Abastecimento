@@ -34,6 +34,7 @@ test('emitAlert: o autor que resolve a causa só ganha o recibo já lido e mostr
  await clean();const id=await emit('corretiva_aberta',{actorId:mant.id});
  const r=(await db.first<{created_at:string;read_at:string;shown_at:string}>('SELECT created_at,read_at,shown_at FROM alert_receipts WHERE alert_id=? AND member_id=?',id,mant.id))!;
  assert.equal(r.read_at,r.created_at);assert.equal(r.shown_at,r.created_at);
+ assert.equal((await db.first<{hidden:boolean}>('SELECT hidden FROM alert_receipts WHERE alert_id=? AND member_id=?',id,mant.id))!.hidden,true,'recibo oculto do autor');
  assert.equal((await pollAlerts(mant,'')).items.length,0);
  const feed=await listAlerts(mant);assert.equal(feed.items.length,0);assert.equal(feed.unread,0);
  assert.equal((await pollAlerts(gestao,'')).items.length,1);

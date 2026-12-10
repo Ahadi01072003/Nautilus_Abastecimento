@@ -9,7 +9,7 @@ import {planningMutate,planDetail} from '../lib/planning';
 import {operationMutate} from '../lib/operation';
 import {maintenanceMutate} from '../lib/maintenance';
 import {conditionMutate} from '../lib/condition';
-import {emitAlert,pollAlerts} from '../lib/alerts';
+import {emitAlert,pollAlerts,listAlerts} from '../lib/alerts';
 import {dueReminders,openCauses,checkOpenCauses,runDailySweep} from '../lib/alert-jobs';
 import {dateOf,localDay} from '../lib/maintenance-cycle';
 import type {AlertType,AlertRefs} from '../lib/alert-types';
@@ -116,6 +116,8 @@ test('lembrete: corretiva aberta volta ao Mantenedor depois de 1 h, não antes, 
  assert.deepEqual(await dueReminders(tech,later(t0,30)),[]);
  const mine=await dueReminders(tech,later(t0,61));
  assert.deepEqual(mine.map(i=>i.id),[alert.id]);assert.equal(mine[0].reminder,true);
+ assert.equal((await receipt(alert.id,tech))!.hidden,false,'o primeiro lembrete torna o recibo do autor visível');
+ assert.ok((await listAlerts(tech)).items.some(i=>i.id===alert.id),'e o aviso passa a constar no sino');
 });
 
 test('lembrete: só quem resolve — o Operador vê a NC crítica uma vez e não é lembrado; o Mantenedor é lembrado',async()=>{
@@ -274,4 +276,33 @@ test('causa: combustível desativado encerra o estoque mínimo',async()=>{
  try{assert.equal(await open('estoque_minimo',alert.id,{request:rq}),false,'combustível inativo não repete')}
  finally{await db.run("UPDATE fuels SET active=1 WHERE id='diesel'")}
  assert.equal(await open('estoque_minimo',alert.id,{request:rq}),true,'reativado, volta a valer');
+});
+
+test('lembrete: aviso de OS de outra organização não lembra quem tem escopo diferente',async()=>{
+ // Impacto que pausa uma OS da organização OPS: o Planejador com escopo só em outra organização não é lembrado; o sem escopo e a Gestão são.
+ const other=(await registryMutate('registry/orgs',{name:'Outro cliente',acronym:'OUT',category:'cliente',color:'#7A2B5F'},manager) as {id:string}).id;
+ const scoped=await withCaps(await addMember(db,'planner'),['planejamento'],'planner');
+ await db.run('UPDATE members SET org_scope=ARRAY[?]::text[] WHERE id=?',other,scoped.id);
+ const wo=await launch();
+ const step=(await db.first<Row>('SELECT id FROM os_steps WHERE work_order_id=?',wo))!;
+ await ops('start',{stepId:step.id});
+ const imp=await ops('note',{stepId:step.id,kind:'impacto',pausesOs:true,categoryId:catImpact,description:'Material não chegou'});
+ const a=(await db.first<Row>("SELECT id FROM alerts WHERE type='os_impacto' AND refs->>'occurrence'=?",imp.id))!.id as string;
+ assert.ok(await receipt(a,planner),'sem escopo: recebeu');assert.equal(await receipt(a,scoped),null,'escopo de outra organização: sem recibo');
+ // Mesmo com um recibo antigo (escopo trocado depois do aviso), o lembrete confere o escopo atual.
+ await db.run('INSERT INTO alert_receipts(alert_id,member_id,created_at) SELECT id,?,created_at FROM alerts WHERE id=?',scoped.id,a);
+ const t=later(new Date(),90);
+ assert.deepEqual(await dueReminders(scoped,t),[],'escopo de outra organização: nenhum lembrete');
+ assert.deepEqual((await dueReminders(planner,t)).map(i=>i.id),[a],'sem escopo: lembrado');
+});
+
+test('lembrete: acesso revogado depois do aviso encerra os lembretes',async()=>{
+ const t=await addMember(db,'maintainer');
+ const {alert}=await corrective();
+ await pollAlerts(t,'');
+ const t0=new Date();
+ assert.equal((await dueReminders(t,later(t0,61))).length,1,'com acesso, lembra');
+ await db.run("UPDATE members SET profile='almoxarife',capabilities='{}' WHERE id=?",t.id);
+ assert.deepEqual(await dueReminders(t,later(t0,125)),[],'acesso revogado: nenhum lembrete');
+ assert.ok(await alertRow(alert.id),'o aviso segue existindo para os demais');
 });
