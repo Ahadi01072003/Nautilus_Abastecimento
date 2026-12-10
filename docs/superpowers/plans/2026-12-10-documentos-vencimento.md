@@ -35,7 +35,7 @@
 
 ---
 
-### Tarefa 1: Migração 0042 (tabelas, guardas e padrões de aviso)
+### Task 1 (Tarefa 1): Migração 0042 (tabelas, guardas e padrões de aviso)
 
 **Files:**
 - Create: `db/migrations/0042_documentos.sql`
@@ -60,7 +60,7 @@
 - [ ] **Passo 4: Rodar e ver passar**; rodar também `tests/alert-types.test.ts` — o teste `'migração 0041: tabelas e padrões por perfil'` compara com `DEFAULT_PROFILE_TYPES` e vai falhar até a Tarefa 5; anote isso no relatório e **não** altere esse teste aqui.
 - [ ] **Passo 5: Commit** — `Documentos: migração 0042 (tipos, exigências, documentos e versões)`.
 
-### Tarefa 2: Situação de um documento (módulo puro)
+### Task 2 (Tarefa 2): Situação de um documento (módulo puro)
 
 **Files:**
 - Create: `lib/document-status.ts`
@@ -91,7 +91,7 @@
 - [ ] **Passo 4: Rodar e ver passar.**
 - [ ] **Passo 5: Commit** — `Documentos: situação por data civil de Brasília`.
 
-### Tarefa 3: Catálogo de tipos e leituras (quadro e ficha)
+### Task 3 (Tarefa 3): Catálogo de tipos e leituras (quadro e ficha)
 
 **Files:**
 - Create: `lib/documents.ts`
@@ -118,7 +118,7 @@
 - [ ] **Passo 4: Rodar e ver passar.**
 - [ ] **Passo 5: Commit** — `Documentos: tipos, quadro da frota e ficha do equipamento`.
 
-### Tarefa 4: Envio, atualização, encerramento e download
+### Task 4 (Tarefa 4): Envio, atualização, encerramento e download
 
 **Files:**
 - Modify: `lib/documents.ts`, `app/api/[...path]/route.ts` (POST binário `maint/documents/file` antes do `boundedJSON`, como `finance/attachments`; GET `maint/documents/download`)
@@ -143,7 +143,7 @@
 - [ ] **Passo 4: Rodar e ver passar** (com os testes da Tarefa 3).
 - [ ] **Passo 5: Commit** — `Documentos: anexar, atualizar, encerrar e baixar`.
 
-### Tarefa 5: Avisos de documento na rotina das 08h
+### Task 5 (Tarefa 5): Avisos de documento na rotina das 08h
 
 **Files:**
 - Modify: `lib/alert-types.ts`, `lib/alert-jobs.ts`, `app/workspace.tsx` (só `openLink`)
@@ -168,7 +168,7 @@
 - [ ] **Passo 4: Rodar e ver passar:** `tests/alerts-documents.test.ts`, `tests/alert-types.test.ts`, `tests/alerts-sweep.test.ts`, `tests/alerts-config.test.ts`, `tests/documents-schema.test.ts`.
 - [ ] **Passo 5: Commit** — `Documentos: avisos diários de vencendo e vencidos`.
 
-### Tarefa 6: Aba Manutenção › Documentos
+### Task 6 (Tarefa 6): Aba Manutenção › Documentos
 
 **Files:**
 - Create: `app/equipment-documents.tsx` (quadro e ficha), `app/equipment-documents-dialogs.tsx` (Tipos de documento, Anexar/Atualizar, Encerrar), `app/documents.css` (escopo `.docs`), `app/image-reduce.ts`
@@ -189,7 +189,7 @@
 - [ ] **Passo 5: Rodar** `npm run typecheck`, `npm run lint` e os testes das Tarefas 2 a 5.
 - [ ] **Passo 6: Commit** — `Documentos: aba Manutenção › Documentos (quadro, ficha e diálogos)`.
 
-### Tarefa 7: Documentos na simulação
+### Task 7 (Tarefa 7): Documentos na simulação
 
 **Files:**
 - Create: `scripts/sim/documentos-sim.ts` (CLI) e `scripts/sim/documentos-sql.ts` (gera o SQL)
