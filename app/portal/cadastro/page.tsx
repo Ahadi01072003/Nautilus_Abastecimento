@@ -1,7 +1,7 @@
 'use client';
 // Cadastro próprio da empresa no portal (sem senha): o Comercial analisa e, na aprovação, o cliente recebe o link para criar a senha.
 import Link from 'next/link';
-import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ChangeEvent,type FormEvent} from 'react';
 import {AccessFrame,Alert,errorText,portalPost} from '../portal-kit';
 
 const UFS=['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
@@ -9,10 +9,25 @@ const GENERIC='Não foi possível concluir o cadastro com estes dados.';
 const EMPTY={cnpj:'',legalName:'',tradeName:'',companyPhone:'',city:'',uf:'',personName:'',jobTitle:'',personPhone:'',email:'',website:''};
 type Form=typeof EMPTY;
 
-/** Máscara do CNPJ enquanto digita: 12.345.678/0001-90 (só os 14 primeiros dígitos). */
+/** Normaliza o que foi digitado ou colado: tira o rótulo "CNPJ:", separadores e símbolos; maiúsculas; letras só até a 12ª posição (as duas últimas são números). */
+function cnpjChars(v:string){
+ const raw=v.replace(/^\s*CNPJ\s*:?/i,'').toUpperCase().replace(/[^0-9A-Z]/g,'');
+ let out='';
+ for(const c of raw){if(out.length>=14)break;if(out.length>=12&&!/\d/.test(c))continue;out+=c;}
+ return out;
+}
+
+/** Máscara do CNPJ enquanto digita (numérico ou alfanumérico): 12.ABC.345/01DE-35. */
 function maskCnpj(v:string){
- const d=v.replace(/\D/g,'').slice(0,14);
- return d.replace(/^(\d{2})(\d)/,'$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/,'$1.$2.$3').replace(/\.(\d{3})(\d)/,'.$1/$2').replace(/(\d{4})(\d)/,'$1-$2');
+ return cnpjChars(v).replace(/^(.{2})(.)/,'$1.$2').replace(/^(.{2}\..{3})(.)/,'$1.$2').replace(/^(.{2}\..{3}\..{3})(.)/,'$1/$2').replace(/^(.{2}\..{3}\..{3}\/.{4})(.)/,'$1-$2');
+}
+
+/** Posição do cursor no texto mascarado depois de `n` caracteres úteis (letras e números). */
+function caretAfter(masked:string,n:number){
+ if(n<=0)return 0;
+ let seen=0;
+ for(let i=0;i<masked.length;i++){if(/[0-9A-Z]/.test(masked[i])&&++seen===n)return i+1;}
+ return masked.length;
 }
 
 export default function CadastroPage(){
@@ -21,9 +36,24 @@ export default function CadastroPage(){
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState<{text:string;n:number}|null>(null);
  const alertRef=useRef<HTMLDivElement>(null);
+ const cnpjRef=useRef<HTMLInputElement>(null);
+ const caret=useRef<number|null>(null);
  const sending=useRef(false);
  const [done,setDone]=useState('');
  const set=(k:keyof Form)=>(ev:{target:{value:string}})=>setF(s=>({...s,[k]:ev.target.value}));
+
+ // Editar no meio não leva o cursor para o fim: depois da máscara, recoloca-o depois do mesmo número de caracteres úteis.
+ function onCnpj(ev:ChangeEvent<HTMLInputElement>){
+  const el=ev.target,pos=el.selectionStart??el.value.length;
+  caret.current=cnpjChars(el.value.slice(0,pos)).length;
+  setF(s=>({...s,cnpj:maskCnpj(el.value)}));
+ }
+ useLayoutEffect(()=>{
+  const el=cnpjRef.current;
+  if(caret.current===null||!el||document.activeElement!==el)return;
+  const p=caretAfter(f.cnpj,caret.current);
+  el.setSelectionRange(p,p);caret.current=null;
+ },[f.cnpj]);
 
  async function submit(ev:FormEvent){
   ev.preventDefault();
@@ -60,7 +90,8 @@ export default function CadastroPage(){
      <legend>Empresa</legend>
      <div className="c-grid">
       <label className="p-field"><span>CNPJ</span>
-       <input className="p-input" name="cnpj" value={f.cnpj} onChange={ev=>setF(s=>({...s,cnpj:maskCnpj(ev.target.value)}))} inputMode="numeric" autoComplete="off" placeholder="00.000.000/0000-00" maxLength={18} required autoFocus/>
+       <input className="p-input" name="cnpj" value={f.cnpj} ref={cnpjRef} onChange={onCnpj} inputMode="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" placeholder="00.000.000/0000-00" required aria-describedby="cnpj-dica"/>
+       <small id="cnpj-dica" className="c-fine">Números ou letras: o CNPJ novo da Receita pode ter letras.</small>
       </label>
       <label className="p-field"><span>Razão social</span>
        <input className="p-input" name="legalName" value={f.legalName} onChange={set('legalName')} autoComplete="organization" maxLength={120} required/>
@@ -69,7 +100,7 @@ export default function CadastroPage(){
        <input className="p-input" name="tradeName" value={f.tradeName} onChange={set('tradeName')} autoComplete="off" maxLength={120}/>
       </label>
       <label className="p-field c-third"><span>Telefone da empresa</span>
-       <input className="p-input" name="companyPhone" type="tel" value={f.companyPhone} onChange={set('companyPhone')} autoComplete="tel" maxLength={20} required/>
+       <input className="p-input" name="companyPhone" type="tel" value={f.companyPhone} onChange={set('companyPhone')} autoComplete="off" maxLength={20} required/>
       </label>
       <label className="p-field c-third"><span>Cidade</span>
        <input className="p-input" name="city" value={f.city} onChange={set('city')} autoComplete="address-level2" maxLength={120} required/>

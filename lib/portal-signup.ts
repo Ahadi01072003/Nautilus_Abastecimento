@@ -41,7 +41,7 @@ const lockQueue=(tx:Executor)=>tx.first("SELECT pg_advisory_xact_lock(hashtext('
 /** Cadastro vindo do portal, sem sessão. Validação clara → teto (503) → e-mail existente (recusa genérica) → classificação e INSERT, numa transação. */
 export async function submitSignup(ex:Database,raw:Row):Promise<{ok:true;message:string}>{
  // Campo-isca `website` (escondido na tela): preenchido só por robô. Mesma resposta de sucesso, sem gravar nem avisar.
- if(typeof raw.website==='string'&&raw.website.trim())return {ok:true,message:SUCCESS};
+ if(typeof raw.website==='string'&&raw.website.trim()){console.warn('portal signup: isca preenchida');return {ok:true,message:SUCCESS};}
  const input:Row=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,clean(v)]));
  if(input.acceptTerms!==true)throw new AppError('Aceite os termos de uso para continuar.');
  const cnpj=cnpjDigits(input.cnpj);

@@ -3,9 +3,9 @@
 -- Idempotente: reaplicar não muda nada (IF NOT EXISTS, preenchimento só onde falta).
 SET LOCAL lock_timeout='15s';
 
--- Uma empresa pode ter vários CNPJs; um CNPJ é de uma empresa só. A raiz (8 primeiros dígitos) liga matriz e filiais.
+-- Uma empresa pode ter vários CNPJs; um CNPJ é de uma empresa só. A raiz (8 primeiros caracteres) liga matriz e filiais.
 CREATE TABLE IF NOT EXISTS org_cnpjs (
-  cnpj char(14) PRIMARY KEY CHECK (cnpj ~ '^\d{14}$'),
+  cnpj char(14) PRIMARY KEY CHECK (cnpj ~ '^[0-9A-Z]{12}[0-9]{2}$'),
   org_id text NOT NULL REFERENCES requester_orgs(id),
   created_at text NOT NULL,
   created_by text REFERENCES members(id),
@@ -36,7 +36,7 @@ CREATE INDEX IF NOT EXISTS portal_client_class_history_org_idx ON portal_client_
 CREATE TABLE IF NOT EXISTS portal_signups (
   id text PRIMARY KEY,
   kind text NOT NULL CHECK (kind IN ('empresa_nova','acesso')),
-  cnpj char(14) NOT NULL CHECK (cnpj ~ '^\d{14}$'),
+  cnpj char(14) NOT NULL CHECK (cnpj ~ '^[0-9A-Z]{12}[0-9]{2}$'),
   legal_name text NOT NULL,
   trade_name text NOT NULL DEFAULT '',
   company_phone text NOT NULL,

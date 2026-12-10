@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {freshDatabase,addPortalClient,addPortalUser,addMember} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {portalLogin,acceptInvite} from '../lib/portal-auth';
+import {cnpjCheckDigits,cnpjDigits} from '../lib/cnpj';
 import {submitSignup,similarOrgs,pendingSignups,listSignups,signupDetail,approveSignup,refuseSignup,reopenSignup} from '../lib/portal-signup';
 import {commercialGet,commercialMutate} from '../lib/portal-admin';
 import {TERMS_VERSION} from '../lib/portal-terms';
@@ -114,6 +115,24 @@ test('cadastro: e-mail com conta, em análise ou recusado recebe a recusa genér
  await rejects(submitSignup(db,base({email:em})),400,GENERIC);
 });
 
+test('cadastro: CNPJ alfanumérico entra e acha a mesma raiz',async()=>{
+ const grupo=await bareOrg('Grupo Alfa'),matriz='12ABC34501DE35';
+ assert.equal(cnpjDigits('12.abc.345/01de-35'),matriz);
+ await link(grupo,matriz);
+ // Outra filial da raiz 12ABC345: o DV vem da função nova (conferido à mão no relatório).
+ const filial='12ABC3450002'+cnpjCheckDigits('12ABC3450002');
+ assert.match(filial,/^12ABC3450002\d\d$/);assert.notEqual(filial,matriz);
+ const b=base({cnpj:filial.replace(/^(..)(...)(...)(....)(..)$/,'$1.$2.$3/$4-$5').toLowerCase()});
+ await submitSignup(db,b);
+ const s=await open(b.email as string);
+ assert.equal(s.cnpj,filial);assert.equal(s.kind,'empresa_nova');assert.equal(s.target_org_id,grupo);
+ const d=await signupDetail(db,s.id as string);
+ assert.ok(d.suggestions.some(x=>x.orgId===grupo&&x.reason==='raiz'),JSON.stringify(d.suggestions));
+ // O CNPJ exato (alfanumérico) de empresa vinculada vence a raiz.
+ const e=base({cnpj:matriz});await submitSignup(db,e);
+ assert.equal((await open(e.email as string)).target_org_id,grupo);
+});
+
 test('cadastro: termos não aceitos, CNPJ inválido e UF inválida têm mensagem clara',async()=>{
  await rejects(submitSignup(db,base({acceptTerms:false})),400,/termos/i);
  await rejects(submitSignup(db,base({acceptTerms:'true'})),400,/termos/i);
@@ -158,7 +177,9 @@ test('cadastro: teto por CNPJ (11º) e teto geral (101º)',async()=>{
 test('cadastro: campo-isca website preenchido devolve o sucesso sem gravar nada',async()=>{
  const b=base({website:'http://spam.example'});
  const antes=(await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,alertas=(await db.first<{n:number}>("SELECT count(*)::int n FROM alerts WHERE type='portal_cadastro'"))!.n;
- assert.deepEqual(await submitSignup(db,b),{ok:true,message:OK});
+ const avisos:unknown[][]=[],warn=console.warn;console.warn=(...a:unknown[])=>{avisos.push(a);};
+ try{assert.deepEqual(await submitSignup(db,b),{ok:true,message:OK});}finally{console.warn=warn;}
+ assert.deepEqual(avisos,[['portal signup: isca preenchida']],'um aviso curto, sem dados pessoais');
  // Mesmo com dados inválidos o robô recebe o sucesso, sem aviso.
  assert.deepEqual(await submitSignup(db,base({website:'x',cnpj:'1',acceptTerms:false})),{ok:true,message:OK});
  assert.equal((await db.first<{n:number}>('SELECT count(*)::int n FROM portal_signups'))!.n,antes);

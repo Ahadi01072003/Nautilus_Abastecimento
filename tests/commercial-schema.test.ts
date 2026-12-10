@@ -82,6 +82,23 @@ test('migração 0044: CNPJ único entre empresas',async()=>{
  }finally{await t.drop();}
 });
 
+test('migração 0044: CNPJ alfanumérico aceito, minúscula recusada',async()=>{
+ const t=await freshDatabase();
+ try{
+  const db=t.database;
+  await addOrg(db,'a');
+  const add=(cnpj:string)=>db.run('INSERT INTO org_cnpjs(cnpj,org_id,created_at) VALUES(?,?,?)',cnpj,'a',NOW);
+  const sign=(id:string,cnpj:string)=>db.run("INSERT INTO portal_signups(id,kind,cnpj,legal_name,company_phone,city,uf,person_name,email,person_phone,job_title,terms_version,terms_accepted_at,created_at) VALUES(?,'empresa_nova',?,'E','1','R','RJ','F',?,'1','G',1,?,?)",id,cnpj,id+'@x.com',NOW,NOW);
+  await add('12ABC34501DE35');
+  assert.equal(await code(add('12abc34501de36')),'23514');
+  assert.equal(await code(add('12ABC34501DE3A')),'23514');
+  assert.equal(await code(add('12ABC34501DE')),'23514');
+  await sign('a1','12ABC34501DE35');
+  assert.equal(await code(sign('a2','12abc34501de35')),'23514');
+  assert.equal(await code(sign('a3','12ABC34501DEA5')),'23514');
+ }finally{await t.drop();}
+});
+
 test('migração 0044: cadastro com e-mail em aberto é único',async()=>{
  const t=await freshDatabase();
  try{
