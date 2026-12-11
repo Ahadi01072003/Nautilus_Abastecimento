@@ -8,6 +8,7 @@ import type {CSSProperties} from 'react';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {SESSION_COOKIE,sessionMember} from '@/lib/auth';
+import {requirePage} from '@/lib/screen-routes';
 import {agendaData} from '@/lib/agenda';
 import {osNumber} from '@/lib/planning';
 import {db,type Row} from '@/lib/db';
@@ -165,7 +166,7 @@ export default async function Agenda({searchParams}:{searchParams:Search}){
  const member=await sessionMember(token).catch(()=>null);
  if(!member||member.must_change_password)redirect('/');
  let r:Awaited<ReturnType<typeof agendaData>>;
- try{await rateLimit(member.id,'export');r=await agendaData(member,{from:one(s.inicio),to:one(s.fim),sector:one(s.setor)});}
+ try{await requirePage(member,'/agenda');await rateLimit(member.id,'export');r=await agendaData(member,{from:one(s.inicio),to:one(s.fim),sector:one(s.setor)});}
  catch(e){if(!(e instanceof AppError))throw e;return <main><style>{css}</style><div className="err"><h1>Agenda indisponível</h1><p>{e.message}</p></div></main>;}
  await db().tx(tx=>audit(tx,member,'Exportação: agenda de OS',`agenda:${one(s.inicio)}:${one(s.fim)}:${one(s.setor)||'todos'}`,{from:one(s.inicio),to:one(s.fim),sector:one(s.setor)||null,orders:r.orders.length}));
  const t0=Date.parse(r.period.from),t1=Date.parse(r.period.to),sum=r.summary;

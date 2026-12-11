@@ -5,7 +5,8 @@ import {db,type Row} from './db';
 import {dailyRows,forecastRows} from './finance';
 import {requestRows} from './finance-requests';
 import {AppError,isoDay} from './domain';
-import {type Member,isManager,canSeeOrders,loadAccess,has} from './permissions';
+import {type Member,isManager,loadAccess,modules,effectiveCaps} from './permissions';
+import {exportableSets} from './screens';
 import {osNumber} from './planning';
 import {audit} from './registry';
 import {xlsx,csv,zip,type Sheet,type Cell} from './files';
@@ -133,8 +134,20 @@ export const DATASETS:Record<string,Def>={
   map:r=>[osNumber(r.number),`${r.code} · ${r.title}`,r.version,MOMENT[r.moment],r.equipment_tag,r.status==='concluido'?'Concluído':'Em preenchimento',r.answers,r.nc,r.created_by_name,d(r.created_at),r.completed_by_name,d(r.completed_at),r.work_order_id]},
 };
 
-/** Conjuntos que o usuário pode exportar (o servidor confere de novo a cada pedido). */
-export function allowedSets(a:Member){return Object.entries(DATASETS).filter(([,def])=>def.group==='abastecimento'?isManager(a):def.group==='financeiro'?isManager(a)||has(a,'financeiro'):isManager(a)||canSeeOrders(a)).map(([k])=>k);}
+/** Conjuntos que o usuário pode exportar: o acesso do grupo (Abastecimento só o gestor; Financeiro quem
+ * tem o acesso; Operação quem consulta OS) e uma das telas de origem do conjunto (lib/screens.ts).
+ * O servidor confere de novo a cada pedido. */
+export function allowedSets(a:Member){
+ const sets=exportableSets(a.profile,effectiveCaps(a.profile,a.capabilities),modules(a));
+ return Object.keys(DATASETS).filter(k=>sets.includes(k));
+}
+/** Organizações para o filtro da Exportação (no escopo da pessoa), sem depender das telas de origem. */
+export async function exportRefs(member:Member){
+ const a=await loadAccess(member);
+ const scope=isManager(a)||!a.org_scope.length?null:a.org_scope;
+ const orgs=await db().all('SELECT id,name,acronym,category,color,active FROM requester_orgs ORDER BY name');
+ return {sets:allowedSets(a),orgs:orgs.filter(o=>!scope||scope.includes(o.id))};
+}
 
 async function prepare(member:Member,url:URL){
  const a=await loadAccess(member);
