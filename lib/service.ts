@@ -36,6 +36,10 @@ async function checkMeter(tx:Executor,equipmentId:string,at:string,start:number,
 }
 const idOf=(value:unknown,label:string)=>required(value,label,100);
 const flag=(value:unknown)=>value===false?0:1;
+/** Equipamento sem combustível compatível no cadastro não entra no Abastecimento. */
+function noFuel(e:Row|null){
+ if(e&&!e.fuel_ids?.length)throw new AppError(`O equipamento ${e.tag} não tem combustível compatível no cadastro e não recebe abastecimento. Se ele passou a abastecer, ajuste o cadastro em Cadastros gerais › Equipamentos.`);
+}
 
 export async function state(a:Member,page=0){
  if(!Number.isSafeInteger(page)||page<0||page>10000)throw new AppError('Página inválida.');
@@ -48,7 +52,8 @@ export async function state(a:Member,page=0){
  const none=Promise.resolve([] as Row[]);
  const [fuels,equipment,operators,supplies,movements,requests,holidays,stats,daily,appointments,executors,notifications,appointmentCount,supplyCount]=await Promise.all([
   all(manager?'SELECT * FROM fuels ORDER BY name':`SELECT id,name,unit,integral,active${fueler?',stock_milli':''} FROM fuels WHERE active=1 ORDER BY name`),
-  all(manager?'SELECT * FROM equipment ORDER BY tag':'SELECT id,tag,description,type,fuel_ids,active FROM equipment WHERE active=1 ORDER BY tag'),
+  // Equipamento sem combustível compatível não abastece: fica fora de todas as listas do Abastecimento.
+  all(manager?'SELECT * FROM equipment WHERE cardinality(fuel_ids)>0 ORDER BY tag':'SELECT id,tag,description,type,fuel_ids,active FROM equipment WHERE active=1 AND cardinality(fuel_ids)>0 ORDER BY tag'),
   manager||fueler?all('SELECT id,name,badge,active FROM operators'+(manager?'':' WHERE active=1')+' ORDER BY name'):none,
   manager||fueler?all('SELECT s.id,s.appointment_id,s.fuel_id,s.equipment_id,s.operator_id,s.quantity_milli,s.occurred_at,s.created_at,s.author_id,s.author_name,s.equipment_tag,s.equipment_name,s.operator_name,s.fuel_name,s.unit,s.hourmeter_milli,s.hourmeter_end_milli,s.notes,s.status,s.cancel_reason FROM supplies s'+supplyWhere+' ORDER BY s.occurred_at DESC LIMIT ? OFFSET ?',...supplyArgs,limit,offset):none,
   manager?all('SELECT m.*,f.name fuel_name,f.unit FROM movements m JOIN fuels f ON f.id=m.fuel_id ORDER BY m.occurred_at DESC LIMIT 200'):none,
@@ -82,6 +87,7 @@ export async function mutate(path:string,b:Row,a:Member){
   const previous=await first('SELECT id,requester_id FROM appointments WHERE operation_key=?',key);
   if(previous){if(previous.requester_id!==a.id)throw new AppError('Esta solicitação pertence a outra pessoa.',403);return {id:previous.id,repeated:true};}
   const [e,f]=await Promise.all([first('SELECT * FROM equipment WHERE id=? AND active=1',idOf(b.equipmentId,'Equipamento')),first('SELECT * FROM fuels WHERE id=? AND active=1',idOf(b.fuelId,'Tipo de abastecimento'))]);
+  noFuel(e);
   if(!e||!f)throw new AppError('Selecione equipamento e combustível ativos.');
   if(!e.fuel_ids.includes(f.id))throw new AppError('Combustível incompatível com este equipamento.');
   const hour=milli(b.hourmeter,false,true),created=id();
@@ -99,6 +105,10 @@ export async function mutate(path:string,b:Row,a:Member){
   if(b.assignedMemberId&&!assigned)throw new AppError('Escolha uma pessoa ativa da equipe de abastecimento.');
   const previous=await first('SELECT * FROM appointments WHERE id=?',aid);
   if(!previous||!['requested','scheduled'].includes(previous.status))throw new AppError('Solicitação já encerrada ou não encontrada.',409);
+  // Uma solicitação reaberta (consumo cancelado) pode apontar para equipamento que deixou de abastecer.
+  const target=await first('SELECT tag,fuel_ids,active FROM equipment WHERE id=?',previous.equipment_id);
+  if(target&&!target.fuel_ids.length)throw new AppError(`O equipamento ${target.tag} não tem mais combustível compatível no cadastro e não recebe abastecimento. Cancele a solicitação ou ajuste o cadastro do equipamento.`,409);
+  if(target&&!target.fuel_ids.includes(previous.fuel_id))throw new AppError(`O equipamento ${target.tag} não aceita mais ${previous.fuel_name}. Cancele a solicitação ou ajuste o cadastro do equipamento.`,409);
   await db().tx(async tx=>{
    const changed=await tx.run("UPDATE appointments SET status='scheduled',scheduled_at=?,assigned_member_id=?,assigned_name=?,scheduled_by_id=?,scheduled_by_name=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status IN ('requested','scheduled')",date,assigned?.id||null,assigned?.name||null,a.id,a.name,t,aid,version);
    if(!changed)throw new AppError('A solicitação mudou. Atualize a tela antes de agendar.',409);
@@ -126,6 +136,7 @@ export async function mutate(path:string,b:Row,a:Member){
   requireProfile(a,['fueler','manager']);const key=required(b.operationKey,'Identificador da operação',100);
   const previous=await first('SELECT id,author_id FROM supplies WHERE operation_key=?',key);if(previous){if(previous.author_id!==a.id)throw new AppError('Operação já utilizada.',409);return {id:previous.id,repeated:true};}
   const [f,e,o]=await Promise.all([first('SELECT * FROM fuels WHERE id=? AND active=1',idOf(b.fuelId,'Combustível')),first('SELECT * FROM equipment WHERE id=? AND active=1',idOf(b.equipmentId,'Equipamento')),first('SELECT * FROM operators WHERE id=? AND active=1',idOf(b.operatorId,'Operador'))]);
+  noFuel(e);
   if(!f||!e||!o)throw new AppError('Selecione combustível, equipamento e operador ativos.');
   if(!e.fuel_ids.includes(f.id))throw new AppError('Combustível incompatível com este equipamento.');
   const quantity=milli(b.quantity,!!f.integral),date=dateISO(b.occurredAt),notes=text(b.notes,1200);

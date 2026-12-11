@@ -156,10 +156,11 @@ export async function registryMutate(path:string,b:Row,member:Member){
  if(path==='registry/equipment'){
   const old=await existing('equipment',b.id,'Equipamento');
   const tag=required(b.tag,'TAG',60).toUpperCase(),description=required(b.description,'Descrição',250),capacity=text(b.capacity,60);
+  // Combustíveis compatíveis são opcionais: sem nenhum, o equipamento não aparece no Abastecimento
+  // (nem para solicitar nem para registrar), mas segue disponível nos demais módulos.
   const fuelIds=idList(b.fuelIds,'Combustíveis',50);
-  if(!fuelIds.length)throw new AppError('Selecione ao menos um combustível compatível.');
   // Combustível já vinculado continua aceito mesmo inativo; um novo vínculo exige combustível ativo.
-  const kept:string[]=old?.fuel_ids||[],fuels=await all('SELECT id,active FROM fuels WHERE id = ANY(?::text[])',fuelIds);
+  const kept:string[]=old?.fuel_ids||[],fuels=fuelIds.length?await all('SELECT id,active FROM fuels WHERE id = ANY(?::text[])',fuelIds):[];
   if(fuelIds.some(f=>{const v=fuels.find(x=>x.id===f);return !v||(!v.active&&!kept.includes(f));}))throw new AppError('Combustível inválido ou inativo.');
   const removed=kept.filter(f=>!fuelIds.includes(f));
   if(removed.length){const open=await first("SELECT count(*)::int n,string_agg(DISTINCT fuel_name,', ') names FROM appointments WHERE equipment_id=? AND fuel_id = ANY(?::text[]) AND status IN ('requested','scheduled')",old!.id,removed);
