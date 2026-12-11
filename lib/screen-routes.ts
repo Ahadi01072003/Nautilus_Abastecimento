@@ -62,7 +62,7 @@ export const ROUTE_SCREENS:Record<string,readonly string[]>={
  'POST planning/create':['plan-atividade'],'POST planning/release':['plan-atividade'],'POST planning/create-free':DRAFT,
  'POST planning/save':DRAFT,'POST planning/launch':DRAFT,'POST planning/discard':DRAFT,'POST planning/change-type':DRAFT,'POST planning/realize':DRAFT,
  'POST planning/resource':[...DRAFT,'fin-solicitacoes'],
- 'POST planning/revision/start':['plan-os','plan-atividade'],'POST planning/revision/launch':['plan-atividade','plan-os'],'POST planning/cancel':['plan-os'],
+ 'POST planning/revision/start':['plan-os','plan-atividade'],'POST planning/revision/launch':['plan-atividade','plan-os'],'POST planning/cancel':['plan-os','op-os'],
  // Operação
  'POST ops/start':['op-os'],'POST ops/block':['op-os'],'POST ops/note':['op-os'],'POST ops/finish':['op-os'],'POST ops/resolve':['op-os'],'POST ops/dispense':['op-os'],
  'POST ops/pause':['op-os','op-painel'],'POST ops/resume':['op-os','op-painel'],
@@ -77,7 +77,7 @@ export const ROUTE_SCREENS:Record<string,readonly string[]>={
  'POST finance/requests/save':['fin-solicitacoes'],'POST finance/requests/send':['fin-solicitacoes'],'POST finance/requests/reopen':['fin-solicitacoes'],
  'POST finance/requests/authorize':['fin-solicitacoes'],'POST finance/requests/plan':['fin-solicitacoes'],'POST finance/requests/link':['fin-solicitacoes'],
  'POST finance/quotes':['fin-solicitacoes'],'POST finance/attachments':['fin-solicitacoes'],
- 'POST finance/uses/start':['op-os'],'POST finance/uses/end':['op-os'],'POST finance/uses/correct':['op-os'],'POST finance/uses/confirm':['op-os','fin-painel'],
+ 'POST finance/uses/start':['op-os'],'POST finance/uses/end':['op-os'],'POST finance/uses/correct':['op-os','fin-painel'],'POST finance/uses/confirm':['op-os','fin-painel'],
  // Ferramentaria
  'POST tools/items/save':['fer-movimentar'],'POST tools/move':['fer-movimentar'],
  'POST tools/units/save':['fer-cadastros'],'POST tools/categories/save':['fer-cadastros'],'POST tools/locations/save':['fer-cadastros'],
