@@ -159,7 +159,11 @@ Atualizado em 10/12/2026, depois da publicação do Comercial v2 Entrega 1 (cada
   - Decisões e pendências: `projetos/comercial-v2.md` e `/mnt/project-files/comercial-v2/decisoes-entrega1.md`.
 - **Próximas entregas propostas:** 2 · pedido livre; 3 · recursos (choques com a Manutenção, TAG, demonstração); 4 · Boletim de Medição.
 
-### 5.6 Outras pendências antigas (sem resposta do usuário)
+### 5.6 Abastecimento · varredura de usabilidade — conserto urgente no teste, varredura na fila (resumo em `projetos/abastecimento-varredura.md`)
+- **PR #53 (11/12/2026, sem migração):** o gestor registra sem agendamento sem o campo "Agendamento vinculado"; aviso "Usar o agendamento" quando o equipamento já tem agendamento; a mensagem do horímetro impossível mostra a última leitura, a data e o máximo possível. O salto continua barrado (decisão do usuário: "mensagem clara, sem liberar").
+- **Varredura completa:** 6 itens (ritmo "Ambos", solicitação por tipo macro, tipo de abastecimento opcional, permissões por pessoa, tirar "Alertas e reposições", registro sem agendamento), depois do Comercial v2 Entrega 2. Migração 0046 ou seguinte.
+
+### 5.7 Outras pendências antigas (sem resposta do usuário)
 - Planejamento, Parte P: ir para a produção e as decisões abertas 1 a 4.
 - Integração do portal enxuto: merge local, PR ou manter.
 - Merge do PR #42.

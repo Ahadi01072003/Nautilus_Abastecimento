@@ -260,3 +260,4 @@ fieldset.n-field{border:0;padding:0;margin:0;min-width:0}fieldset.n-field>legend
 .g-ghead{height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #c7d0ce;background:#eaf0ee;font-size:.76rem;color:#23404a;position:relative;z-index:2}
 .g-ghead span{color:#557587}
 .g-body>.g-ghead{background:color-mix(in srgb,#eaf0ee 70%,transparent)}
+.use-appointment{display:flex;margin-top:10px;min-height:44px;font-size:.8rem}
