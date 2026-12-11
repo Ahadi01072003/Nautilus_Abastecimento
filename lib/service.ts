@@ -33,14 +33,15 @@ async function openReplenishment(tx:Executor,a:Member,fuelId:string,leadDays?:nu
 }
 /** Horímetro informado no abastecimento entra nas leituras do equipamento (Manutenção): segue as mesmas regras
  * da leitura digitada. Na solicitação, evita um valor que depois nenhum abastecimento conseguiria atender. */
-async function checkMeter(tx:Executor,equipmentId:string,at:string,start:number,top:number){
+async function checkMeter(tx:Executor,equipmentId:string,at:string,start:number,top:number,jumpConfirmed=false){
  await tx.first('SELECT id FROM equipment WHERE id=? FOR UPDATE',equipmentId);
  const prev=await tx.first("SELECT value::float8 value,read_at FROM equipment_meter WHERE equipment_id=? AND kind='horimetro' AND read_at::timestamptz <= ?::timestamptz ORDER BY read_at::timestamptz DESC,value DESC LIMIT 1",equipmentId,at);
  const next=await tx.first("SELECT value::float8 value FROM equipment_meter WHERE equipment_id=? AND kind='horimetro' AND read_at::timestamptz > ?::timestamptz ORDER BY read_at::timestamptz ASC,value ASC LIMIT 1",equipmentId,at);
  const n=(v:number)=>v.toLocaleString('pt-BR');
  if(prev&&start/1000<prev.value)throw new AppError(`O horímetro é menor que a leitura anterior do equipamento (${n(prev.value)} h). Leituras não voltam; confira o valor e a data.`,409);
  if(next&&top/1000>next.value)throw new AppError(`O horímetro é maior que uma leitura registrada depois dessa data (${n(next.value)} h). Confira o valor e a data.`,409);
- if(prev&&top/1000-prev.value>(Date.parse(at)-Date.parse(prev.read_at))/3600000+1)throw new AppError(`O horímetro avançou mais horas do que se passaram desde a leitura anterior (${n(prev.value)} h). Confira o valor e a data.`,409);
+ // O gestor pode confirmar um salto real (equipamento que ficou muito tempo sem leitura), com justificativa.
+ if(!jumpConfirmed&&prev&&top/1000-prev.value>(Date.parse(at)-Date.parse(prev.read_at))/3600000+1)throw new AppError(`O horímetro avançou mais horas do que se passaram desde a leitura anterior (${n(prev.value)} h). Confira o valor e a data.`,409);
 }
 const idOf=(value:unknown,label:string)=>required(value,label,100);
 const flag=(value:unknown)=>value===false?0:1;
@@ -151,11 +152,14 @@ export async function mutate(path:string,b:Row,a:Member){
   }
   if(!appointment&&!isManager(a))throw new AppError('Registre o consumo a partir de um abastecimento agendado.',403);
   if(!appointment&&!notes)throw new AppError('Justifique o registro excepcional sem agendamento.');
+  const jumpConfirmed=b.meterConfirmed===true&&hour!==null;
+  if(jumpConfirmed&&!isManager(a))throw new AppError('Só o gestor pode confirmar um salto de horímetro.',403);
+  if(jumpConfirmed&&!notes)throw new AppError('Justifique a confirmação do horímetro.');
   const created=id();
   await db().tx(async tx=>{
-   if(hour!==null)await checkMeter(tx,e.id,date,hour,end??hour);
+   if(hour!==null)await checkMeter(tx,e.id,date,hour,end??hour,jumpConfirmed);
    await tx.run('INSERT INTO supplies(id,operation_key,fuel_id,equipment_id,operator_id,quantity_milli,occurred_at,created_at,author_id,author_name,equipment_tag,equipment_name,operator_name,fuel_name,unit,hourmeter_milli,hourmeter_end_milli,notes,appointment_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',created,key,f.id,e.id,o.id,quantity,date,t,a.id,a.name,e.tag,e.description,o.name,f.name,f.unit,hour,end,notes,appointment?.id||null);
-   await audit(tx,a,'Abastecimento registrado',created,{quantity:quantity/1000,equipment:e.tag,fuel:f.name,appointmentId:appointment?.id||null});
+   await audit(tx,a,'Abastecimento registrado',created,{quantity:quantity/1000,equipment:e.tag,fuel:f.name,appointmentId:appointment?.id||null,...(jumpConfirmed?{hourmeterJumpConfirmed:true,hourmeter:(hour??0)/1000}:{})});
    await enqueue(tx,'completed',created,t,0,'supplies');
    await openReplenishment(tx,a,f.id);
   });
