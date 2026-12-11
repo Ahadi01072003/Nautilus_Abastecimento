@@ -86,6 +86,7 @@ function NovoPedido(){
  const [error,setError]=useState('');
  const [done,setDone]=useState<number|null>(null);
  const docsAlert=useRef<HTMLDivElement>(null);
+ const sendAlert=useRef<HTMLDivElement>(null);
 
  // Sem embarcação cadastrada, o formulário de nova embarcação já vem aberto.
  const noVessels=vessels.data?.length===0;
@@ -174,6 +175,8 @@ function NovoPedido(){
   }finally{setBusy(false);}
  }
  useEffect(()=>{if(docsError)docsAlert.current?.focus();},[docsError]);
+ // O botão fixo envia de qualquer ponto da página; o aviso de recusa fica no fim, então leva a tela até ele.
+ useEffect(()=>{const el=sendAlert.current;if(error&&el){el.scrollIntoView({block:'center'});el.focus({preventScroll:true});}},[error]);
 
  if(done!==null)return <section className="p-card np-done" aria-labelledby="np-ok">
   <h2 id="np-ok" tabIndex={-1} ref={el=>el?.focus()}>Pedido {osLabel(done)} enviado.</h2>
@@ -323,7 +326,7 @@ function NovoPedido(){
   </section>
 
   <div className="np-send">
-   {error&&<Alert kind="error">{error}</Alert>}
+   {error&&<Alert kind="error" alertRef={sendAlert}>{error}</Alert>}
    <div className="p-actions">
     <button className="p-btn p-btn-main" disabled={!canSend}>{busy?'Enviando…':'Enviar pedido'}</button>
     {hintNode}
