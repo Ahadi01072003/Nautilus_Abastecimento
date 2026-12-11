@@ -221,19 +221,22 @@ export async function operationMutate(path:string,b:Row,member:Member){
   if(path==='ops/block'||path==='ops/note'){
    const kind=path==='ops/block'?'bloqueio':b.kind;
    if(!['ocorrencia','impacto','bloqueio'].includes(kind))throw new AppError('Escolha o tipo de apontamento.');
-   // Só o bloqueio para a etapa. Impacto é registrado como o apontamento: o "quando ocorreu" é o
-   // início e o fim é opcional (sem fim, fica em aberto até alguém registrar a solução).
-   const blocking=kind==='bloqueio'?1:0;
+   // Bloqueio para a etapa. Impacto é registrado como o apontamento: o "quando ocorreu" é o início e
+   // o fim é opcional (sem fim, fica em aberto até alguém registrar a solução). Impacto marcado como
+   // "bloqueia" para a etapa igual ao bloqueio: exige categoria e termina só quando for resolvido.
+   const impactBlocks=kind==='impacto'&&b.blocking===true;
+   const blocking=kind==='bloqueio'||impactBlocks?1:0;
    const description=required(b.description,blocking?'Justificativa do bloqueio':'Descrição',2000);
    const category=b.categoryId?await tx.first('SELECT * FROM occurrence_categories WHERE id=? AND active=1',idOf(b.categoryId,'Categoria')):null;
    if(b.categoryId&&!category)throw new AppError('Categoria inativa ou inexistente.');
    if(category&&category.kind!==kind)throw new AppError('A categoria escolhida é de outro tipo de apontamento.');
-   if(blocking&&!category)throw new AppError('Escolha a categoria do bloqueio.');
+   if(blocking&&!category)throw new AppError(impactBlocks?'Escolha a categoria do impacto que bloqueia.':'Escolha a categoria do bloqueio.');
+   if(impactBlocks&&b.impactEnd)throw new AppError('Impacto que bloqueia termina quando for resolvido: deixe o fim do impacto em branco.');
    const occurred=instant(b.occurredAt,'Momento ocorrido')||t;
    if(Date.parse(occurred)>Date.now()+60000)throw new AppError('O momento ocorrido não pode estar no futuro.');
    if(blocking&&!['nao_iniciada','em_execucao','pausada','bloqueada'].includes(s.status))throw new AppError(`${label} já foi encerrada: não aceita bloqueio.`,409);
    const late=['concluida','dispensada'].includes(s.status)?1:0;
-   const impactEnd=kind==='impacto'?impactEndOf(b.impactEnd,occurred):null;
+   const impactEnd=kind==='impacto'&&!impactBlocks?impactEndOf(b.impactEnd,occurred):null;
    const oid=id();
    await tx.run('INSERT INTO occurrences(id,work_order_id,os_step_id,kind,blocking,category_id,description,impact_start,impact_end,occurred_at,registered_at,late,author_id,author_name,operation_key,status,resolved_at,resolved_by,resolved_by_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     oid,wo.id,s.id,kind,blocking,category?.id||null,description,kind==='impacto'?occurred:null,impactEnd,occurred,t,late,a.id,a.name,key,impactEnd?'resolvido':'aberto',impactEnd?t:null,impactEnd?a.id:null,impactEnd?a.name:null);
@@ -241,7 +244,7 @@ export async function operationMutate(path:string,b:Row,member:Member){
     const ev=await event(tx,a,wo,s.id,'bloqueio','block:'+key,{occurrence:oid,category:category?.name});
     await interrupt(tx,s,ev,t);
    }
-   await audit(tx,a,`Operação: ${kind==='bloqueio'?'bloqueio registrado':kind==='impacto'?'impacto registrado':'ocorrência registrada'}`,wo.id,{number:wo.number,step:s.step_key,occurrence:oid,late:!!late,...(kind==='impacto'?{impactEnd}:{})});
+   await audit(tx,a,`Operação: ${kind==='bloqueio'?'bloqueio registrado':impactBlocks?'impacto que bloqueia registrado':kind==='impacto'?'impacto registrado':'ocorrência registrada'}`,wo.id,{number:wo.number,step:s.step_key,occurrence:oid,late:!!late,...(kind==='impacto'?{impactEnd}:{})});
    return {ok:true,id:oid,message:blocking?`${label} bloqueada. O tempo efetivo parou; o prazo continua correndo.`:kind==='impacto'&&!impactEnd?'Impacto registrado em aberto. Registre a solução quando ele terminar.':'Apontamento registrado.'};
   }
 
