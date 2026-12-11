@@ -11,6 +11,7 @@ import {registryState,registryMutate} from '../lib/registry';
 import {flowsMutate} from '../lib/flows';
 import {planningMutate,planningState,planDetail} from '../lib/planning';
 import {centralState} from '../lib/central';
+import {d1Get} from '../lib/d1';
 import {exportPreview,allowedSets,DATASETS} from '../lib/exports';
 import {maintenanceMutate} from '../lib/maintenance';
 import {dateOf,localDay} from '../lib/maintenance-cycle';
@@ -451,6 +452,15 @@ test('Programação do dia retirada: ações da Programação dão 403; leitura 
  for(const p of ['planning/d1/order','planning/d1/staff','planning/d1/postpone','planning/d1/consolidate','planning/bars/save'])await rejects(route(s,'POST',p),403);
  await rejects(route(s,'GET','planning/d1/preview'),403);
  await route(s,'GET','planning/d1');
+ // O editor lê o dia só para a barra de HH: sem a Programação do dia, o quadro vem reduzido ao HH (sem a programação em si).
+ const reduced=await d1Get('planning/d1',new URL('http://x/?bar=equinor'),s) as Row;
+ assert.deepEqual(Object.keys(reduced).sort(),['cards','generatedAt','staff']);
+ assert.deepEqual(Object.keys(reduced.staff),['hh']);
+ for(const c of reduced.cards as Row[])assert.deepEqual(Object.keys(c).sort(),['hh','planId']);
+ await save(planner,'planner',['planejamento'],[]);
+ const full=await d1Get('planning/d1',new URL('http://x/?bar=equinor'),await session(planner)) as Row;
+ assert.ok('bar' in full&&'resources' in full&&'consolidation' in full,'com a tela, o quadro vem inteiro');
+ await save(planner,'planner',['planejamento'],['plan-d1']);
  await route(s,'GET','planning/d1/consolidated');
  await requirePage(s,'/programacao');
  await save(planner,'planner',['planejamento'],['plan-d1','plan-os']);
