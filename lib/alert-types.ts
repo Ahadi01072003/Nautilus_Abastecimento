@@ -57,7 +57,9 @@ export function defaultTypesFor(profileDefaults:string[],capabilities:string[]):
  return inOrder(capabilities.includes('comercial')?[...profileDefaults,...COMMERCIAL_TYPES]:profileDefaults);
 }
 
-/** Tela de destino: a primeira da lista que a pessoa pode abrir; `null` quando ela não pode receber o tipo. */
+/** Tela de destino: a primeira da lista que a pessoa pode abrir; `null` quando ela não pode receber o tipo.
+ * Telas por pessoa: `modules` já tira as telas retiradas (members.hidden_screens), então quem não vê nenhuma tela de
+ * destino do tipo não o recebe nem o lê no sino (mesma regra dos avisos por e-mail, lib/notifications.ts). */
 export function targetFor(type:AlertType,a:Member,refs:AlertRefs):AlertLink|null{
  const open=new Set(modules(a));
  const first=(...views:string[])=>views.find(v=>open.has(v));
@@ -70,7 +72,8 @@ export function targetFor(type:AlertType,a:Member,refs:AlertRefs):AlertLink|null
   case 'preventiva_atrasada':if(!has(a,'manutencao'))return null;view=first('man-painel');break;
   case 'os_lancada':case 'os_cancelada':case 'os_impacto':case 'os_atraso':case 'os_impacto_apontado':if(!canSeeOrders(a))return null;view=first('op-os','plan-os');break;
   case 'abast_solicitacao':if(!canPlan(a))return null;view=first('solicitacoes');break;
-  case 'abast_agendado':if(!canRecord(a))return null;view=first('solicitacoes');break;
+  // Agendado: Solicitações e, para quem a retirou, Abastecimentos (onde registra), como no e-mail.
+  case 'abast_agendado':if(!canRecord(a))return null;view=first('solicitacoes','abastecimentos');break;
   case 'estoque_minimo':if(!isManager(a))return null;view=first('alertas');break;
   case 'doc_vencendo':case 'doc_vencido':if(!has(a,'manutencao'))return null;view=first('man-documentos');break;
   case 'portal_cadastro':if(!canCommercial(a))return null;view=first('com-clientes');break;
@@ -106,8 +109,8 @@ export function cleanTypes(value:unknown):AlertType[]|null{
 }
 
 /** Tipos que o cadastro mostra para um perfil e acessos (ainda no formulário): os que a pessoa poderia abrir, na ordem do catálogo. */
-export function visibleTypes(profile:string,capabilities:string[],orgScope:string[]):AlertType[]{
- const m:Member={id:'',name:'',profile:profile as Profile,capabilities:effectiveCaps(profile,capabilities),org_scope:orgScope};
+export function visibleTypes(profile:string,capabilities:string[],orgScope:string[],hiddenScreens:string[]=[]):AlertType[]{
+ const m:Member={id:'',name:'',profile:profile as Profile,capabilities:effectiveCaps(profile,capabilities),org_scope:orgScope,hidden_screens:profile==='manager'?[]:hiddenScreens};
  return ALERT_ORDER.filter(t=>targetFor(t,m,{}));
 }
 

@@ -49,7 +49,8 @@ async function insertAlert(tx:Executor,input:AlertInput):Promise<string|null>{
  const row=await tx.first<{id:string}>('INSERT INTO alerts(id,type,severity,title,detail,refs,org_id,dedupe_key,actor_id,created_at) VALUES(?,?,?,?,?,?::text::jsonb,?,?,?,?) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id',
   id,input.type,ALERT_TYPES[input.type].severity,cut(input.title,160),cut(input.detail||'',240),JSON.stringify(refs),input.orgId??null,input.dedupeKey,input.actorId??null,at);
  if(!row)return null;
- const members=await tx.all<Row>('SELECT id,profile,capabilities,org_scope,alert_types FROM members WHERE active=1');
+ // Telas retiradas lidas via to_jsonb: sem a coluna (migração 0046 ainda não aplicada) vale "nenhuma retirada".
+ const members=await tx.all<Row>("SELECT id,profile,capabilities,org_scope,alert_types,to_jsonb(members)->'hidden_screens' hidden_screens FROM members WHERE active=1");
  const defaults=new Map((await tx.all<{profile:string;types:string[]}>('SELECT profile,types FROM alert_profile_defaults')).map(d=>[d.profile,d.types]));
  const getsType=(m:Row,type:AlertType)=>effectiveTypes(m.alert_types,defaultTypesFor(defaults.get(m.profile)||[],m.capabilities||[])).includes(type)
   &&inScope(input.orgId??null,m as {profile:string;org_scope:string[]|null})
@@ -61,7 +62,7 @@ async function insertAlert(tx:Executor,input:AlertInput):Promise<string|null>{
  if(author&&gets(author)&&canResolve(input.type,asMember(author)))await tx.run('INSERT INTO alert_receipts(alert_id,member_id,created_at,read_at,shown_at,hidden) VALUES(?,?,?,?,?,true)',id,author.id,at,at,at);
  return id;
 }
-const asMember=(m:Row)=>({id:m.id,profile:m.profile,name:'',capabilities:effectiveCaps(m.profile,m.capabilities),org_scope:m.org_scope||[]}) as Member;
+const asMember=(m:Row)=>({id:m.id,profile:m.profile,name:'',capabilities:effectiveCaps(m.profile,m.capabilities),org_scope:m.org_scope||[],hidden_screens:m.profile==='manager'?[]:m.hidden_screens||[]}) as Member;
 
 /** Liberação de um impedimento: avisa "equipamento liberado" só quando, nesta transação, não sobra impedimento aberto (liberação em lote avisa uma vez, na última).
  * Ordem de travas de todo caminho que libera: equipamento → registro → impedimento. A trava do equipamento (já tida pelo chamador, aqui é no-op) faz
