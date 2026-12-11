@@ -5,6 +5,7 @@ import type {Metadata} from 'next';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {SESSION_COOKIE,sessionMember} from '@/lib/auth';
+import {requirePage} from '@/lib/screen-routes';
 import {requestReport} from '@/lib/finance-requests';
 import {db,type Row} from '@/lib/db';
 import {audit} from '@/lib/registry';
@@ -74,7 +75,7 @@ export default async function RecoveryReport({params,searchParams}:{params:Promi
  // Mesmo limite das outras exportações; erros de negócio (403, 404, 429) aparecem com a própria mensagem.
  try{
   if(asked&&!(Number.isInteger(version)&&version!>0))throw new AppError('Versão do relatório inválida.');
-  await rateLimit(member.id,'export');r=await requestReport(member,id,version);
+  await requirePage(member,'/recobravel');await rateLimit(member.id,'export');r=await requestReport(member,id,version);
  }catch(e){if(!(e instanceof AppError))throw e;return <main className="sheet"><style>{css}</style><p>{e.message}</p></main>;}
  await db().tx(tx=>audit(tx,member,'Exportação: relatório de recobrável',r.request.id,{number:r.request.number,version:r.version}));
  const d=r.snapshot.request as Row,quotes=r.snapshot.quotes as Row[];

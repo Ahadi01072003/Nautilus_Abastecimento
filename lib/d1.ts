@@ -5,7 +5,7 @@
 import {createHash} from 'node:crypto';
 import {db,type Executor,type Row} from './db';
 import {AppError,required,text} from './domain';
-import {type Member,isManager,requireAny} from './permissions';
+import {type Member,isManager,requireAny,hasScreen} from './permissions';
 import {audit} from './registry';
 import {loadBars,barRow,barOf,barName,plusDays,weekday,staffFor,hText,roundHh,BARS,type BarId} from './capacity';
 import {dayStart,dayOf,dayText,lastDay,DAY_MS} from './days';
@@ -189,8 +189,11 @@ export async function dayLoad(bar:BarId,day:string){
 export {consolidationOf};
 
 export async function d1Board(member:Member,url:URL){
- await viewer(member);
+ const a=await viewer(member);
  const bar=barOf(url.searchParams.get('bar')||'equinor'),day=url.searchParams.get('day')?dayParam(url.searchParams.get('day')):tomorrow();
+ // Telas por pessoa: o editor de planejamento (e o registro de atividade realizada) lê o dia só para a barra de HH.
+ // Quem não vê a Programação do dia recebe só isso (HH de cada OS e o disponível), sem a programação em si.
+ if(!hasScreen(a,'plan-d1')){const {board}=await barDay(bar,day);return {cards:(board.cards as Row[]).map(c=>({planId:c.planId,hh:c.hh})),staff:{hh:board.staff.hh},generatedAt:now()};}
  const last=await consolidationOf(bar,day);
  const {board,retrato:r}=await barDay(bar,day);
  const consolidation=last?{version:Number(last.version),at:last.consolidated_at,by:last.consolidated_by_name,participants:last.participants,changed:last.fingerprint!==fingerprintOf(r)}:null;

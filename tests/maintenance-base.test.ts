@@ -148,7 +148,9 @@ test('banco: origem, checklist e início da parada não mudam; regras de origem 
  await assert.rejects(corrective('mr-x1',{origin:'checklist'}),/record_origin/);
  await assert.rejects(corrective('mr-x2',{origin:'operacao',instanceId:'ci-origem'}),/record_origin/);
  await assert.rejects(corrective('mr-x3',{origin:'qualquer'}),/maintenance_records_origin_check/);
- await assert.rejects(corrective('mr-x4',{downtimeStart:ago(3),downtimeEnd:ago(3)}),/record_downtime/);
+ // Mesmo instante nas duas pontas (duas chamadas a ago() podem cair em milissegundos diferentes e a parada ficaria válida).
+ const same=ago(3);
+ await assert.rejects(corrective('mr-x4',{downtimeStart:same,downtimeEnd:same}),/record_downtime/);
  await assert.rejects(corrective('mr-x5',{downtimeStart:null,downtimeEnd:ago(3)}),/record_downtime/);
  await corrective('mr-checklist',{origin:'checklist',instanceId:'ci-origem'});
  assert.equal((await db.first("SELECT origin FROM maintenance_records WHERE id='mr-checklist'"))!.origin,'checklist');

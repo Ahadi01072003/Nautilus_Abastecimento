@@ -148,6 +148,7 @@ const hTxt=(n:number)=>String(Math.round(n*100)/100).replace('.',',');
 function DurationTotal({bar,start,end,value}:{bar:string,start:string,end:string,value:string}){
  const [n,setN]=useState<number|null>(null);
  const ok=!!start&&!!end&&!dayIssue(start)&&!dayIssue(end)&&end>=start;
+ // eslint-disable-next-line react-hooks/set-state-in-effect -- Zera a contagem a cada mudança de período antes de buscar a nova.
  useEffect(()=>{setN(null);if(!ok)return;let live=true;const t=setTimeout(()=>{load<R>(`planning/d1/days?bar=${bar}&start=${start}&end=${end}`).then(r=>{if(live)setN(Number(r.count))},()=>{if(live)setN(null)})},350);return()=>{live=false;clearTimeout(t)};},[bar,start,end,ok]);
  const v=Number(value.replace(',','.'));
  if(!ok||n==null||!n||value.trim()===''||!Number.isFinite(v)||v<=0)return null;

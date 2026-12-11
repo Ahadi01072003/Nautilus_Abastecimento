@@ -4,6 +4,7 @@ import type {Metadata} from 'next';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {SESSION_COOKIE,sessionMember} from '@/lib/auth';
+import {requirePage} from '@/lib/screen-routes';
 import {d1Consolidated} from '@/lib/d1';
 import {AppError} from '@/lib/domain';
 import {dayText} from '@/lib/days';
@@ -34,7 +35,7 @@ export default async function Separacao({searchParams}:{searchParams:Promise<Rec
  const s=await searchParams,one=(v:string|string[]|undefined)=>Array.isArray(v)?v[0]:v||'';
  const bar=one(s.bar)==='ocp'?'ocp':'equinor',barName=bar==='ocp'?'OCP':'Equinor';
  let p:Awaited<ReturnType<typeof d1Consolidated>>;
- try{p=await d1Consolidated(member,new URL(`http://x/?bar=${bar}&day=${encodeURIComponent(one(s.day))}`));}
+ try{await requirePage(member,'/separacao');p=await d1Consolidated(member,new URL(`http://x/?bar=${bar}&day=${encodeURIComponent(one(s.day))}`));}
  catch(e){if(!(e instanceof AppError))throw e;return <main className="sheet"><style>{css}</style><p>{e.message}</p></main>;}
  const snap=p.snapshot as R|null;
  return <main className="sheet"><style>{css}</style><PrintButton/>

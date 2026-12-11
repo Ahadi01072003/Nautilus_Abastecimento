@@ -20,11 +20,11 @@ function Switches({shown,marked,onToggle}:{shown:AlertType[],marked:Set<AlertTyp
 }
 
 /** Seção do diálogo do usuário. `value` nulo = segue o padrão do perfil; a lista só mostra o que o perfil e os acessos do formulário permitem. */
-export function AlertTypesField({profile,capabilities,orgScope,value,defaults,onChange}:{profile:string,capabilities:string[],orgScope:string[],value:AlertType[]|null,defaults:AlertDefaults,onChange:(v:AlertType[]|null)=>void}){
+export function AlertTypesField({profile,capabilities,orgScope,hiddenScreens=[],value,defaults,onChange}:{profile:string,capabilities:string[],orgScope:string[],hiddenScreens?:string[],value:AlertType[]|null,defaults:AlertDefaults,onChange:(v:AlertType[]|null)=>void}){
  const custom=value!==null;
  // Padrão por acesso: quem tem o acesso comercial já vem com os três avisos do Comercial marcados (a lista personalizada vence).
  const effective=useMemo(()=>effectiveTypes(value,defaultTypesFor(defaults[profile]||[],capabilities)),[value,defaults,profile,capabilities]);
- const shown=useMemo(()=>visibleTypes(profile,capabilities,orgScope),[profile,capabilities,orgScope]);
+ const shown=useMemo(()=>visibleTypes(profile,capabilities,orgScope,hiddenScreens),[profile,capabilities,orgScope,hiddenScreens]);
  const marked=new Set(effective),hidden=ALERT_ORDER.length-shown.length;
  // Mudar uma chave a partir do padrão grava a lista efetiva com a mudança (os tipos escondidos acompanham a lista).
  const toggle=(t:AlertType,on:boolean)=>onChange(withType(effective,t,on));

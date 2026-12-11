@@ -2,7 +2,8 @@ import {createHash} from 'node:crypto';
 import {cookies} from 'next/headers';
 import {after} from 'next/server';
 import {state,mutate} from '@/lib/service';
-import {exportData,exportPreview} from '@/lib/exports';
+import {exportData,exportPreview,exportRefs} from '@/lib/exports';
+import {requireRoute} from '@/lib/screen-routes';
 import {registryState,registryMutate,checklistVersions} from '@/lib/registry';
 import {flowsState,flowsMutate,flowVersion} from '@/lib/flows';
 import {revisionMutate} from '@/lib/revision';
@@ -73,9 +74,12 @@ export async function GET(req:Request){try{
   return failed.length?json({error:'Falha no cron: '+failed.join(', ')+'.'},500):json({ok:true});
  }
  const {member,token}=await session();
+ // Trava por tela (lib/screen-routes.ts): a rota exige uma das telas que a usam.
+ await requireRoute(member,'GET',path,url.searchParams);
  if(path==='state'){await rateLimit(member.id,'read');const result=await state(member,Number(url.searchParams.get('page')||0));flushLater(req);return json(result);}
  if(path==='export'){await rateLimit(member.id,'export');return await exportData(member,url);}
  if(path==='export/preview'){await rateLimit(member.id,'read');return json(await exportPreview(member,url));}
+ if(path==='export/refs'){await rateLimit(member.id,'read');return json(await exportRefs(member));}
  if(path==='registry'){await rateLimit(member.id,'read');return json(await registryState(member));}
  if(path==='registry/checklist-versions'){await rateLimit(member.id,'read');return json(await checklistVersions(member,url.searchParams.get('id')||''));}
  if(path==='flows'){await rateLimit(member.id,'read');return json(await flowsState(member));}
@@ -153,6 +157,7 @@ export async function POST(req:Request){try{
   return json(await changeOwnPassword(member,body.currentPassword,body.newPassword,token));
  }
  const {member}=await session();
+ await requireRoute(member,'POST',path);
  await rateLimit(member.id,'write');if(path==='emails/test')await rateLimit(member.id,'email_test');
  // Anexo do Financeiro: corpo binário (até 4 MB), lido antes e no lugar do JSON.
  if(path==='finance/attachments')return json(await uploadAttachment(member,new URL(req.url).searchParams,await readAttachmentBody(req)));
