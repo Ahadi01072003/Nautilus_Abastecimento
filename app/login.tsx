@@ -1,11 +1,13 @@
 'use client';
 import {useState,type FormEvent,type ReactNode} from 'react';
-import {Compass,LoaderCircle,AlertTriangle,Eye,EyeOff,KeyRound,LogOut,Check,X} from 'lucide-react';
+import Link from 'next/link';
+import {Compass,LoaderCircle,AlertTriangle,Eye,EyeOff,KeyRound,LogOut,Check,X,Ship,ArrowRight} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import './nautilus.css';
 import './sonar.css';
 import Bathy from './bathy';
+import {PORTAL_LOGIN_PATH} from '@/lib/portal-links';
 
 async function postJSON(path:string,body:unknown){
  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -42,7 +44,10 @@ export function LoginScreen({unavailable=false}:{unavailable?:boolean}){
   try{await postJSON('/api/auth/login',{username,password});window.location.reload();}
   catch(err){setError(err instanceof Error?err.message:'Não foi possível entrar.');setPassword('');setBusy(false);}
  }
- return <Shell><form className="auth-card" onSubmit={submit}>
+ return <Shell><div className="auth-stack">
+  {/* Cliente que abre o endereço do sistema: o caminho para o portal fica antes do login da equipe, à vista também no celular. */}
+  <Link className="auth-client" href={PORTAL_LOGIN_PATH}><Ship size={18} aria-hidden="true"/><span><b>É cliente?</b><small>Peça serviços e acompanhe seus pedidos.</small></span><em>Portal do cliente <ArrowRight size={15} aria-hidden="true"/></em></Link>
+  <form className="auth-card" onSubmit={submit}>
   <div className="modal-eyebrow"><Compass size={16}/> NAUTILUS · ACESSO</div>
   <h1>Entrar</h1>
   <p>Use o usuário criado pelo gestor. No primeiro acesso, entre com a senha padrão informada pela equipe e defina sua senha definitiva.</p>
@@ -51,7 +56,7 @@ export function LoginScreen({unavailable=false}:{unavailable?:boolean}){
   <ErrorBox message={error}/>
   <Button type="submit" className="primary-action auth-submit" disabled={busy||!username||!password}>{busy?<><LoaderCircle className="animate-spin" size={16}/> Entrando…</>:'Entrar'}</Button>
   <small className="auth-help">Esqueceu a senha ou o acesso foi bloqueado? Peça ao gestor para redefinir ou desbloquear seu usuário.</small>
- </form></Shell>;
+ </form></div></Shell>;
 }
 
 export const passwordRules=(password:string,username:string)=>[

@@ -18,6 +18,7 @@ import {type ClientClass} from '@/lib/commercial-pricing';
 import {Panel,send,errorText} from './commercial-kit';
 import {AnalyzeDialog,LinkDialog,SignupList,type ManualLink} from './commercial-signups';
 import {ClientSheetSections,classBadge} from './commercial-client-sheet';
+import PortalLinks from './commercial-portal-links';
 
 const PORTAL:Record<string,[string,string]>={sem_portal:['Sem portal','muted'],ativo:['Ativo','success'],inativo:['Inativo','danger']};
 const portalBadge=(s:string)=>{const [l,t]=PORTAL[s]||[s,'muted'];return <Badge tone={t}>{l}</Badge>;};
@@ -28,6 +29,7 @@ const isTab=(v:unknown):v is Tab=>v==='clientes'||v==='cadastros'||v==='recusado
 
 /** `initialTab` vem do aviso do sino (cadastro em análise); `onChanged` avisa o menu para recontar os cadastros. */
 export default function CommercialClients({refreshKey,initialTab,onChanged}:{refreshKey:number,initialTab?:string|null,onChanged?:()=>void}){
+ const [portalBase,setPortalBase]=useState<string|null>(null);
  const [tab,setTab]=useState<Tab>(isTab(initialTab)?initialTab:'clientes'),[analyzeId,setAnalyzeId]=useState<string|null>(null),[pending,setPending]=useState(0),[signupsTick,setSignupsTick]=useState(0),[classOpen,setClassOpen]=useState(false);
  const [list,setList]=useState<R[]|null>(null),[error,setError]=useState('');
  const [orgId,setOrgId]=useState<string|null>(null),[detail,setDetail]=useState<R|null>(null),[detailError,setDetailError]=useState('');
@@ -35,7 +37,7 @@ export default function CommercialClients({refreshKey,initialTab,onChanged}:{ref
  const [link,setLink]=useState<ManualLink|null>(null);
  const set=(k:string,v:unknown)=>setForm(f=>({...f,[k]:v}));
 
- const refreshList=useCallback(async()=>{try{setList(await load<R[]>('commercial/clients'));setError('');}catch(e){setError(errorText(e));}},[]);
+ const refreshList=useCallback(async()=>{try{const [rows,portal]=await Promise.all([load<R[]>('commercial/clients'),load<{base:string|null}>('commercial/portal-link').catch(()=>({base:null}))]);setList(rows);setPortalBase(portal.base);setError('');}catch(e){setError(errorText(e));}},[]);
  const refreshDetail=useCallback(async(id:string)=>{try{setDetail(await load<R>('commercial/client?orgId='+encodeURIComponent(id)));setDetailError('');}catch(e){setDetailError(errorText(e));}},[]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Dados recebidos de uma consulta assíncrona ao servidor.
  useEffect(()=>{void refreshList();},[refreshList,refreshKey]);
@@ -88,6 +90,7 @@ export default function CommercialClients({refreshKey,initialTab,onChanged}:{ref
  const c=detail?.client;
 
  return <div className="cm-stack">
+  {!orgId&&<PortalLinks base={portalBase}/>}
   {!orgId&&<Tabs className="cm-tabs" value={tab} onValueChange={v=>{if(isTab(v))setTab(v);}}>
    <TabsList className="n-tabs"><TabsTrigger value="clientes">Clientes</TabsTrigger><TabsTrigger value="cadastros">Cadastros em análise{pending>0&&<span className="cm-tabcount" aria-label={`${pending} em análise`}>{pending}</span>}</TabsTrigger><TabsTrigger value="recusados">Recusados</TabsTrigger></TabsList>
    <TabsContent value="clientes"><Panel title="Clientes do portal" subtitle="Empresas da categoria Cliente em Solicitantes e a situação do portal de cada uma."

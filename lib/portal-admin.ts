@@ -12,7 +12,7 @@ import {saveService,listServices} from './portal-services';
 import {listEquipmentPrices,saveEquipmentPrices,setClientClass,saveClientPrice,removeClientPrice} from './commercial-prices';
 import {proposeBooking,setOnboard,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
 import {cancelOrder} from './cancel';
-import {afterResponse,linkBase,linkOf,newOrgFields,insertClientOrg} from './portal';
+import {afterResponse,linkBase,linkOf,newOrgFields,insertClientOrg,trustedOrigin} from './portal';
 import {pendingSignups,listSignups,signupDetail,approveSignup,refuseSignup,reopenSignup,sendApprovalMail,sendRefusalMail} from './portal-signup';
 import {audit} from './registry';
 import {saoPauloDate} from './sp-date';
@@ -69,6 +69,8 @@ export async function cancelOrderAndNotify(body:Row,member:Member){
 }
 
 const reads:Record<string,Get>={
+ // Base do link do portal que o Comercial copia para o cliente: a mesma APP_URL dos convites (null sem ela).
+ 'commercial/portal-link':async()=>({base:trustedOrigin()}),
  'commercial/clients':()=>db().all(
   `SELECT o.id org_id,o.name,o.acronym,CASE WHEN c.org_id IS NULL THEN 'sem_portal' WHEN c.active=1 THEN 'ativo' ELSE 'inativo' END portal,c.client_class,
     (SELECT count(*)::int FROM portal_users u WHERE u.org_id=o.id) users
