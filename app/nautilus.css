@@ -27,6 +27,14 @@
 .auth-brand-copy span{font-size:.75rem;font-weight:600;letter-spacing:.18em;color:#1fc9bc}
 .auth-brand-copy h2{font-size:2rem;line-height:1.3;font-weight:600;color:#eef1ef;margin-top:14px;max-width:440px;letter-spacing:-.02em}
 .auth-panel{display:flex;align-items:center;justify-content:center;padding:40px 24px}
+.auth-stack{width:100%;max-width:440px;display:flex;flex-direction:column;gap:12px}
+.auth-client{display:flex;align-items:center;gap:12px;min-height:56px;padding:10px 16px;border:1px solid #c7d0ce;border-radius:10px;background:#fff;color:#0b1d25;font-size:.86rem;line-height:1.4;text-decoration:none}
+.auth-client:hover{border-color:#1f6f8b}
+.auth-client>svg{flex:none;color:#1f6f8b}
+.auth-client span{flex:1;min-width:0;color:#56707f}
+.auth-client span b{display:block;color:#0b1d25;font-weight:600}
+.auth-client span small{display:block;font-size:inherit}
+.auth-client em{flex:none;display:inline-flex;align-items:center;gap:4px;font-style:normal;font-weight:600;color:#1f6f8b;white-space:nowrap}
 .auth-card{width:100%;max-width:440px;background:var(--surface,#f6f8f7);border:1px solid #c7d0ce;border-radius:14px;padding:36px 34px;box-shadow:0 10px 30px #071d2b14;display:flex;flex-direction:column;gap:18px}
 .auth-card h1{font-size:1.7rem;font-weight:600;color:#0b1d25;letter-spacing:-.02em}
 .auth-card>p{font-size:.9rem;line-height:1.7;color:#68808f;margin-top:-8px}
@@ -45,6 +53,7 @@
 .password-rules{display:grid;gap:6px;font-size:.8rem;color:#8a5a5f;padding:12px 14px;background:#f6f8f7;border:1px solid #dde3e1;border-radius:8px}
 .password-rules li{display:flex;gap:8px;align-items:center}
 .password-rules li.ok{color:#277562}
+@media(max-width:480px){.auth-client span small{display:none}}
 @media(max-width:860px){.auth-shell{grid-template-columns:1fr}.auth-brand{padding:28px 22px;gap:18px}.auth-brand-copy h2{font-size:1.25rem}.auth-brand .sidebar-signature{display:none}.auth-panel{padding:22px 16px 40px;align-items:flex-start}.auth-card{padding:26px 22px}}
 /* Usuários e senhas */
 .access-status{display:flex;flex-direction:column;gap:4px;align-items:flex-start}

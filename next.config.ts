@@ -17,6 +17,13 @@ const csp=[
 
 const nextConfig:NextConfig={
  poweredByHeader:false,
+ // Endereço curto do portal do cliente, fácil de ditar ou mandar ("…/cliente"). Temporário (307) para poder mudar o destino depois.
+ async redirects(){
+  return [
+   {source:'/cliente',destination:'/portal/entrar',permanent:false},
+   {source:'/clientes',destination:'/portal/entrar',permanent:false},
+  ];
+ },
  async headers(){
   return [{source:'/:path*',headers:[
    {key:'Content-Security-Policy',value:csp},

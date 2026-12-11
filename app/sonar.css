@@ -75,6 +75,11 @@ body{font-family:var(--f-body)}
 .auth-brand .sidebar-signature{color:var(--on-abyss-dim);font-family:var(--f-mono);font-size:.72rem!important;letter-spacing:.08em}
 .auth-card{border-radius:6px;background:var(--surface);border-color:var(--line);box-shadow:none}
 .auth-card h1{font-family:var(--f-display);font-variation-settings:"wdth" 112;font-weight:800;color:var(--ink)}
+.auth-client{border-radius:6px;background:var(--surface);border-color:var(--line)}
+.auth-client:hover{border-color:var(--brand)}
+.auth-client>svg,.auth-client em{color:var(--brand)}
+.auth-client span{color:var(--ink-2)}
+.auth-client span b{color:var(--ink)}
 .auth-submit{background:var(--signal)!important;color:var(--signal-ink)!important;font-weight:650}
 
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

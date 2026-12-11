@@ -389,3 +389,12 @@
 @media (min-width:1100px){.cm-cards-lg .cm-wrap{min-width:130px}}
 .cm-os{white-space:nowrap}
 .cm-qtop{flex-wrap:wrap}
+/* Link do portal para os clientes (Clientes do portal): dois endereços lado a lado no computador, um embaixo do outro no celular. */
+.cm-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px 24px;padding:18px 22px 22px}
+.cm-link{display:grid;gap:8px;min-width:0}
+.cm-link-head{display:grid;gap:2px}
+.cm-link-head small{font-size:.8rem;line-height:1.45}
+.cm-link-row{display:flex;gap:8px;min-width:0}
+.cm-link-row [data-slot=input]{flex:1;min-width:0;font-family:var(--f-mono);font-size:.82rem}
+.cm-link-row [data-slot=button]{flex:none}
+@media (max-width:767px){.cm-link-row [data-slot=input]{min-height:44px}}
