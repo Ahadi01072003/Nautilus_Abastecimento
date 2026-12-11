@@ -460,9 +460,13 @@ test('Programação do dia retirada: ações da Programação dão 403; leitura 
  await save(planner,'planner',['planejamento'],[]);
  const full=await d1Get('planning/d1',new URL('http://x/?bar=equinor'),await session(planner)) as Row;
  assert.ok('bar' in full&&'resources' in full&&'consolidation' in full,'com a tela, o quadro vem inteiro');
+ // Programação do dia retirada: a TV, a separação, o relatório e a consolidação também saem (decisão de 11/12),
+ // mesmo com a Lista de OS; o botão "Programação na TV" some do Painel central.
+ assert.equal((await centralState(planner)).tv,true);
  await save(planner,'planner',['planejamento'],['plan-d1']);
- await route(s,'GET','planning/d1/consolidated');
- await requirePage(s,'/programacao');
+ await rejects(route(s,'GET','planning/d1/consolidated'),403);
+ for(const page of ['/programacao','/programacao/relatorio','/separacao'] as const)await rejects(requirePage(s,page),403);
+ assert.equal((await centralState(planner)).tv,false);
  await save(planner,'planner',['planejamento'],['plan-d1','plan-os']);
  await route(await session(planner),'GET','planning/d1');
  await rejects(requirePage(await session(planner),'/programacao'),403);

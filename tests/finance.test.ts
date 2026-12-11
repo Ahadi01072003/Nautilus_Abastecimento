@@ -65,7 +65,7 @@ test('banco: uso não é apagado, não se sobrepõe e fim é depois do início',
  await pgRejects(db.run('DELETE FROM equipment_uses WHERE id=?',u.id),/não pode ser apagado/);
  await pgRejects(rawUse(wo,'eq2',ago(28),ago(26)),/já em uso/);
  await rawUse(wo,'eq2',ago(27),ago(26));
- await pgRejects(rawUse(wo,'eq2',ago(25),ago(25)),/depois do início/);
+ const same=ago(25);await pgRejects(rawUse(wo,'eq2',same,same),/depois do início/); // um instante só: duas chamadas de ago() podem cair em milissegundos diferentes
  await pgRejects(db.run("UPDATE equipment_uses SET equipment_id='eq1' WHERE id=?",u.id),/não pode ser alterado/);
  // Uso em aberto ocupa até "sempre": nada começa depois dele no mesmo equipamento.
  await rawUse(wo,'eq2',ago(24),null);

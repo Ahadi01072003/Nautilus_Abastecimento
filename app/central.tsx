@@ -40,8 +40,8 @@ export default function Central({refreshKey,onGo}:{refreshKey:number,onGo:(view:
   <div className="ce-sev" role="group" aria-label="Gravidade dos avisos">
    {Object.entries(SEV).map(([k,[label,color,Icon]])=><button key={k} type="button" aria-pressed={sev===k} style={{['--t' as string]:color}} onClick={()=>setSev(sev===k?'':k)}><Icon size={16}/><b>{data.counts[k]}</b><span>{label}</span></button>)}
    <span className="ce-updated">Atualizado {fmt(data.generatedAt)}</span>
-   {/* Programação na TV: só para quem vê uma das telas de onde ela é aberta (PAGE_SCREENS['/programacao']). */}
-   {!!first('plan-d1','plan-os','op-painel','op-os')&&<a className="ce-present" href="/programacao" target="_blank" rel="noopener" title="Tela cheia para TV: a programação consolidada do dia, Equinor e OCP"><MonitorPlay size={17}/>Programação na TV</a>}
+   {/* Programação na TV: o servidor diz se a pessoa pode abrir /programacao (sem a Programação do dia retirada). */}
+   {!!data.tv&&<a className="ce-present" href="/programacao" target="_blank" rel="noopener" title="Tela cheia para TV: a programação consolidada do dia, Equinor e OCP"><MonitorPlay size={17}/>Programação na TV</a>}
   </div>
   <div className="ce-grid">
    <div className="ce-cards">

@@ -11,6 +11,7 @@ import {localDay,dateOf} from './maintenance-cycle';
 import {rateAt} from './recoverables';
 import {toRate,NOT_PORTAL} from './finance';
 import {d1Late} from './d1';
+import {PROGRAM_VIEW,programBlocked} from './screen-routes';
 
 const all=(q:string,...v:unknown[])=>db().all(q,...v);
 const HOUR=3600000,DAY=24*HOUR;
@@ -37,7 +38,8 @@ export async function centralState(member:Member){
  const scope=manager||!a.org_scope.length?null:a.org_scope as string[];
  const t=Date.now(),alerts:Alert[]=[];
  // views: telas que a pessoa vê, para a tela só ligar os números e botões a telas que ela tem.
- const out:Row={actor:{name:a.name,manager},views:visible,generatedAt:new Date(t).toISOString(),sections:{}};
+ // tv: botão "Programação na TV" (mesma regra da página /programacao).
+ const out:Row={actor:{name:a.name,manager},views:visible,tv:manager||(PROGRAM_VIEW.some(v=>visible.includes(v))&&!programBlocked(a)),generatedAt:new Date(t).toISOString(),sections:{}};
  /** Link para OS: abre a OS em Apontamentos; quem só tem a Lista de OS vai para a lista (sem a OS). */
  const osLink=(id:string)=>osView==='op-os'?{view:'op-os',os:id}:{view:osView!};
 

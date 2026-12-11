@@ -19,6 +19,9 @@ export const OS_VIEW=['plan-os','op-painel','op-os'];
 /** Programação consolidada do dia (TV, separação e relatório): Programação do dia e as telas de OS, de onde o
  * Painel central abre a Programação na TV (mesmo público de d1Consolidated: planejamento, operação e acompanhamento). */
 export const PROGRAM_VIEW=['plan-d1',...OS_VIEW];
+/** Quem teve a Programação do dia retirada também perde a TV, a separação e o relatório, que mostram os
+ * mesmos dados, ainda que veja as telas de OS (decisão do usuário, 11/12/2026). */
+export function programBlocked(a:Member){return !isManager(a)&&(a.hidden_screens||[]).includes('plan-d1');}
 /** Registro de manutenção (RecordDialog): Painel de preventivas, Corretivas e Não conformidades. */
 const RECORD=['man-painel','man-corretivas','man-ncs'];
 /** Checklist do equipamento (fora da OS): as duas telas de checklist; o detalhe também abre do registro de manutenção. */
@@ -56,7 +59,7 @@ export const ROUTE_SCREENS:Record<string,readonly string[]>={
  'GET tools/items':['fer-inventario','fer-movimentar','fer-emprestimos'],'GET tools/item':['fer-inventario','fer-movimentar'],'GET tools/movements':['fer-inventario'],
  'GET tools/contractors':['fer-emprestimos','fer-cadastros'],'GET tools/loans':['fer-emprestimos'],'GET tools/loan':['fer-emprestimos'],'GET tools/contractor-position':['fer-emprestimos'],
  // Comercial (cada leitura pela tela que a usa; a ficha do cliente lê serviços e preços de equipamento)
- 'GET commercial/clients':COM_CLIENTS,'GET commercial/client':COM_CLIENTS,'GET commercial/signups':COM_CLIENTS,'GET commercial/signup':COM_CLIENTS,
+ 'GET commercial/clients':COM_CLIENTS,'GET commercial/portal-link':COM_CLIENTS,'GET commercial/client':COM_CLIENTS,'GET commercial/signups':COM_CLIENTS,'GET commercial/signup':COM_CLIENTS,
  'GET commercial/berths':['com-bercos'],'GET commercial/occupancy':['com-bercos'],
  'GET commercial/services':['com-servicos','com-clientes'],'GET commercial/equipment-prices':['com-equipamentos','com-clientes'],
  'GET commercial/bookings':['com-pedidos'],'GET commercial/booking':['com-pedidos'],'GET commercial/booking/free-berths':['com-pedidos'],
@@ -148,11 +151,11 @@ export async function requireRoute(member:Member,method:'GET'|'POST',path:string
  const current=await loadAccess(member);
  if(isManager(current))return;
  const visible=modules(current);
- if(!screens||!screens.some(s=>visible.includes(s)))throw new AppError('Seu acesso não inclui esta tela.',403,'FORBIDDEN_SCREEN');
+ if(!screens||!screens.some(s=>visible.includes(s))||(screens===PROGRAM_VIEW&&programBlocked(current)))throw new AppError('Seu acesso não inclui esta tela.',403,'FORBIDDEN_SCREEN');
 }
 /** Trava das páginas fora do menu (relatórios, termos, agenda em PDF, TV). */
 export async function requirePage(member:Member,page:keyof typeof PAGE_SCREENS){
  const current=await loadAccess(member);
- if(!isManager(current)&&!PAGE_SCREENS[page].some(s=>modules(current).includes(s)))throw new AppError('Seu acesso não inclui a tela de onde esta página é aberta.',403,'FORBIDDEN_SCREEN');
+ if(!isManager(current)&&(!PAGE_SCREENS[page].some(s=>modules(current).includes(s))||(PAGE_SCREENS[page]===PROGRAM_VIEW&&programBlocked(current))))throw new AppError('Seu acesso não inclui a tela de onde esta página é aberta.',403,'FORBIDDEN_SCREEN');
  return current;
 }
