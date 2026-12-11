@@ -84,7 +84,7 @@ test('tipos e equipamentos: tipo cadastrado, renomeação propagada e combustív
  const type=await reg('equipment-types',{name:'Empilhadeira'},clerk);
  await pgRejects(reg('equipment-types',{name:'empilhadeira'},clerk),/equipment_types_name_key/);
  await rejects(reg('equipment',{tag:'emp-03',description:'Nova',typeId:type.id,fuelIds:['nao-existe']},clerk),400,/inválido/);
- await rejects(reg('equipment',{tag:'emp-03',description:'Nova',typeId:type.id,fuelIds:[]},clerk),400,/ao menos um/);
+ // Combustível é opcional (equipamento sem abastecimento); ver tests/sem-abastecimento.test.ts.
  const eq=await reg('equipment',{tag:'emp-03',description:'Nova',typeId:type.id,fuelIds:['diesel','diesel'],capacity:'2,5 t'},clerk);
  let row=await db.first('SELECT * FROM equipment WHERE id=?',eq.id);
  assert.equal(row!.tag,'EMP-03');assert.deepEqual(row!.fuel_ids,['diesel']);assert.equal(row!.type,'Empilhadeira');
