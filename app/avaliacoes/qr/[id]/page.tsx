@@ -3,6 +3,7 @@ import type {Metadata} from 'next';
 import {cookies,headers} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {SESSION_COOKIE,sessionMember} from '@/lib/auth';
+import {requirePage} from '@/lib/screen-routes';
 import {quizDetail} from '@/lib/quiz';
 import {qrSvg} from '@/lib/qr';
 import {env} from '@/lib/db';
@@ -30,7 +31,7 @@ export default async function QuizPoster({params}:{params:Promise<{id:string}>})
  const member=await sessionMember((await cookies()).get(SESSION_COOKIE)?.value).catch(()=>null);
  if(!member||member.must_change_password)redirect('/');
  let d:Awaited<ReturnType<typeof quizDetail>>;
- try{d=await quizDetail(member,id);}
+ try{await requirePage(member,'/avaliacoes/qr');d=await quizDetail(member,id);}
  catch(e){if(!(e instanceof AppError))throw e;return <main className="poster"><style>{css}</style><p>{e.message}</p></main>;}
  const h=await headers(),host=h.get('x-forwarded-host')||h.get('host')||'';
  const origin=env().APP_URL?.replace(/\/$/,'')||`${h.get('x-forwarded-proto')||'https'}://${host}`;

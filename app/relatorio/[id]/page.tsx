@@ -4,6 +4,7 @@ import type {Metadata} from 'next';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {SESSION_COOKIE,sessionMember} from '@/lib/auth';
+import {requirePage} from '@/lib/screen-routes';
 import {orderReport,ORDER_STATUS} from '@/lib/reports';
 import {osNumber} from '@/lib/planning';
 import {db,type Row} from '@/lib/db';
@@ -94,7 +95,7 @@ export default async function Report({params}:{params:Promise<{id:string}>}){
  if(!member||member.must_change_password)redirect('/');
  let r:Awaited<ReturnType<typeof orderReport>>;
  // Mesmo limite das outras exportações; erros de negócio (404, 429) aparecem com a própria mensagem.
- try{await rateLimit(member.id,'export');r=await orderReport(member,id);}
+ try{await requirePage(member,'/relatorio');await rateLimit(member.id,'export');r=await orderReport(member,id);}
  catch(e){if(!(e instanceof AppError))throw e;return <main className="sheet"><style>{css}</style><p>{e.message}</p></main>;}
  await db().tx(tx=>audit(tx,member,'Exportação: relatório da OS',r.order.id,{number:r.order.number}));
  const {data,order,plan,steps,org}=r,now=ms(r.now);
