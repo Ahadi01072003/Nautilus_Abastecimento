@@ -42,10 +42,13 @@ function dbError(e:unknown):never{
  throw e;
 }
 
+/** OS que nasceu de pedido do portal (berth_bookings.os_number = work_orders.number): a cobrança é do Comercial, por linha do
+ *  pedido; o motor de diárias e o previsto a ignoram por inteiro, inclusive os usos dela na janela de outra OS do cliente. */
+export const NOT_PORTAL='NOT EXISTS (SELECT 1 FROM berth_bookings k WHERE k.os_number=w.number)';
 const ratesOf=(ex:Executor,equipmentId?:string,orgId?:string)=>ex.all(`SELECT * FROM recovery_rates${equipmentId?' WHERE equipment_id=? AND org_id=?':''} ORDER BY valid_from`,...(equipmentId?[equipmentId,orgId]:[]));
 /** Usos do equipamento para o cliente perto do período (a janela máxima é de 168 h). */
 const usesNear=(ex:Executor,equipmentId:string,orgId:string,from:number,to:number)=>ex.all(`SELECT u.*,w.number FROM equipment_uses u JOIN work_orders w ON w.id=u.work_order_id
- WHERE u.equipment_id=? AND u.org_id=? AND u.started_at::timestamptz < ?::timestamptz AND coalesce(u.ended_at::timestamptz,'infinity') > ?::timestamptz ORDER BY u.started_at::timestamptz`,
+ WHERE ${NOT_PORTAL} AND u.equipment_id=? AND u.org_id=? AND u.started_at::timestamptz < ?::timestamptz AND coalesce(u.ended_at::timestamptz,'infinity') > ?::timestamptz ORDER BY u.started_at::timestamptz`,
  equipmentId,orgId,new Date(to).toISOString(),new Date(from-8*DAY).toISOString());
 /** Períodos reservados do equipamento na versão vigente da OS. Reserva por dia: a janela de operação
  *  (08h às 20h) de cada dia reservado. */
@@ -71,6 +74,9 @@ export async function orderUses(member:Member,workOrderId:string){
  const a=await requireAny(member,['operacao','acompanhamento','planejamento','financeiro']) as Actor;
  const wo=await db().first('SELECT * FROM work_orders WHERE id=?',required(workOrderId,'OS',100));
  if(!wo||!inScope(a,wo.org_id))throw new AppError('OS não encontrada ou fora do seu acesso.',404);
+ const can={register:isFinance(a)||(a.capabilities.includes('operacao')&&OPEN.includes(wo.status)),correct:isFinance(a)};
+ // OS do portal: sem diária nem previsto aqui; a tela só avisa que a cobrança é do Comercial.
+ if(await db().first(`SELECT 1 FROM work_orders w WHERE w.id=? AND NOT ${NOT_PORTAL}`,wo.id))return {eligible:false,portal:true,equipment:[],uses:[],dailies:[],can:{...can,register:false}};
  const [rates,reserved,uses]=await Promise.all([
   ratesOf(db()),
   db().all('SELECT DISTINCT e.id,e.tag FROM reservations r JOIN equipment e ON e.id=r.equipment_id WHERE r.plan_id=? ORDER BY e.tag',wo.current_plan_id),
@@ -84,9 +90,7 @@ export async function orderUses(member:Member,workOrderId:string){
   const near=await usesNear(db(),eq,wo.org_id,Math.min(...mine.map(u=>ms(u.started_at))),Math.max(...mine.map(u=>u.ended_at?ms(u.ended_at):t)));
   out.push(...dailies(near.map(toInterval),all.filter(r=>r.equipmentId===eq),t).filter(d=>d.orderIds.includes(wo.id)));
  }
- const open=OPEN.includes(wo.status);
- return {eligible:equipment.length>0||uses.length>0,equipment,uses,dailies:out.sort((x,y)=>x.start-y.start),
-  can:{register:isFinance(a)||(a.capabilities.includes('operacao')&&open),correct:isFinance(a)}};
+ return {eligible:equipment.length>0||uses.length>0,portal:false,equipment,uses,dailies:out.sort((x,y)=>x.start-y.start),can};
 }
 
 const localDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -119,7 +123,7 @@ async function forecast(p:{equipmentId:string,orgId:string},rates:Rate[],t0:numb
   db().all(`SELECT r.start_at,r.end_at,r.hours_per_day,r.status,w.id order_id,w.number,w.status order_status,
     EXISTS (SELECT 1 FROM equipment_uses u WHERE u.work_order_id=w.id AND u.equipment_id=r.equipment_id) used
    FROM reservations r JOIN work_orders w ON w.current_plan_id=r.plan_id
-   WHERE r.equipment_id=? AND w.org_id=? AND r.start_at::timestamptz < ?::timestamptz AND r.end_at::timestamptz > ?::timestamptz`,p.equipmentId,p.orgId,iso(t1+8*DAY),iso(t0-8*DAY)),
+   WHERE ${NOT_PORTAL} AND r.equipment_id=? AND w.org_id=? AND r.start_at::timestamptz < ?::timestamptz AND r.end_at::timestamptz > ?::timestamptz`,p.equipmentId,p.orgId,iso(t1+8*DAY),iso(t0-8*DAY)),
   db().all(`SELECT r.start_at,r.end_at,r.hours_per_day,w.id order_id,w.number,w.status order_status,w.org_id,o.name org_name
    FROM reservations r JOIN work_orders w ON w.current_plan_id=r.plan_id JOIN requester_orgs o ON o.id=w.org_id
    WHERE r.equipment_id=? AND w.org_id<>? AND r.status<>'liberada' AND w.status<>'cancelada'
@@ -294,6 +298,8 @@ export async function financeMutate(path:string,b:Row,member:Member){
   const wo=await db().first('SELECT * FROM work_orders WHERE id=?',required(b.workOrderId,'OS',100));
   if(!wo)throw new AppError('OS não encontrada.',404);
   canRegister(a,wo);
+  // OS do portal: a cobrança é do Comercial; nada de uso recobrável nela (a trava de sobreposição segue valendo para as demais).
+  if(await db().first(`SELECT 1 FROM work_orders w WHERE w.id=? AND NOT ${NOT_PORTAL}`,wo.id))throw new AppError('OS do portal: cobrança pelo Comercial.',409);
   const equipmentId=required(b.equipmentId,'Equipamento',100);
   if(!await db().first('SELECT 1 FROM reservations WHERE plan_id=? AND equipment_id=?',wo.current_plan_id,equipmentId))throw new AppError('Escolha um equipamento reservado nesta OS.');
   const start=moment(b.startedAt,'Início do uso');

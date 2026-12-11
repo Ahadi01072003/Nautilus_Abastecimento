@@ -20,7 +20,7 @@ const occupy=async(berthId:string,startsAt:string,endsAt:string,status='confirma
 };
 /** Cada teste usa um banco de berços próprio: desativa os anteriores. */
 const reset=()=>db.run('UPDATE berths SET active=0');
-const day=async(date:string,now=NOW)=>(await availability(db,date,1,now)).days[0].free;
+const day=async(date:string,now=NOW)=>(await availability(date,1,now)).days[0].free;
 
 test('hourRange valida hora cheia, ordem e 90 dias',()=>{
  const r=hourRange('2030-01-10T10:00:00Z','2030-01-10T13:00:00Z');
@@ -29,25 +29,18 @@ test('hourRange valida hora cheia, ordem e 90 dias',()=>{
   assert.throws(()=>hourRange(a,b),/Período inválido\./);
 });
 
-test('availability marca vermelho só quando todos os berços estão ocupados',async()=>{
+test('availability não olha a ocupação: berços ocupados, bloqueados ou inativos não deixam hora vermelha',async()=>{
  await reset();const a=await berth(),b=await berth();
  await occupy(a,'2030-01-15T11:00:00Z','2030-01-15T13:00:00Z'); // 08h–10h SP
- let free=await day('2030-01-15');
- assert.equal(free.length,24);
- assert.equal(free[8],true);assert.equal(free[9],true);
  await occupy(b,'2030-01-15T11:00:00Z','2030-01-15T13:00:00Z');
- free=await day('2030-01-15');
- assert.equal(free[8],false);assert.equal(free[9],false);assert.equal(free[10],true);assert.equal(free[7],true);
-});
-
-test('bloqueio também ocupa e berço inativo não conta como livre',async()=>{
- await reset();const a=await berth();
  await addBlock(db,actor,{berthId:a,startsAt:'2030-01-15T15:00:00Z',endsAt:'2030-01-15T16:00:00Z',reason:'Manutenção'}); // 12h SP
  let free=await day('2030-01-15');
- assert.equal(free[12],false);assert.equal(free[11],true);
- await saveBerth(db,actor,{id:a,name:(await db.first('SELECT name FROM berths WHERE id=?',a))!.name,locationId:loc,active:false,version:(await db.first('SELECT version FROM berths WHERE id=?',a))!.version});
+ assert.equal(free.length,24);
+ assert.ok(free.every(x=>x===true));
+ // Sem nenhum berço ativo a regra de tempo continua valendo sozinha.
+ await reset();
  free=await day('2030-01-15');
- assert.ok(free.every(x=>x===false)); // nenhum berço ativo
+ assert.ok(free.every(x=>x===true));
 });
 
 test('hora passada e além de 90 dias vêm false',async()=>{
@@ -62,13 +55,12 @@ test('hora passada e além de 90 dias vêm false',async()=>{
 });
 
 test('availability usa o dia de São Paulo',async()=>{
- await reset();const a=await berth();
- await occupy(a,'2030-01-16T02:00:00Z','2030-01-16T03:00:00Z'); // 23h de 15/01 em SP
+ await reset();await berth();
  const free=await day('2030-01-15');
- assert.equal(free[23],false);assert.equal(free[22],true);
+ assert.equal(free[23],true);assert.equal(free[22],true);
  const next=await day('2030-01-16');assert.equal(next[0],true);
- assert.equal((await availability(db,'2030-01-15',99,NOW)).days.length,31);
- assert.equal((await availability(db,'2030-01-15',0,NOW)).days.length,1);
+ assert.equal((await availability('2030-01-15',99,NOW)).days.length,31);
+ assert.equal((await availability('2030-01-15',0,NOW)).days.length,1);
 });
 
 test('bloqueio sobre ocupação existente é recusado com 409',async()=>{

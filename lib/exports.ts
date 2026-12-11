@@ -124,7 +124,8 @@ export const DATASETS:Record<string,Def>={
   order:'u.started_at::timestamptz,e.tag',
   select:`w.number,e.tag,u.started_at,u.ended_at,u.end_source,u.review,u.started_by_name,u.reviewed_by_name,
    extract(epoch FROM (coalesce(u.ended_at::timestamptz,now())-u.started_at::timestamptz))::float8 used_s`,
-  where:(f,s)=>{const [w,v]=range('u.started_at',f);if(s.orgs){w.push('w.org_id = ANY(?::text[])');v.push(s.orgs);}if(f.org){w.push('w.org_id=?');v.push(f.org);}return [w,v];},
+  // OS do portal: cobrança pelo Comercial, fora dos recobráveis do Financeiro.
+  where:(f,s)=>{const [w,v]=range('u.started_at',f);w.push('NOT EXISTS (SELECT 1 FROM berth_bookings k WHERE k.os_number=w.number)');if(s.orgs){w.push('w.org_id = ANY(?::text[])');v.push(s.orgs);}if(f.org){w.push('w.org_id=?');v.push(f.org);}return [w,v];},
   columns:['OS','Equipamento','Início','Fim','Duração (h)','Origem do fim','Situação','Registrado por','Conferido por'],
   map:r=>[osNumber(r.number),r.tag,d(r.started_at),d(r.ended_at),hours(r.used_s),r.ended_at?({registrado:'Registrado',etapa:'Fim automático (etapa)',cancelamento:'Fim automático (cancelamento)'} as Record<string,string>)[r.end_source]:'Em uso',
    ({normal:'Normal',a_conferir:'A conferir',conferido:'Conferido'} as Record<string,string>)[r.review],r.started_by_name,r.reviewed_by_name]},

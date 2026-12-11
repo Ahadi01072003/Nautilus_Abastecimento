@@ -1,6 +1,7 @@
 'use client';
 // Agenda visual do portal, como a agenda de convidados do Outlook: linhas são as horas (00h a 23h de São Paulo),
-// colunas são os dias. Verde = algum berço livre, vermelho = nenhum, cinza = hora passada, azul = o período escolhido.
+// colunas são os dias. Verde = hora que aceita pedido, cinza = hora passada, em andamento ou além do horizonte, azul = o período escolhido.
+// A agenda não mostra ocupação: o Comercial confere a disponibilidade e responde com a proposta.
 // Seleção em dois cliques: o 1º marca a hora de início (já vale como período de 1 hora), o 2º a última hora (inclusive).
 // Um 3º clique recomeça. Teclado: setas mexem o foco (nas bordas troca o bloco de dias), Enter ou espaço seleciona.
 import {useEffect,useRef,useState,useSyncExternalStore,type CSSProperties,type KeyboardEvent} from 'react';
@@ -63,8 +64,10 @@ export function AgendaGrid({from,days,free,selection,onSelect,onNavigate}:Props)
  },[fd,focus.h,from]);
 
  const isPast=(c:Cell)=>cellMs(c.date,c.hour)<now||c.date>last;
+ // Cinza também a hora que o servidor não aceita (passou, está em andamento ou fica além do horizonte).
+ const isGray=(c:Cell)=>isPast(c)||byDate.get(c.date)?.[c.hour]===false;
  function pick(c:Cell){
-  if(isPast(c))return;
+  if(isGray(c))return;
   if(!anchor){
    const p=periodOf(c,c);
    setMark(c);onSelect(p.startsAt,p.endsAt);
@@ -99,7 +102,7 @@ export function AgendaGrid({from,days,free,selection,onSelect,onNavigate}:Props)
    </div>
    <ul className="ag-legend" aria-label="Legenda">
     <li><i className="ag-key ag-livre"/>Disponível</li>
-    <li><i className="ag-key ag-ocupado"/>Indisponível</li>
+    <li><i className="ag-key ag-passado"/>Fora do prazo</li>
     <li><i className="ag-key ag-sel"/>Seu período</li>
    </ul>
   </div>
@@ -116,10 +119,10 @@ export function AgendaGrid({from,days,free,selection,onSelect,onNavigate}:Props)
      <span className="ag-hour" role="rowheader">{hourLabel(h)}</span>
      {dates.map((date,d)=>{
       const c={date,hour:h},list=byDate.get(date);
-      const past=isPast(c),loaded=!!list,ok=list?.[h]===true;
+      const past=isGray(c),loaded=!!list;
       const sel=inPeriod(c,selection),start=!!anchor&&anchor.date===date&&anchor.hour===h;
-      const state=past?'passado':!loaded?'carregando':ok?'livre':'ocupado';
-      const word=past?'horário passado':!loaded?'carregando':ok?'disponível':'indisponível';
+      const state=past?'passado':!loaded?'carregando':'livre';
+      const word=past?'fora do prazo':!loaded?'carregando':'disponível';
       return <button key={date} type="button" role="gridcell" data-d={d} data-h={h}
        className={`ag-cell ag-${state}${sel?' ag-in':''}${start?' ag-start':''}`}
        tabIndex={d===fd&&h===focus.h?0:-1} aria-selected={sel} aria-disabled={past||undefined}
@@ -132,11 +135,11 @@ export function AgendaGrid({from,days,free,selection,onSelect,onNavigate}:Props)
 
   <div className="ag-status" aria-live="polite">
    {status==='ocupado'
-    ?<div className="p-alert p-alert-error" role="alert"><b>Há horários indisponíveis no período</b><span>{periodLabel(selection!)}. Escolha um período só com horas verdes.</span></div>
+    ?<div className="p-alert p-alert-error" role="alert"><b>Esse período inclui horas fora do prazo</b><span>{periodLabel(selection!)}. Escolha um período só com horas verdes.</span></div>
     :anchor&&selection
      ?<p><b>Início: {dayLabel(anchor.date)}, {hourLabel(anchor.hour)}.</b> Agora clique na última hora do período (ou envie com 1 hora).</p>
      :selection
-      ?<p><b>Seu período:</b> {periodLabel(selection)} · {periodHours(selection)} {periodHours(selection)===1?'hora':'horas'}{status==='pendente'?' · conferindo a disponibilidade…':''}</p>
+      ?<p><b>Seu período:</b> {periodLabel(selection)} · {periodHours(selection)} {periodHours(selection)===1?'hora':'horas'}{status==='pendente'?' · conferindo o prazo…':''}</p>
       :<p className="p-muted">Clique na hora de início e depois na última hora do período. O período pode atravessar dias.</p>}
   </div>
  </div>;

@@ -10,7 +10,7 @@ import {listVessels} from './vessels';
 import {saveBerth,listBerths,addBlock,removeBlock,freeBerths,occupancy} from './berths';
 import {saveService,listServices} from './portal-services';
 import {listEquipmentPrices,saveEquipmentPrices,setClientClass,saveClientPrice,removeClientPrice} from './commercial-prices';
-import {proposeBooking,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
+import {proposeBooking,setOnboard,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
 import {cancelOrder} from './cancel';
 import {afterResponse,linkBase,linkOf,newOrgFields,insertClientOrg} from './portal';
 import {pendingSignups,listSignups,signupDetail,approveSignup,refuseSignup,reopenSignup,sendApprovalMail,sendRefusalMail} from './portal-signup';
@@ -198,7 +198,7 @@ const actions:Record<string,Post>={
  'commercial/berths/save':(b,m)=>saveBerth(db(),m,{id:optId(b.id),name:b.name,locationId:b.locationId,active:bool(b.active),position:b.position,version:b.version}),
  'commercial/blocks/add':(b,m)=>addBlock(db(),m,{berthId:idOf(b.berthId,'Berço'),startsAt:str(b.startsAt),endsAt:str(b.endsAt),reason:b.reason}),
  async 'commercial/blocks/remove'(b,m){await removeBlock(db(),m,idOf(b.id,'Bloqueio'));return {ok:true};},
- 'commercial/services/save':(b,m)=>saveService(db(),m,{id:optId(b.id),name:b.name,description:b.description,hourlyCents:b.hourlyCents,recorrenteCents:b.recorrenteCents,fixoCents:b.fixoCents,activityTypeId:b.activityTypeId,active:bool(b.active),version:b.version}),
+ 'commercial/services/save':(b,m)=>saveService(db(),m,{id:optId(b.id),name:b.name,description:b.description,hourlyCents:b.hourlyCents,recorrenteCents:b.recorrenteCents,fixoCents:b.fixoCents,activityTypeId:b.activityTypeId,active:bool(b.active),version:b.version,documents:b.documents}),
  'commercial/clients/class':(b,m)=>setClientClass(db(),m,{orgId:b.orgId,clientClass:b.clientClass,reason:b.reason}),
  'commercial/client-prices/save':(b,m)=>saveClientPrice(db(),m,{orgId:b.orgId,kind:b.kind as 'servico'|'equipamento',itemId:b.itemId,hourlyCents:b.hourlyCents}),
  'commercial/client-prices/remove':(b,m)=>removeClientPrice(db(),m,{id:b.id}),
@@ -215,7 +215,8 @@ const actions:Record<string,Post>={
   return rest;
  },
  'commercial/signups/reopen':(b,m)=>reopenSignup(db(),m,{id:b.id,version:b.version}),
- 'commercial/bookings/propose':(b,m)=>withMail('proposta',proposeBooking(db(),m,{id:b.id,proposedCents:b.proposedCents,proposalText:b.proposalText,internalNote:b.internalNote,version:b.version})),
+ 'commercial/bookings/propose':(b,m)=>withMail('proposta',proposeBooking(db(),m,{id:b.id,proposedCents:b.proposedCents,proposalText:b.proposalText,internalNote:b.internalNote,version:b.version,period:b.period,lines:b.lines,added:b.added})),
+ 'commercial/bookings/onboard':(b,m)=>setOnboard(db(),m,{id:b.id,version:b.version,name:b.name,phone:b.phone}),
  'commercial/bookings/refuse':(b,m)=>withMail('recusado',refuseBooking(db(),m,{id:b.id,reason:b.reason,version:b.version})),
  'commercial/bookings/confirm':(b,m)=>withMail('confirmado',confirmBooking(db(),m,{id:b.id,berthId:b.berthId,version:b.version})),
  'commercial/bookings/cancel':(b,m)=>withMail('cancelado',cancelBooking(db(),m,{id:b.id,reason:b.reason,version:b.version})),

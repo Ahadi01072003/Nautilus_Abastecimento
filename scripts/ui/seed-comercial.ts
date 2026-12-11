@@ -16,7 +16,8 @@ import {registryMutate} from '../../lib/registry';
 import {commercialMutate} from '../../lib/portal-admin';
 import {submitSignup} from '../../lib/portal-signup';
 import {saveBerth} from '../../lib/berths';
-import {submitBooking} from '../../lib/bookings';
+import {submitBooking,proposeBooking,answerProposal} from '../../lib/bookings';
+import {hashPassword} from '../../lib/auth';
 import type {Member} from '../../lib/permissions';
 
 if(!/\/nautilus_ui(\?|$)/.test(process.env.DATABASE_URL||'')){console.error('Use DATABASE_URL do banco nautilus_ui (somente desenvolvimento).');process.exit(1);}
@@ -63,6 +64,11 @@ async function baseData(me:Member){
    ??((await registryMutate('registry/locations',{kind:'unidade',name:'Base Açu'},me)) as Row).id;
   await saveBerth(db(),me,{name:'Berço 1',locationId:loc,active:true,position:1});
  }
+ // Conferência dos conflitos (Entrega 2): um segundo berço, para os três pedidos do mesmo horário passarem da capacidade (Conflito) e um par caber (Simultâneo).
+ if(!await db().first("SELECT 1 FROM berths WHERE name='Berço 2'")){
+  const first=(await db().first<{location_id:string}>('SELECT location_id FROM berths ORDER BY created_at LIMIT 1'))!;
+  await saveBerth(db(),me,{name:'Berço 2',locationId:first.location_id,active:true,position:2});
+ }
  return {services,types};
 }
 
@@ -92,8 +98,68 @@ async function bookingOf(me:Member,orgId:string,serviceId:string,vessel:string,d
  const u=await db().first<Row>('SELECT id,org_id,name,email FROM portal_users WHERE org_id=? ORDER BY created_at LIMIT 1',orgId);
  const d=new Date();d.setUTCHours(hour+3,0,0,0);d.setUTCDate(d.getUTCDate()+dayOffset);
  const starts=d.toISOString(),ends=new Date(d.getTime()+4*3600_000).toISOString();
- await submitBooking(db(),{user:{id:u!.id,org_id:u!.org_id,name:u!.name,email:u!.email},sessionId:crypto.randomUUID()},{serviceId,vessel:{name:vessel,flag:'Brasil'},startsAt:starts,endsAt:ends,notes:'Pedido da conferência de telas'});
+ await submitBooking(db(),{user:{id:u!.id,org_id:u!.org_id,name:u!.name,email:u!.email},sessionId:crypto.randomUUID()},{serviceId,onboard:{name:'Comandante da Semente',phone:'(21) 99999-0000'},vessel:{name:vessel,flag:'Brasil'},startsAt:starts,endsAt:ends,notes:'Pedido da conferência de telas'});
  void me;
+}
+
+/** Entrega 2 (pedido livre), só o mínimo para conferir as telas do portal: documentos no serviço Atracação, um tipo de equipamento a mais,
+ *  senha de desenvolvimento da Ana (Equinor) e um pedido dela com proposta (linha retirada, linha mudada, linha incluída, ajuste e outro horário). */
+async function pedidoLivre(me:Member,orgId:string,services:Record<string,string>,types:Record<string,string>){
+ const mut=M(me);
+ const sv=(await db().first<Row>('SELECT * FROM portal_services WHERE id=?',services['Atracação']))!;
+ if(!(sv.documents as unknown[]|null)?.length)await mut('commercial/services/save',{id:sv.id,name:sv.name,description:sv.description,hourlyCents:sv.hourly_cents,recorrenteCents:sv.recorrente_cents,fixoCents:sv.fixo_cents,activityTypeId:sv.activity_type_id,active:true,version:sv.version,
+  documents:[{name:'APR do cliente',description:'Análise preliminar de risco da operação'},{name:'Plano de atracação',description:''},{name:'Certificado de classe da embarcação',description:'Válido na data do serviço'}]});
+ let munck=await db().first<Row>("SELECT id,hourly_cents FROM equipment_types WHERE name='Caminhão munck'");
+ if(!munck)munck=await registryMutate('registry/equipment-types',{name:'Caminhão munck',macroType:'guindaste_trelicado'},me) as Row;
+ if(munck.hourly_cents==null){
+  const cur=await db().first<{updated_at:string}>('SELECT updated_at FROM equipment_types WHERE id=?',munck.id);
+  const d=derivedPrices(32000);
+  await mut('commercial/equipment-prices/save',{id:munck.id,updatedAt:cur!.updated_at,prices:{spotCents:32000,recorrenteCents:d.recorrenteCents,fixoCents:d.fixoCents}});
+ }
+ const u=(await db().first<Row>("SELECT id,org_id,name,email FROM portal_users WHERE email='ana@equinor-ui.example'"))!;
+ await db().run('UPDATE portal_users SET password_hash=? WHERE id=?',await hashPassword('Nautilus@2026'),u.id);
+ if(await db().first("SELECT 1 FROM berth_bookings WHERE notes='Pedido livre da conferência de telas'"))return;
+ const d=new Date();d.setUTCHours(8+3,0,0,0);d.setUTCDate(d.getUTCDate()+12);
+ const starts=d.toISOString(),ends=new Date(d.getTime()+4*3600_000).toISOString(),newEnds=new Date(d.getTime()+6*3600_000).toISOString();
+ const docs=((await db().first<Row>('SELECT documents FROM portal_services WHERE id=?',sv.id))!.documents) as {name:string;description:string}[];
+ const {documentsVersion}=await import('../../lib/portal-services');
+ const r=await submitBooking(db(),{user:{id:u.id,org_id:u.org_id,name:u.name,email:u.email},sessionId:crypto.randomUUID()},{serviceId:sv.id,vesselId:(await db().first<{id:string}>('SELECT id FROM vessels WHERE org_id=? ORDER BY created_at LIMIT 1',u.org_id))!.id,startsAt:starts,endsAt:ends,notes:'Pedido livre da conferência de telas',
+  equipment:[{typeId:types['Empilhadeira'],quantity:2,hours:4},{typeId:types['Guindaste'],quantity:1,hours:4}],documentsAck:true,documentsVersion:documentsVersion(docs),onboard:{name:'Marcos Tavares',phone:'(22) 99876-5432'}});
+ const b=(await db().first<Row>('SELECT id,version FROM berth_bookings WHERE os_number=?',r.osNumber))!;
+ const lines=await db().all<Row>("SELECT l.id,l.kind,t.name FROM berth_booking_lines l LEFT JOIN equipment_types t ON t.id=l.equipment_type_id WHERE l.booking_id=? ORDER BY l.position",b.id);
+ const of=(n:string|null)=>lines.find(l=>l.name===n)!;
+ const svc=lines.find(l=>l.kind==='servico')!;
+ // Serviço de 4 h para 6 h; Empilhadeira de 4 h para 3 h por unidade; Guindaste sai; Caminhão munck entra. O total tem R$ 500,00 de ajuste.
+ const hourly=Number((await db().first<Row>('SELECT hourly_cents FROM berth_booking_lines WHERE id=?',svc.id))!.hourly_cents);
+ const emp=Number((await db().first<Row>("SELECT hourly_cents FROM berth_booking_lines WHERE id=?",of('Empilhadeira').id))!.hourly_cents);
+ const sum=6*hourly+2*3*emp+1*6*32000;
+ await proposeBooking(db(),me,{id:b.id,version:b.version,proposedCents:sum+50000,proposalText:'Proposta com horário ajustado e um caminhão munck no lugar do guindaste.',
+  period:{startsAt:starts,endsAt:newEnds},
+  lines:[{id:svc.id,included:true,quantity:1,hours:6,cents:6*hourly},{id:of('Empilhadeira').id,included:true,quantity:2,hours:3,cents:2*3*emp},{id:of('Guindaste').id,included:false,quantity:1,hours:4,cents:0}],
+  added:[{typeId:munck.id,quantity:1,hours:6,cents:6*32000}]});
+}
+
+/** Revisão (conferência da tela "Revisar proposta"): pedido da Oceânica já aceito, com proposta que mantém o serviço e a empilhadeira, tira o guindaste do cliente,
+ *  inclui um caminhão munck e dá R$ 300,00 de desconto no total. Dia +14, longe dos pedidos em conflito. */
+async function pedidoAceito(me:Member,orgId:string,services:Record<string,string>,types:Record<string,string>){
+ const NOTE='Pedido aceito da conferência de revisão';
+ if(await db().first('SELECT 1 FROM berth_bookings WHERE notes=?',NOTE))return;
+ const u=(await db().first<Row>('SELECT id,org_id,name,email FROM portal_users WHERE org_id=? ORDER BY created_at LIMIT 1',orgId))!;
+ const session={user:{id:u.id,org_id:u.org_id,name:u.name,email:u.email},sessionId:crypto.randomUUID()};
+ const munck=(await db().first<Row>("SELECT id FROM equipment_types WHERE name='Caminhão munck'"))!;
+ const d=new Date();d.setUTCHours(8+3,0,0,0);d.setUTCDate(d.getUTCDate()+14);
+ const starts=d.toISOString(),ends=new Date(d.getTime()+4*3600_000).toISOString();
+ const r=await submitBooking(db(),session,{serviceId:services['Fundeio'],vesselId:(await db().first<{id:string}>('SELECT id FROM vessels WHERE org_id=? ORDER BY created_at LIMIT 1',orgId))!.id,startsAt:starts,endsAt:ends,notes:NOTE,
+  equipment:[{typeId:types['Empilhadeira'],quantity:2,hours:4},{typeId:types['Guindaste'],quantity:1,hours:4}],onboard:{name:'Capitão Álvaro',phone:'(21) 97777-2222'}});
+ const b=(await db().first<Row>('SELECT id,version FROM berth_bookings WHERE os_number=?',r.osNumber))!;
+ const lines=await db().all<Row>('SELECT l.id,l.kind,l.hours,l.quantity,l.hourly_cents,t.name FROM berth_booking_lines l LEFT JOIN equipment_types t ON t.id=l.equipment_type_id WHERE l.booking_id=? ORDER BY l.position',b.id);
+ const svc=lines.find(l=>l.kind==='servico')!,emp=lines.find(l=>l.name==='Empilhadeira')!,gui=lines.find(l=>l.name==='Guindaste')!;
+ const c={svc:4*Number(svc.hourly_cents),emp:2*4*Number(emp.hourly_cents),munck:1*4*32000};
+ const p=await proposeBooking(db(),me,{id:b.id,version:b.version,proposedCents:c.svc+c.emp+c.munck-30000,proposalText:'Mantivemos a empilhadeira, trocamos o guindaste por um caminhão munck e fechamos com desconto.',internalNote:'Desconto de R$ 300,00 pelo volume do trimestre.',
+  period:{startsAt:starts,endsAt:ends},
+  lines:[{id:svc.id,included:true,quantity:1,hours:4,cents:c.svc},{id:emp.id,included:true,quantity:2,hours:4,cents:c.emp},{id:gui.id,included:false,quantity:1,hours:4,cents:0}],
+  added:[{typeId:munck.id,quantity:1,hours:4,cents:c.munck}]});
+ await answerProposal(db(),session,{id:b.id,accept:true,proposalVersion:p.proposalVersion});
 }
 
 (async()=>{
@@ -123,6 +189,15 @@ async function bookingOf(me:Member,orgId:string,serviceId:string,vessel:string,d
  const costa=await client(me,{legal:'Costa Verde Marítima Ltda',trade:'Costa Verde Marítima',acronym:'CVM',color:'#6B4C9A',cnpj:C_COSTA,personName:'Bia Nunes',jobTitle:'Operações',email:'bia@costaverde-ui.example',classes:[['spot','']]});
  await bookingOf(me,costa,services['Atracação'],'Ventania',7,8);
  if((await db().first<{client_class:string}>('SELECT client_class FROM portal_clients WHERE org_id=?',costa))!.client_class==='spot')await mut('commercial/clients/class',{orgId:costa,clientClass:'recorrente',reason:'Contrato de volume assinado depois do pedido'});
+
+ await pedidoLivre(me,eqnr,services,types);
+ await pedidoAceito(me,ocea,services,types);
+ // Simultâneo: o pedido do Porto Azul divide as horas do pedido da Costa Verde (dia seguinte aos três em Conflito) e os dois cabem nos dois berços.
+ if(!await db().first("SELECT 1 FROM berth_bookings WHERE notes='Pedido simultâneo da conferência de telas'")){
+  const u=(await db().first<Row>('SELECT id,org_id,name,email FROM portal_users WHERE org_id=? ORDER BY created_at LIMIT 1',paz))!;
+  const d=new Date();d.setUTCHours(10+3,0,0,0);d.setUTCDate(d.getUTCDate()+7);
+  await submitBooking(db(),{user:{id:u.id,org_id:u.org_id,name:u.name,email:u.email},sessionId:crypto.randomUUID()},{serviceId:services['Fundeio'],onboard:{name:'Imediato do Albatroz',phone:'(21) 98888-1111'},vesselId:(await db().first<{id:string}>('SELECT id FROM vessels WHERE org_id=? ORDER BY created_at LIMIT 1',paz))!.id,startsAt:d.toISOString(),endsAt:new Date(d.getTime()+4*3600_000).toISOString(),notes:'Pedido simultâneo da conferência de telas'});
+ }
 
  // Empresas já cadastradas com nome e raiz de CNPJ parecidos com o cadastro novo (sem portal).
  if(!await db().first("SELECT 1 FROM requester_orgs WHERE acronym='NVS'"))await registryMutate('registry/orgs',{name:'Navemar Serviços Marítimos',acronym:'NVS',category:'cliente',color:'#1F6F8B'},me);

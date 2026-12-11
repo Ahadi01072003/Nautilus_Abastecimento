@@ -9,7 +9,7 @@ import {preventiveRows} from './maintenance';
 import {osNumber} from './planning';
 import {localDay,dateOf} from './maintenance-cycle';
 import {rateAt} from './recoverables';
-import {toRate} from './finance';
+import {toRate,NOT_PORTAL} from './finance';
 import {d1Late} from './d1';
 
 const all=(q:string,...v:unknown[])=>db().all(q,...v);
@@ -140,7 +140,7 @@ export async function centralState(member:Member){
  if((finance||has(a,'operacao'))&&useView){
   const sw=scope?' AND w.org_id = ANY(?::text[])':'';
   const [open,rates]=await Promise.all([
-   all(`SELECT u.id,u.work_order_id,u.started_at,u.equipment_id,u.org_id,e.tag,w.number FROM equipment_uses u JOIN equipment e ON e.id=u.equipment_id JOIN work_orders w ON w.id=u.work_order_id WHERE u.ended_at IS NULL${sw}`,...(scope?[scope]:[])),
+   all(`SELECT u.id,u.work_order_id,u.started_at,u.equipment_id,u.org_id,e.tag,w.number FROM equipment_uses u JOIN equipment e ON e.id=u.equipment_id JOIN work_orders w ON w.id=u.work_order_id WHERE ${NOT_PORTAL} AND u.ended_at IS NULL${sw}`,...(scope?[scope]:[])),
    all('SELECT * FROM recovery_rates'),
   ]);
   const list=rates.map(toRate);
@@ -152,7 +152,7 @@ export async function centralState(member:Member){
   }
  }
  if(finance){
-  const review=(await all(`SELECT count(*)::int n FROM equipment_uses WHERE review='a_conferir'${scope?' AND org_id = ANY(?::text[])':''}`,...(scope?[scope]:[])))[0]?.n||0;
+  const review=(await all(`SELECT count(*)::int n FROM equipment_uses u JOIN work_orders w ON w.id=u.work_order_id WHERE ${NOT_PORTAL} AND u.review='a_conferir'${scope?' AND u.org_id = ANY(?::text[])':''}`,...(scope?[scope]:[])))[0]?.n||0;
   if(review)alerts.push({id:'uses:review',module:'financeiro',severity:'info',title:`${review} uso(s) de equipamento a conferir`,detail:'Confira ou corrija no Painel de recobráveis.',at:null,link:{view:'fin-painel'}});
  }
 
