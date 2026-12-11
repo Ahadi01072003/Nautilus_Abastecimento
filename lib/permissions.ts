@@ -33,7 +33,8 @@ export async function requireAny(a:Member,list:Capability[]){
 }
 /** Cadastro atual (perfil, acessos, escopo e telas retiradas), sem exigir um acesso específico. */
 export async function loadAccess(a:Member){
- const current=await db().first('SELECT profile,active,capabilities,org_scope,hidden_screens FROM members WHERE id=?',a.id);
+ // to_jsonb: sem a coluna hidden_screens (migração 0046 ainda não aplicada) a leitura dá nulo e vale "nenhuma tela retirada".
+ const current=await db().first("SELECT m.profile,m.active,m.capabilities,m.org_scope,to_jsonb(m)->'hidden_screens' hidden_screens FROM members m WHERE m.id=?",a.id);
  if(!current?.active)throw new AppError('Seu acesso mudou. Atualize a tela.',403);
  // Capacidades efetivas: o módulo principal do perfil já vem incluído.
  return {...a,profile:current.profile,capabilities:effectiveCaps(current.profile,current.capabilities),org_scope:current.org_scope||[],hidden_screens:current.profile==='manager'?[]:current.hidden_screens||[]} as Member&{capabilities:string[],org_scope:string[],hidden_screens:string[]};

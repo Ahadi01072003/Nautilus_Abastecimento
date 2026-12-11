@@ -5,7 +5,9 @@ import {emailSetup,sendResendEmail} from './resend';
 export type NoticeKind='requested'|'scheduled'|'completed'|'minimum'|'cancelled';
 // Telas por pessoa: quem não vê a tela de destino do aviso não o recebe (o gestor vê todas).
 // Solicitação nova → Solicitações (planejador); agendamento → Solicitações ou Abastecimentos (abastecedor).
-const recipientSQL="active=1 AND email IS NOT NULL AND (profile='manager' OR (?='requested' AND profile='planner' AND notify_requests=1 AND 'abastecimento'=ANY(capabilities) AND NOT 'solicitacoes'=ANY(hidden_screens)) OR (?='scheduled' AND profile='fueler' AND notify_schedule=1 AND NOT hidden_screens @> ARRAY['solicitacoes','abastecimentos']))";
+// Telas retiradas lidas via to_jsonb: sem a coluna (migração 0046 ainda não aplicada) vale "nenhuma retirada".
+const HIDDEN="coalesce(to_jsonb(members)->'hidden_screens','[]'::jsonb)";
+const recipientSQL=`active=1 AND email IS NOT NULL AND (profile='manager' OR (?='requested' AND profile='planner' AND notify_requests=1 AND 'abastecimento'=ANY(capabilities) AND NOT ${HIDDEN} @> '["solicitacoes"]'::jsonb) OR (?='scheduled' AND profile='fueler' AND notify_schedule=1 AND NOT ${HIDDEN} @> '["solicitacoes","abastecimentos"]'::jsonb))`;
 // Em failed, locked_at guarda a próxima tentativa; em sending, guarda o início.
 const eligibleSQL="(status='pending' OR (status='failed' AND (locked_at IS NULL OR locked_at<=?)) OR (status='sending' AND locked_at<?))";
 type Recipient={active:number;profile:Profile;notify_requests:number;notify_schedule:number;email?:string|null;capabilities?:string[]|null;hidden_screens?:string[]|null};
@@ -51,7 +53,7 @@ async function message(event:Row,origin:string,member:Recipient){
  if(event.kind==='minimum'&&!['open','purchasing','partial'].includes(r.status))return null;
  return (event.kind==='minimum'?'Um combustível atingiu o estoque mínimo. Consulte a solicitação de reposição.':'Uma solicitação de reposição foi cancelada.')+footer('alertas');
 }
-const memberColumns='m.email,m.active,m.profile,m.notify_requests,m.notify_schedule,m.capabilities,m.hidden_screens';
+const memberColumns="m.email,m.active,m.profile,m.notify_requests,m.notify_schedule,m.capabilities,to_jsonb(m)->'hidden_screens' hidden_screens";
 export async function flushNotifications(origin:string){
  const setup=emailSetup();if(!setup.ready||!setup.enabled)return;
  if(!/^https?:\/\//.test(origin))return;
