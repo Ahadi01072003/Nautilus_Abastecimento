@@ -281,3 +281,12 @@ fieldset.n-field{border:0;padding:0;margin:0;min-width:0}fieldset.n-field>legend
 .g-body>.g-ghead{background:color-mix(in srgb,#eaf0ee 70%,transparent)}
 .use-appointment{display:flex;margin-top:10px;min-height:44px;font-size:.8rem}
 /* Cor = combustível em toda a Visão geral (diesel verde, gás azul), igual ao Ritmo de abastecimento */.stock-card.diesel{border-top-color:#2b8a3e}.stock-card.gas{border-top-color:#1d58a6}.diesel .gauge-fill{stroke:#2b8a3e}.gas .gauge-fill{stroke:#1d58a6}.diesel .tank-bar>span{background:#2b8a3e}.gas .tank-bar>span{background:#1d58a6}.diesel-dot{background:#2b8a3e}.gas-dot{background:#1d58a6}.diesel .fuel-icon{color:#237a35;background:#eaf5ec}.gas .fuel-icon{color:#1d58a6;background:#e8eff8}.metric-icon.gas-metric{color:#1d58a6;background:#e8eff8}
+/* Usuários › Telas que a pessoa vê (só retirar do padrão do perfil) */
+.screen-picker{border-top:1px solid #dde3e1!important;padding-top:18px!important}.screen-picker-head{display:flex;gap:14px;align-items:flex-start;justify-content:space-between;margin-bottom:12px}.screen-picker-head>small{font-size:.71rem;color:#8197a5;line-height:1.6;max-width:62ch}
+.screen-reset{min-height:44px;flex-shrink:0;gap:7px;font-size:.8rem}
+.screen-groups{display:grid;gap:12px}.screen-group{border:1px solid #dfe9ed;background:#f9fcfd;border-radius:8px;padding:12px 14px}
+.screen-group-head{display:flex;gap:8px;align-items:center;color:#2f566c;margin-bottom:8px}.screen-group-head b{font-size:.82rem;font-weight:600}.screen-group-head span{margin-left:auto;font-size:.72rem;color:#7d95a3;font-variant-numeric:tabular-nums}.screen-group-head svg{color:#087f77}
+.screen-options{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px}.screen-options>label{display:flex;gap:9px;align-items:center;min-height:44px;padding:6px 10px;border:1px solid #e3ecef;border-radius:7px;background:#fff;font-size:.82rem;color:#3f6378;cursor:pointer}.screen-options>label svg{color:#6f8f9f;flex-shrink:0}.screen-options>label[data-off]{background:#f2f4f3;color:#8a9ba5;text-decoration:line-through;text-decoration-color:#b9c6cc}
+.screen-none{display:flex!important;gap:6px;align-items:center;margin-top:8px;font-size:.72rem;color:#946113}.screen-count{display:block;margin-top:10px;font-size:.74rem;color:#946113;font-weight:500}
+.screens-removed{display:inline-flex}
+@media(max-width:640px){.screen-picker-head{flex-direction:column;align-items:stretch}.screen-reset{width:100%}.screen-options{grid-template-columns:1fr}}

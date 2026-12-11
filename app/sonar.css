@@ -487,6 +487,8 @@ body{font-family:var(--f-body)}
 .ce-alerts li button{width:100%;display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:11px 14px;border:0;border-bottom:1px solid var(--line);border-left:3px solid var(--t);background:none;cursor:pointer;text-align:left;font:inherit}
 .ce-alerts li button:hover{background:rgba(0,74,100,.04)}
 .ce-alerts li button>svg:first-child{color:var(--t);margin-top:1px}
+.ce-alerts li .ce-info{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;padding:11px 14px;border-bottom:1px solid var(--line);border-left:3px solid var(--t)}
+.ce-alerts li .ce-info>svg:first-child{color:var(--t);margin-top:1px}
 .ce-alerts li div{display:grid;gap:2px;min-width:0}
 .ce-alerts li b{font-size:.86rem;color:var(--ink)}
 .ce-alerts li span{font-size:.8rem;color:var(--ink-2);overflow-wrap:anywhere}
