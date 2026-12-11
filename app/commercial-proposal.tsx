@@ -66,7 +66,6 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
 
  // Linhas como estão digitadas: a soma dos valores e o calculado (quantidade × horas × valor/hora em uso).
  const typed=rows.map(r=>({...r.line,quantity:r.line.kind==='servico'?1:whole(r.q)??0,hours:r.line.kind==='servico'?ph:whole(r.h)??0,cents:reaisToCents(r.v)??0}));
- const sum=proposalCompare(typed,null).sum;
  const total=totalText==null?revisionTotal(typed,carry):reaisToCents(totalText);
  const cmp=proposalCompare(typed,total);
 
