@@ -1,12 +1,14 @@
 // Aplica db/migrations/*.sql em ordem, uma única vez cada (tabela schema_migrations).
 // Uso: DATABASE_URL=postgres://... node scripts/migrate.mjs
+// Com DATABASE_USER e DATABASE_PASSWORD, troca o usuário e a senha do endereço (mesma regra do site, lib/db-url.mjs).
 import {readdirSync,readFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import postgres from 'postgres';
+import {databaseUrl} from '../lib/db-url.mjs';
 
-const url=process.env.DATABASE_URL;
-if(!url){console.error('Defina DATABASE_URL.');process.exit(1);}
+let url;
+try{url=databaseUrl(process.env);}catch(e){console.error(e instanceof Error?e.message:'Defina DATABASE_URL.');process.exit(1);}
 const dir=join(dirname(fileURLToPath(import.meta.url)),'..','db','migrations');
 const sql=postgres(url,{prepare:false,max:1,onnotice:()=>{}});
 try{

@@ -33,6 +33,7 @@ Resumos curtos para retomar trabalho sem reler conversas antigas.
 ## Sessões (mais recente primeiro)
 | Data | Assunto | Arquivo |
 |---|---|---|
+| 11/12/2026 | Banco: fora da produção da Vercel, só conecta com usuário próprio (PRs #61 e #62); prévias da Vercel pedem login. Detalhes de segurança ficam fora do repositório, que é público | `projetos/nautilus-contexto-geral.md` (seções 3 e 5.6b) |
 | 11/12/2026 | Abastecimento: "Ambos" no Ritmo, tipo de abastecimento opcional, telas por pessoa (migração 0046) e hora do registro só com hora e minuto, na produção e no teste | `projetos/abastecimento-varredura.md` |
 | 11/12/2026 | Comercial v2 Entrega 2: pedido livre no portal (equipamentos, documentos com ciente, responsável a bordo), conflitos, proposta por linha e contraproposta de período publicados no teste (PR #56, migração 0045) | `projetos/comercial-v2.md` |
 | 11/12/2026 | Abastecimento: registro sem agendamento sem o campo de vínculo, aviso "Usar o agendamento" e mensagem clara do horímetro impossível (PR #53) | `projetos/abastecimento-varredura.md` |

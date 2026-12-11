@@ -34,9 +34,9 @@ Atualizado em 11/12/2026, depois da publicação do Comercial v2 Entrega 2 (pedi
 - **Teste:**
   - ramo `teste`, schema `nautilus_teste`, papel `nautilus_teste_app`;
   - Supabase, projeto `jmcghnptoagvjcgugzlf`;
-  - site https://nautilus-abastecimentos-git-teste-thiagoathaide6-8092.vercel.app;
+  - site https://nautilus-abastecimentos-git-teste-thiagoathaide6-8092.vercel.app (desde 11/12/2026 pede login na Vercel, como todas as prévias);
   - Vercel: projeto `prj_2zWRkr5RTtNZfUCOjuGHUAP6sFRD`, time `team_EAzpT0nFAjzMPJX8UqjfcBVL`.
-- **Produção:** ramo `main`, schema `nautilus`. Hoje o `teste` está 120 commits à frente do `main`.
+- **Produção:** ramo `main`, schema `nautilus`. O site entra no banco com `DATABASE_USER`/`DATABASE_PASSWORD` (só no alvo Production); fora da produção, sem usuário próprio, o código recusa conectar (`lib/db-url.mjs`). Hoje o `teste` está 120 commits à frente do `main`.
 - **Migração no teste pelo Supabase `execute_sql`:**
   ```sql
   BEGIN; SET LOCAL ROLE nautilus_teste_app; SET LOCAL search_path TO nautilus_teste;
@@ -170,6 +170,10 @@ Atualizado em 11/12/2026, depois da publicação do Comercial v2 Entrega 2 (pedi
 - Item 1: "Ambos" no Ritmo (diesel verde em L à esquerda, gás azul em cilindros à direita). Item 3: tipo de abastecimento opcional; equipamento sem combustível some do Abastecimento. Item 6: registro sem agendamento sem o campo de vínculo e mensagem clara do horímetro. Data e hora do registro só com hora e minuto.
 - Item 4: telas por pessoa. O gestor só retira telas do padrão do perfil (`members.hidden_screens`); o servidor bloqueia rota e página (`lib/screen-routes.ts`, toda rota nova precisa entrar no mapa ou o teste falha); sino, e-mail, Exportação e Painel central respeitam as telas.
 - Faltam os itens 2 (solicitação por tipo macro) e 5 (tirar "Alertas e reposições"), que esperam a Manutenção e o sino na produção.
+
+### 5.6b Segurança — trabalho em andamento desde 11/12/2026
+- O repositório é público: avaliação, riscos e correções de segurança ficam **fora** dele, na pasta do projeto do Claude (`seguranca/`) e na memória do projeto. Não registrar detalhes de segurança aqui.
+- Já no código: `lib/db-url.mjs` (PRs #61 no `main` e #62 no `teste`).
 
 ### 5.7 Outras pendências antigas (sem resposta do usuário)
 - Planejamento, Parte P: ir para a produção e as decisões abertas 1 a 4.
