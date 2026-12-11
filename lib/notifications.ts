@@ -1,11 +1,26 @@
 import {db,type Executor,type Row} from './db';
 import {Profile} from './permissions';
+import {effectiveCaps,visibleScreens} from './screens';
 import {emailSetup,sendResendEmail} from './resend';
 export type NoticeKind='requested'|'scheduled'|'completed'|'minimum'|'cancelled';
-const recipientSQL="active=1 AND email IS NOT NULL AND (profile='manager' OR (?='requested' AND profile='planner' AND notify_requests=1 AND 'abastecimento'=ANY(capabilities)) OR (?='scheduled' AND profile='fueler' AND notify_schedule=1))";
+// Telas por pessoa: quem não vê a tela de destino do aviso não o recebe (o gestor vê todas).
+// Solicitação nova → Solicitações (planejador); agendamento → Solicitações ou Abastecimentos (abastecedor).
+const recipientSQL="active=1 AND email IS NOT NULL AND (profile='manager' OR (?='requested' AND profile='planner' AND notify_requests=1 AND 'abastecimento'=ANY(capabilities) AND NOT 'solicitacoes'=ANY(hidden_screens)) OR (?='scheduled' AND profile='fueler' AND notify_schedule=1 AND NOT hidden_screens @> ARRAY['solicitacoes','abastecimentos']))";
 // Em failed, locked_at guarda a próxima tentativa; em sending, guarda o início.
 const eligibleSQL="(status='pending' OR (status='failed' AND (locked_at IS NULL OR locked_at<=?)) OR (status='sending' AND locked_at<?))";
-export function recipientAllowed(member:{active:number;profile:Profile;notify_requests:number;notify_schedule:number;email?:string|null;capabilities?:string[]|null},kind:NoticeKind){return !!member.active&&member.email!==null&&(member.profile==='manager'||kind==='requested'&&member.profile==='planner'&&!!member.notify_requests&&!!member.capabilities?.includes('abastecimento')||kind==='scheduled'&&member.profile==='fueler'&&!!member.notify_schedule);}
+type Recipient={active:number;profile:Profile;notify_requests:number;notify_schedule:number;email?:string|null;capabilities?:string[]|null;hidden_screens?:string[]|null};
+/** Telas de destino de cada aviso, na ordem do link (o e-mail leva à primeira que a pessoa vê). */
+const DESTINATION:Record<NoticeKind,string[]>={requested:['solicitacoes'],scheduled:['solicitacoes','abastecimentos'],completed:['abastecimentos'],minimum:['alertas'],cancelled:['solicitacoes','abastecimentos','alertas']};
+function screensOf(member:Recipient){return visibleScreens(member.profile,effectiveCaps(member.profile,member.capabilities),member.profile==='manager'?[]:member.hidden_screens);}
+/** Tela de destino do aviso para a pessoa, ou null se ela não vê nenhuma. */
+export function destinationFor(member:Recipient,kind:NoticeKind,preferred?:string){
+ const visible=screensOf(member),list=preferred?[preferred,...DESTINATION[kind]]:DESTINATION[kind];
+ return list.find(v=>visible.includes(v))||null;
+}
+export function recipientAllowed(member:Recipient,kind:NoticeKind){
+ const role=!!member.active&&member.email!==null&&(member.profile==='manager'||kind==='requested'&&member.profile==='planner'&&!!member.notify_requests&&!!member.capabilities?.includes('abastecimento')||kind==='scheduled'&&member.profile==='fueler'&&!!member.notify_schedule);
+ return role&&!!destinationFor(member,kind);
+}
 /** Cria o evento e um aviso por destinatário elegível, na mesma transação da operação. */
 export async function enqueue(tx:Executor,kind:NoticeKind,entityId:string,time:string,version=0,entityType='appointments'){
  const eventId=`${kind}:${entityType}:${entityId}:${version}`;
@@ -18,8 +33,9 @@ export async function enqueueMinimum(tx:Executor,fuelId:string,time:string){
 }
 const titles:Record<NoticeKind,string>={requested:'Nova solicitação de abastecimento',scheduled:'Abastecimento agendado',completed:'Abastecimento realizado',minimum:'Estoque mínimo · reposição necessária',cancelled:'Cancelamento registrado'};
 const first=(sql:string,...args:unknown[])=>db().first(sql,...args);
-async function message(event:Row,origin:string){
- const footer=(module:string)=>`\nEntre com seu usuário e senha para consultar os detalhes: ${origin}/?modulo=${module}`;
+async function message(event:Row,origin:string,member:Recipient){
+ // O link leva à tela de origem do aviso ou, se a pessoa não a vê, à primeira tela de destino que ela vê.
+ const footer=(module:string)=>`\nEntre com seu usuário e senha para consultar os detalhes: ${origin}/?modulo=${destinationFor(member,event.kind as NoticeKind,module)||module}`;
  if(event.entity_type==='appointments'){
   const a=await first('SELECT * FROM appointments WHERE id=?',event.entity_id);if(!a)return null;
   if(event.kind==='scheduled'&&!((a.status==='scheduled'&&a.version===event.version)||(a.status==='completed'&&a.version===event.version+1))||event.kind==='cancelled'&&(a.status!=='cancelled'||a.version!==event.version))return null;
@@ -35,7 +51,7 @@ async function message(event:Row,origin:string){
  if(event.kind==='minimum'&&!['open','purchasing','partial'].includes(r.status))return null;
  return (event.kind==='minimum'?'Um combustível atingiu o estoque mínimo. Consulte a solicitação de reposição.':'Uma solicitação de reposição foi cancelada.')+footer('alertas');
 }
-const memberColumns='m.email,m.active,m.profile,m.notify_requests,m.notify_schedule,m.capabilities';
+const memberColumns='m.email,m.active,m.profile,m.notify_requests,m.notify_schedule,m.capabilities,m.hidden_screens';
 export async function flushNotifications(origin:string){
  const setup=emailSetup();if(!setup.ready||!setup.enabled)return;
  if(!/^https?:\/\//.test(origin))return;
@@ -48,7 +64,7 @@ export async function flushNotifications(origin:string){
   if(Date.now()>=deadline)break;
   const row=await first(`SELECT n.*,e.kind,e.entity_type,e.entity_id,e.version,${memberColumns} FROM notifications n JOIN notification_events e ON e.id=n.event_id JOIN members m ON m.id=n.member_id WHERE n.id=?`,item.id);
   if(!row)continue;
-  const body=recipientAllowed(row as never,row.kind)?await message(row,origin):null;
+  const body=recipientAllowed(row as never,row.kind)?await message(row,origin,row as never):null;
   if(!body){await db().run(`UPDATE notifications SET status='skipped',last_error='' WHERE id=? AND ${eligibleSQL}`,row.id,new Date().toISOString(),stale());continue;}
   const delay=nextSendAt-Date.now();if(delay>0)await new Promise<void>(resolve=>setTimeout(resolve,delay));
   if(Date.now()>=deadline)break;
@@ -56,7 +72,7 @@ export async function flushNotifications(origin:string){
   // Reconfere revogação e destinatário imediatamente antes do envio.
   const member=await first('SELECT * FROM members WHERE id=?',row.member_id);
   if(!member||!recipientAllowed(member as never,row.kind)){await db().run("UPDATE notifications SET status='skipped',last_error='' WHERE id=?",row.id);continue;}
-  const currentBody=await message(row,origin);if(!currentBody){await db().run("UPDATE notifications SET status='skipped',last_error='' WHERE id=?",row.id);continue;}
+  const currentBody=await message(row,origin,member as never);if(!currentBody){await db().run("UPDATE notifications SET status='skipped',last_error='' WHERE id=?",row.id);continue;}
   try{
    nextSendAt=Date.now()+500;
    await sendResendEmail(member.email,`NAUTILUS · ${titles[row.kind as NoticeKind]}`,currentBody,`nautilus-notice/${row.id}`);

@@ -3,7 +3,7 @@
 // lançamento idempotente e cancelamento. O banco garante o intertravamento (reservation_guard).
 import {db,type Executor,type Row} from './db';
 import {AppError,required,text} from './domain';
-import {type Member,isManager,has,requireAny,canSeeOrders,canCancelOrders} from './permissions';
+import {type Member,isManager,has,requireAny,canSeeOrders,canCancelOrders,hasScreen} from './permissions';
 import {audit,idList} from './registry';
 import {preventiveRows} from './maintenance';
 import {filterSectors} from './board';
@@ -121,7 +121,9 @@ export async function planningState(member:Member,mode:'planejada'|'realizada'='
    (SELECT count(*) FROM reservations r WHERE r.plan_id=p.id AND r.status='provisoria') reservations
    FROM plans p JOIN activity_types t ON t.id=p.activity_type_id WHERE p.status='draft' AND p.mode=?${isManager(a)?'':' AND p.author_id=?'} ORDER BY p.updated_at DESC`,mode,...(isManager(a)?[]:[a.id])),
  ]);
- return {...data,drafts,mode,actor:{id:a.id,manager:isManager(a),planner:planner(a)},generatedAt:now()};
+ // A mesma consulta serve à Lista de OS (só os cadastros): rascunhos só para quem vê a tela de planejar.
+ const withDrafts=mode==='realizada'||hasScreen(a,'plan-atividade');
+ return {...data,drafts:withDrafts?drafts:[],mode,actor:{id:a.id,manager:isManager(a),planner:planner(a)},generatedAt:now()};
 }
 
 export async function planDetail(member:Member,planId:string){

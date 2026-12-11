@@ -3,7 +3,7 @@
 // mesma transação; o gatilho de auditoria confere o acesso também no banco.
 import {db,type Executor,type Row} from './db';
 import {AppError,required,text,email} from './domain';
-import {type Member,isManager,requireCapability} from './permissions';
+import {type Member,isManager,requireCapability,modules} from './permissions';
 import {defaultPassword,TEMPORARY_PASSWORD_DAYS} from './auth';
 
 const id=()=>crypto.randomUUID();
@@ -55,25 +55,31 @@ export async function registryState(member:Member){
  const a=await requireCapability(member,'cadastros');
  const manager=isManager(a);
  const none=Promise.resolve([] as Row[]);
+ // Telas por pessoa: cada lista vai só para quem vê uma tela que a usa (as demais vão vazias).
+ const visible=modules(a),sees=(...v:string[])=>manager||v.some(x=>visible.includes(x));
+ const when=(ok:boolean,q:()=>Promise<Row[]>)=>ok?q():none;
+ const solicitantes=sees('cad-solicitantes'),equipamentos=sees('cad-equipamentos'),colaboradores=sees('cad-colaboradores'),checklistsView=sees('cad-checklists');
  const [orgs,people,locations,equipmentTypes,equipment,fuels,functions,materials,operators,categories,templates,versions,questions,links,activityTypes,members,audits,sectors]=await Promise.all([
-  all('SELECT * FROM requester_orgs ORDER BY name'),
-  all('SELECT * FROM requester_people ORDER BY name'),
-  all('SELECT * FROM locations ORDER BY name'),
-  all('SELECT t.*,(SELECT count(*) FROM equipment e WHERE e.type_id=t.id) equipment_count FROM equipment_types t ORDER BY name'),
-  all('SELECT * FROM equipment ORDER BY tag'),
-  all('SELECT id,name,active FROM fuels ORDER BY name'),
-  all('SELECT * FROM job_functions ORDER BY name'),
-  all('SELECT * FROM materials ORDER BY name'),
-  all("SELECT o.*,coalesce(array_agg(f.function_id) FILTER (WHERE f.function_id IS NOT NULL),'{}') function_ids,m.name member_name,m.username member_username FROM operators o LEFT JOIN operator_functions f ON f.operator_id=o.id LEFT JOIN members m ON m.id=o.member_id GROUP BY o.id,m.name,m.username ORDER BY o.name"),
-  all('SELECT * FROM occurrence_categories ORDER BY kind,name'),
-  all('SELECT * FROM checklist_templates ORDER BY code'),
-  all('SELECT v.* FROM checklist_versions v JOIN checklist_templates t ON t.id=v.template_id AND t.current_version=v.version'),
-  all('SELECT q.* FROM checklist_questions q JOIN checklist_versions v ON v.id=q.version_id JOIN checklist_templates t ON t.id=v.template_id AND t.current_version=v.version ORDER BY q.position'),
-  all('SELECT l.* FROM checklist_links l JOIN checklist_versions v ON v.id=l.version_id JOIN checklist_templates t ON t.id=v.template_id AND t.current_version=v.version'),
-  all('SELECT id,code,name,active FROM activity_types ORDER BY name'),
-  manager?all('SELECT id,username,email,name,profile AS role,capabilities,org_scope,notify_requests,notify_schedule,active,created_at,must_change_password,password_changed_at,locked_until,last_login_at FROM members ORDER BY name'):none,
+  when(solicitantes,()=>all('SELECT * FROM requester_orgs ORDER BY name')),
+  when(solicitantes,()=>all('SELECT * FROM requester_people ORDER BY name')),
+  // Locais: a tela de locais e o caminho do local de cada equipamento.
+  when(sees('cad-locais','cad-equipamentos'),()=>all('SELECT * FROM locations ORDER BY name')),
+  when(equipamentos||checklistsView,()=>all('SELECT t.*,(SELECT count(*) FROM equipment e WHERE e.type_id=t.id) equipment_count FROM equipment_types t ORDER BY name')),
+  // Equipamentos: a tela de equipamentos, a contagem por local e os vínculos dos checklists.
+  when(sees('cad-equipamentos','cad-locais','cad-checklists'),()=>all('SELECT * FROM equipment ORDER BY tag')),
+  when(equipamentos,()=>all('SELECT id,name,active FROM fuels ORDER BY name')),
+  when(colaboradores,()=>all('SELECT * FROM job_functions ORDER BY name')),
+  when(equipamentos,()=>all('SELECT * FROM materials ORDER BY name')),
+  when(colaboradores,()=>all("SELECT o.*,coalesce(array_agg(f.function_id) FILTER (WHERE f.function_id IS NOT NULL),'{}') function_ids,m.name member_name,m.username member_username FROM operators o LEFT JOIN operator_functions f ON f.operator_id=o.id LEFT JOIN members m ON m.id=o.member_id GROUP BY o.id,m.name,m.username ORDER BY o.name")),
+  when(sees('cad-categorias'),()=>all('SELECT * FROM occurrence_categories ORDER BY kind,name')),
+  when(checklistsView,()=>all('SELECT * FROM checklist_templates ORDER BY code')),
+  when(checklistsView,()=>all('SELECT v.* FROM checklist_versions v JOIN checklist_templates t ON t.id=v.template_id AND t.current_version=v.version')),
+  when(checklistsView,()=>all('SELECT q.* FROM checklist_questions q JOIN checklist_versions v ON v.id=q.version_id JOIN checklist_templates t ON t.id=v.template_id AND t.current_version=v.version ORDER BY q.position')),
+  when(checklistsView,()=>all('SELECT l.* FROM checklist_links l JOIN checklist_versions v ON v.id=l.version_id JOIN checklist_templates t ON t.id=v.template_id AND t.current_version=v.version')),
+  when(checklistsView,()=>all('SELECT id,code,name,active FROM activity_types ORDER BY name')),
+  manager?all('SELECT id,username,email,name,profile AS role,capabilities,org_scope,hidden_screens,notify_requests,notify_schedule,active,created_at,must_change_password,password_changed_at,locked_until,last_login_at FROM members ORDER BY name'):none,
   manager?all('SELECT * FROM audits ORDER BY created_at DESC LIMIT 150'):none,
-  all(`SELECT s.*,(SELECT count(*) FROM work_orders w WHERE w.code=s.code)::int orders FROM sectors s ORDER BY s.code`),
+  when(solicitantes,()=>all(`SELECT s.*,(SELECT count(*) FROM work_orders w WHERE w.code=s.code)::int orders FROM sectors s ORDER BY s.code`)),
  ]);
  const checklists:Row[]=templates.map(t=>{
   const v=versions.find(x=>x.template_id===t.id);

@@ -1,7 +1,9 @@
 // Painel central: resumo de cada módulo e avisos de todo o sistema, conforme o acesso de quem vê.
 // Cada aviso leva à tela (e ao item) de origem. Nenhum dado de fora do escopo da pessoa entra aqui.
+// Telas por pessoa: cada bloco e cada aviso só aparecem se a pessoa vê a tela de destino; o link vai
+// para a primeira tela da lista que ela vê (nunca para uma tela que ela não tem e abriria em branco).
 import {db,type Row} from './db';
-import {type Member,isManager,has,canPlan,canSeeOrders,loadAccess} from './permissions';
+import {type Member,isManager,has,canPlan,canSeeOrders,loadAccess,modules} from './permissions';
 import {preventiveRows} from './maintenance';
 import {osNumber} from './planning';
 import {localDay,dateOf} from './maintenance-cycle';
@@ -18,11 +20,20 @@ const qty=(milli:number,unit:string)=>`${(milli/1000).toLocaleString('pt-BR',{ma
 
 export async function centralState(member:Member){
  const a=await loadAccess(member);
- const manager=isManager(a),orders=canSeeOrders(a),planning=has(a,'planejamento'),maint=has(a,'manutencao');
- const maintView=maint||planning||has(a,'operacao');
+ const manager=isManager(a),visible=modules(a);
+ /** Primeira tela da lista que a pessoa vê (destino do link), ou null. */
+ const pick=(...views:string[])=>views.find(v=>manager||visible.includes(v))||null;
+ const osView=pick('op-os','plan-os'),boardView=pick('op-painel','op-os','plan-os');
+ const orders=canSeeOrders(a)&&!!boardView,planning=has(a,'planejamento')&&!!pick('plan-atividade'),maint=has(a,'manutencao');
+ const panelView=pick('man-painel'),readView=pick('man-leituras','man-painel'),correctiveView=maint?pick('man-corretivas'):null;
+ const impedimentView=maint?pick('man-corretivas','cad-equipamentos','op-painel'):pick('cad-equipamentos','op-painel');
+ const maintView=(maint||has(a,'planejamento')||has(a,'operacao'))&&!!(panelView||readView||impedimentView||correctiveView);
  const scope=manager||!a.org_scope.length?null:a.org_scope as string[];
  const t=Date.now(),alerts:Alert[]=[];
- const out:Row={actor:{name:a.name,manager},generatedAt:new Date(t).toISOString(),sections:{}};
+ // views: telas que a pessoa vê, para a tela só ligar os números e botões a telas que ela tem.
+ const out:Row={actor:{name:a.name,manager},views:visible,generatedAt:new Date(t).toISOString(),sections:{}};
+ /** Link para OS: abre a OS em Apontamentos; quem só tem a Lista de OS vai para a lista (sem a OS). */
+ const osLink=(id:string)=>osView==='op-os'?{view:'op-os',os:id}:{view:osView!};
 
  // ── Abastecimento ──
  if(manager){
@@ -34,15 +45,17 @@ export async function centralState(member:Member){
   for(const r of requests){const late=Date.parse(r.deadline)<t;alerts.push({id:'req:'+r.id,module:'abastecimento',severity:late?'critico':'atencao',title:`Reposição de ${r.name} ${late?'vencida':'pendente'}`,detail:`${qty(r.requested_milli-r.received_milli,r.unit)} a receber · prazo ${new Date(r.deadline).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'})}`,at:r.opened_at,link:{view:'alertas'}});}
   out.sections.abastecimento={fuels:fuels.map(f=>({id:f.id,name:f.name,unit:f.unit,stock:f.stock_milli/1000,minimum:f.minimum_milli/1000,capacity:f.capacity_milli/1000,low:f.stock_milli<=f.minimum_milli})),requests:requests.length};
  }
- if(has(a,'abastecimento')){
+ const fuelView=pick('solicitacoes','abastecimentos');
+ if(has(a,'abastecimento')&&fuelView){
   // Quem tem o módulo sem agendar nem registrar acompanha só as próprias solicitações.
   const own=!manager&&a.profile!=='fueler'&&!canPlan(a);
   const mine=own?' AND requester_id=?':'';
   const ap=await all(`SELECT status,count(*)::int n,count(*) FILTER (WHERE status='scheduled' AND scheduled_at::timestamptz < now())::int late FROM appointments WHERE status IN ('requested','scheduled')${mine} GROUP BY status`,...(mine?[a.id]:[]));
   const requested=ap.find(x=>x.status==='requested')?.n||0,scheduled=ap.find(x=>x.status==='scheduled')?.n||0,lateScheduled=ap.find(x=>x.status==='scheduled')?.late||0;
-  out.sections.solicitacoes={requested,scheduled,lateScheduled,own};
-  if(canPlan(a)&&requested)alerts.push({id:'appt:requested',module:'abastecimento',severity:'atencao',title:`${requested} solicitação(ões) de abastecimento aguardando agendamento`,detail:'Defina horário e responsável.',at:null,link:{view:'solicitacoes'}});
-  if((a.profile==='fueler'||manager)&&lateScheduled)alerts.push({id:'appt:late',module:'abastecimento',severity:'atencao',title:`${lateScheduled} abastecimento(s) agendado(s) com horário vencido`,detail:'Registre o abastecimento ou reagende.',at:null,link:{view:a.profile==='fueler'?'abastecimentos':'solicitacoes'}});
+  if(pick('solicitacoes'))out.sections.solicitacoes={requested,scheduled,lateScheduled,own};
+  if(canPlan(a)&&requested&&pick('solicitacoes'))alerts.push({id:'appt:requested',module:'abastecimento',severity:'atencao',title:`${requested} solicitação(ões) de abastecimento aguardando agendamento`,detail:'Defina horário e responsável.',at:null,link:{view:'solicitacoes'}});
+  const lateView=a.profile==='fueler'?pick('abastecimentos','solicitacoes'):pick('solicitacoes');
+  if((a.profile==='fueler'||manager)&&lateScheduled&&lateView)alerts.push({id:'appt:late',module:'abastecimento',severity:'atencao',title:`${lateScheduled} abastecimento(s) agendado(s) com horário vencido`,detail:'Registre o abastecimento ou reagende.',at:null,link:{view:lateView}});
  }
 
  // ── Operação ──
@@ -58,12 +71,12 @@ export async function centralState(member:Member){
   const label=(w:Row)=>`${osNumber(w.number)} · ${w.activity_name} · ${w.acronym}`;
   for(const w of rows){
    const ps=Date.parse(w.planned_start),pe=Date.parse(w.planned_end);
-   if(w.status==='programada'&&ps<t)alerts.push({id:'late:'+w.id,module:'operacao',severity:t-ps>DAY?'critico':'atencao',title:`Início vencido há ${hm(t-ps)}`,detail:label(w),at:w.planned_start,link:{view:'op-os',os:w.id}});
-   if(w.status==='em_andamento'&&pe<t)alerts.push({id:'over:'+w.id,module:'operacao',severity:'critico',title:`Fora do planejado: fim previsto vencido há ${hm(t-pe)}`,detail:label(w),at:w.planned_end,link:{view:'op-os',os:w.id}});
-   if(w.status==='em_andamento'&&w.actual_start&&Date.parse(w.actual_start)-ps>HOUR)alerts.push({id:'startdev:'+w.id,module:'operacao',severity:'info',title:`Começou ${hm(Date.parse(w.actual_start)-ps)} depois do previsto`,detail:label(w),at:w.actual_start,link:{view:'op-os',os:w.id}});
-   if(w.status==='encerramento_pendente')alerts.push({id:'close:'+w.id,module:'operacao',severity:'atencao',title:'Encerramento pendente: falta checklist obrigatório',detail:label(w),at:w.planned_end,link:{view:'op-os',os:w.id}});
+   if(w.status==='programada'&&ps<t)alerts.push({id:'late:'+w.id,module:'operacao',severity:t-ps>DAY?'critico':'atencao',title:`Início vencido há ${hm(t-ps)}`,detail:label(w),at:w.planned_start,link:osLink(w.id)});
+   if(w.status==='em_andamento'&&pe<t)alerts.push({id:'over:'+w.id,module:'operacao',severity:'critico',title:`Fora do planejado: fim previsto vencido há ${hm(t-pe)}`,detail:label(w),at:w.planned_end,link:osLink(w.id)});
+   if(w.status==='em_andamento'&&w.actual_start&&Date.parse(w.actual_start)-ps>HOUR)alerts.push({id:'startdev:'+w.id,module:'operacao',severity:'info',title:`Começou ${hm(Date.parse(w.actual_start)-ps)} depois do previsto`,detail:label(w),at:w.actual_start,link:osLink(w.id)});
+   if(w.status==='encerramento_pendente')alerts.push({id:'close:'+w.id,module:'operacao',severity:'atencao',title:'Encerramento pendente: falta checklist obrigatório',detail:label(w),at:w.planned_end,link:osLink(w.id)});
   }
-  for(const b of blocks){const w=rows.find(x=>x.id===b.work_order_id);if(w)alerts.push({id:'block:'+w.id,module:'operacao',severity:'critico',title:`${b.n} bloqueio(s) aberto(s) há ${hm(t-Date.parse(b.since))}`,detail:label(w),at:b.since,link:{view:'op-os',os:w.id}});}
+  for(const b of blocks){const w=rows.find(x=>x.id===b.work_order_id);if(w)alerts.push({id:'block:'+w.id,module:'operacao',severity:'critico',title:`${b.n} bloqueio(s) aberto(s) há ${hm(t-Date.parse(b.since))}`,detail:label(w),at:b.since,link:osLink(w.id)});}
   out.sections.operacao={
    running:rows.filter(w=>w.status==='em_andamento').length,
    today:rows.filter(w=>w.status==='programada'&&localDay(w.planned_start)===today).length,
@@ -87,32 +100,33 @@ export async function centralState(member:Member){
  // ── Manutenção ──
  if(maintView){
   const [rows,impediments,open]=await Promise.all([
-   preventiveRows(),
-   all(`SELECT i.id,i.equipment_id,i.kind,i.reason,i.opened_at,e.tag,(SELECT count(*)::int FROM reservations r WHERE r.equipment_id=i.equipment_id AND r.status<>'liberada' AND r.end_at::timestamptz > now()) commitments
-    FROM equipment_impediments i JOIN equipment e ON e.id=i.equipment_id WHERE i.released_at IS NULL ORDER BY i.opened_at`),
-   maint?all("SELECT r.id,r.started_at,r.stopped,r.failure,e.tag FROM maintenance_records r JOIN equipment e ON e.id=r.equipment_id WHERE r.kind='corretiva' AND r.status='em_andamento' ORDER BY r.started_at"):Promise.resolve([] as Row[]),
+   panelView||readView?preventiveRows():Promise.resolve([] as Awaited<ReturnType<typeof preventiveRows>>),
+   impedimentView?all(`SELECT i.id,i.equipment_id,i.kind,i.reason,i.opened_at,e.tag,(SELECT count(*)::int FROM reservations r WHERE r.equipment_id=i.equipment_id AND r.status<>'liberada' AND r.end_at::timestamptz > now()) commitments
+    FROM equipment_impediments i JOIN equipment e ON e.id=i.equipment_id WHERE i.released_at IS NULL ORDER BY i.opened_at`):Promise.resolve([] as Row[]),
+   correctiveView?all("SELECT r.id,r.started_at,r.stopped,r.failure,e.tag FROM maintenance_records r JOIN equipment e ON e.id=r.equipment_id WHERE r.kind='corretiva' AND r.status='em_andamento' ORDER BY r.started_at"):Promise.resolve([] as Row[]),
   ]);
-  const panel='man-painel';
   for(const r of rows){
    const what=`${r.tag} · ${r.name}`;
    const amount=(n:number)=>r.method==='dias'?`${n} dia(s)`:`${n.toLocaleString('pt-BR')} ${r.unit}`;
-   if(r.status==='atrasada')alerts.push({id:'prev:'+r.planId,module:'manutencao',severity:'critico',title:`Preventiva atrasada há ${amount(-(r.remaining??0))}`,detail:`${what} · marco ${r.firstOpenLabel}`,at:null,link:{view:panel}});
-   else if(r.status==='pendente')alerts.push({id:'prev:'+r.planId,module:'manutencao',severity:'atencao',title:`Preventiva pendente (venceu há ${amount(-(r.remaining??0))})`,detail:`${what} · marco ${r.firstOpenLabel} · abrangência ${amount(r.tolerance)}`,at:null,link:{view:panel}});
-   else if(r.status==='sem_leitura'||r.stale)alerts.push({id:'read:'+r.planId,module:'manutencao',severity:'info',title:r.status==='sem_leitura'?'Critério sem leitura registrada':'Leitura desatualizada (mais de 15 dias)',detail:what,at:r.readingAt,link:{view:has(a,'manutencao')||has(a,'operacao')?'man-leituras':panel}});
+   if(r.status==='atrasada'){if(panelView)alerts.push({id:'prev:'+r.planId,module:'manutencao',severity:'critico',title:`Preventiva atrasada há ${amount(-(r.remaining??0))}`,detail:`${what} · marco ${r.firstOpenLabel}`,at:null,link:{view:panelView}});}
+   else if(r.status==='pendente'){if(panelView)alerts.push({id:'prev:'+r.planId,module:'manutencao',severity:'atencao',title:`Preventiva pendente (venceu há ${amount(-(r.remaining??0))})`,detail:`${what} · marco ${r.firstOpenLabel} · abrangência ${amount(r.tolerance)}`,at:null,link:{view:panelView}});}
+   else if((r.status==='sem_leitura'||r.stale)&&readView)alerts.push({id:'read:'+r.planId,module:'manutencao',severity:'info',title:r.status==='sem_leitura'?'Critério sem leitura registrada':'Leitura desatualizada (mais de 15 dias)',detail:what,at:r.readingAt,link:{view:readView}});
   }
-  for(const i of impediments)alerts.push({id:'imp:'+i.id,module:'manutencao',severity:i.commitments?'critico':'atencao',title:`${i.tag} bloqueado${i.kind==='nc_critica'?' por NC crítica':i.kind==='manutencao'?' (em manutenção)':''}`,detail:`${i.reason}${i.commitments?` · ${i.commitments} reserva(s) afetada(s)`:''}`,at:i.opened_at,link:{view:maint?'man-corretivas':'op-painel'}});
-  for(const r of open)alerts.push({id:'corr:'+r.id,module:'manutencao',severity:r.stopped?'atencao':'info',title:`Corretiva em aberto há ${hm(t-Date.parse(r.started_at))}`,detail:`${r.tag}${r.failure?` · ${r.failure}`:''}${r.stopped?' · equipamento parado':''}`,at:r.started_at,link:{view:'man-corretivas'}});
+  for(const i of impediments)alerts.push({id:'imp:'+i.id,module:'manutencao',severity:i.commitments?'critico':'atencao',title:`${i.tag} bloqueado${i.kind==='nc_critica'?' por NC crítica':i.kind==='manutencao'?' (em manutenção)':''}`,detail:`${i.reason}${i.commitments?` · ${i.commitments} reserva(s) afetada(s)`:''}`,at:i.opened_at,link:{view:impedimentView!}});
+  for(const r of open)alerts.push({id:'corr:'+r.id,module:'manutencao',severity:r.stopped?'atencao':'info',title:`Corretiva em aberto há ${hm(t-Date.parse(r.started_at))}`,detail:`${r.tag}${r.failure?` · ${r.failure}`:''}${r.stopped?' · equipamento parado':''}`,at:r.started_at,link:{view:correctiveView!}});
   const worst=new Map<string,string>();const rank:Record<string,number>={em_dia:0,sem_leitura:1,pendente:2,atrasada:3};
   for(const r of rows){const w=worst.get(r.equipmentId);if(!w||rank[r.status]>rank[w])worst.set(r.equipmentId,r.status);}
   const count=(s:string)=>[...worst.values()].filter(v=>v===s).length;
   const today=localDay(t);
-  out.sections.manutencao={equipment:worst.size,emDia:count('em_dia'),pendentes:count('pendente'),atrasados:count('atrasada'),semLeitura:count('sem_leitura'),blocked:impediments.length,openCorrectives:maint?open.length:null,
+  // O resumo da Manutenção leva ao Painel de preventivas: só para quem vê essa tela.
+  if(panelView)out.sections.manutencao={equipment:worst.size,emDia:count('em_dia'),pendentes:count('pendente'),atrasados:count('atrasada'),semLeitura:count('sem_leitura'),blocked:impedimentView?impediments.length:null,openCorrectives:correctiveView?open.length:null,
    agenda:rows.filter(r=>r.status==='em_dia'&&r.projectedDate&&localDay(r.projectedDate+'T12:00:00Z')<=today+7).sort((x,y)=>String(x.projectedDate).localeCompare(String(y.projectedDate))).slice(0,8).map(r=>({planId:r.planId,tag:r.tag,name:r.name,date:r.projectedDate,label:r.firstOpenLabel,remaining:r.remaining,unit:r.unit}))};
  }
  // ── Financeiro ── Uso de equipamento recobrável aberto há uma diária inteira (provável esquecimento)
  // para quem executa e para o Financeiro; usos a conferir só para o Financeiro.
- const finance=manager||has(a,'financeiro');
- if(finance||has(a,'operacao')){
+ const finance=(manager||has(a,'financeiro'))&&!!pick('fin-painel');
+ const useView=canSeeOrders(a)?pick('op-os','fin-painel'):pick('fin-painel');
+ if((finance||has(a,'operacao'))&&useView){
   const sw=scope?' AND w.org_id = ANY(?::text[])':'';
   const [open,rates]=await Promise.all([
    all(`SELECT u.id,u.work_order_id,u.started_at,u.equipment_id,u.org_id,e.tag,w.number FROM equipment_uses u JOIN equipment e ON e.id=u.equipment_id JOIN work_orders w ON w.id=u.work_order_id WHERE u.ended_at IS NULL${sw}`,...(scope?[scope]:[])),
@@ -123,7 +137,7 @@ export async function centralState(member:Member){
    const age=t-Date.parse(u.started_at),limit=(rateAt(list,u.equipment_id,u.org_id,Date.parse(u.started_at))?.hoursPerDay||8)*HOUR;
    // Quem não abre OS (só o acesso Financeiro) corrige pelo Painel de recobráveis.
    if(age>=limit)alerts.push({id:'use:'+u.id,module:'financeiro',severity:'atencao',title:`${u.tag} em uso há ${hm(age)} sem fim registrado`,at:u.started_at,
-    ...(canSeeOrders(a)?{detail:`${osNumber(u.number)} · registre o fim do uso na OS`,link:{view:'op-os',os:u.work_order_id}}:{detail:`${osNumber(u.number)} · corrija no Painel de recobráveis`,link:{view:'fin-painel'}})});
+    ...(useView==='op-os'?{detail:`${osNumber(u.number)} · registre o fim do uso na OS`,link:{view:'op-os',os:u.work_order_id}}:{detail:`${osNumber(u.number)} · corrija no Painel de recobráveis`,link:{view:'fin-painel'}})});
   }
  }
  if(finance){
