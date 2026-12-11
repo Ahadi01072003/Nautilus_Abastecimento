@@ -43,9 +43,9 @@ async function checkMeter(tx:Executor,equipmentId:string,at:string,start:number,
  // Salto maior que o relógio é fisicamente impossível (o motor não roda mais de 1 h por hora): quase sempre
  // é vírgula esquecida. A mensagem mostra a conta para quem está com o equipamento na frente conferir.
  if(prev){const hours=(Date.parse(at)-Date.parse(prev.read_at))/3600000;if(top/1000-prev.value>hours+1){
-  const when=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(prev.read_at));
+  const when=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(prev.read_at)).replace(', ',' às ');
   const r=(v:number)=>v.toLocaleString('pt-BR',{maximumFractionDigits:1});
-  throw new AppError(`O horímetro informado (${r(top/1000)} h) é impossível: a última leitura foi ${r(prev.value)} h em ${when}, e desde então passaram ${r(Math.max(0,hours))} h de relógio, então o máximo seria ${r(prev.value+Math.max(0,hours))} h. Confira o valor no painel (a vírgula, por exemplo) e a data.`,409);
+  throw new AppError(`O horímetro ${top>start?'final ':''}informado (${r(top/1000)} h) é impossível: a última leitura foi ${r(prev.value)} h em ${when}, e desde então passaram ${r(Math.max(0,hours))} h de relógio, então o máximo seria ${r(prev.value+Math.max(0,hours)+1)} h. Confira o valor no painel (a vírgula, por exemplo) e a data.`,409);
  }}
 }
 const idOf=(value:unknown,label:string)=>required(value,label,100);

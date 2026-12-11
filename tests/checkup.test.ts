@@ -35,8 +35,8 @@ test('salto impossível de horímetro: a mensagem mostra a última leitura e o m
  const at=(h:number)=>new Date(Date.now()-h*3600000).toISOString();
  const jump=(hourmeter:number,when:string)=>mutate('supplies',{operationKey:key(),equipmentId:'eqj',fuelId:'diesel',operatorId:'op1',quantity:1,occurredAt:when,hourmeter,notes:'Registro de teste'},manager) as Promise<{id:string}>;
  await jump(231.9,at(30));
- // Caso real do Thiago: 3.455 digitado no lugar de 345,5. 28 h de relógio depois, o máximo é 259,9 h.
- await rejects(jump(3455,at(2)),409,/informado \(3\.455 h\) é impossível: a última leitura foi 231,9 h em .*passaram 28 h de relógio, então o máximo seria 259,9 h\. Confira o valor no painel/);
+ // Caso real do Thiago: 3.455 digitado no lugar de 345,5. 28 h de relógio depois, o máximo é 260,9 h (folga de 1 h).
+ await rejects(jump(3455,at(2)),409,/informado \(3\.455 h\) é impossível: a última leitura foi 231,9 h em .*passaram 28 h de relógio, então o máximo seria 260,9 h\. Confira o valor no painel/);
  // O valor certo passa.
  await jump(245.5,at(2));
 });
