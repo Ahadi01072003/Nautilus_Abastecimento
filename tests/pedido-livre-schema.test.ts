@@ -54,6 +54,8 @@ test('migração 0045: uma linha de serviço por pedido e um tipo por pedido',as
   const db=t.database;
   const bk=await seedBooking(db,{startsAt:'2030-01-15T13:00:00Z',endsAt:'2030-01-15T15:00:00Z'});
   await addType(db,'t1');
+  // O seedBooking já cria a linha do serviço; o teste parte de um pedido sem linhas.
+  await db.run('DELETE FROM berth_booking_lines WHERE booking_id=?',bk.id);
   assert.equal((await db.first('SELECT count(*)::int n FROM berth_booking_lines WHERE booking_id=? AND kind=?',bk.id,'servico'))?.n,0);
   await addLine(db,'l0',bk.id,'servico',null,1,0);
   assert.equal(await code(addLine(db,'l1',bk.id,'servico',null,1,1)),'23505');

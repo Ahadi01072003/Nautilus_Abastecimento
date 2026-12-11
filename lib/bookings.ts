@@ -12,6 +12,9 @@ import {cancelOrderInTx} from './cancel';
 import {portalMailer} from './portal-mail';
 import {CLASS_RANK} from './commercial-pricing';
 import {servicePriceFor} from './commercial-prices';
+import {parseEquipment,parseOnboard,priceLines} from './booking-submit';
+import {documentsVersion} from './portal-services';
+import type {ServiceDocument} from './booking-lines';
 import {emitAlert,brShort} from './alerts';
 
 export type BookingStatus='em_validacao'|'proposta_enviada'|'aceita'|'confirmada'|'recusada'|'recusada_cliente'|'cancelada';
@@ -42,35 +45,44 @@ async function noChange(ex:Executor,id:string,message=CHANGED):Promise<never>{
 
 // ---------------------------------------------------------------- Cliente
 
-export async function submitBooking(ex:Executor,s:PortalSession,input:{serviceId:unknown;vesselId?:unknown;vessel?:{name:unknown;imo?:unknown;flag?:unknown;notes?:unknown};startsAt:string;endsAt:string;notes?:unknown},nowMs:number=Date.now()):Promise<{id:string;osNumber:number}>{
+/** Pedido livre: qualquer período futuro dentro do horizonte (sobreposição é aceita; o Comercial resolve o conflito depois), com equipamentos
+ * opcionais, o "ciente" dos documentos do serviço e o responsável a bordo. Valida tudo, inclusive os preços das linhas, antes de reservar o
+ * número da OS: envio recusado não gasta número. */
+export async function submitBooking(ex:Executor,s:PortalSession,input:{serviceId:unknown;vesselId?:unknown;vessel?:{name:unknown;imo?:unknown;flag?:unknown;notes?:unknown};startsAt:string;endsAt:string;notes?:unknown;equipment?:unknown;documentsAck?:unknown;documentsVersion?:unknown;onboard?:unknown},nowMs:number=Date.now()):Promise<{id:string;osNumber:number}>{
  const orgId=s.user.org_id;
  const {starts,ends,hours}=hourRange(input.startsAt,input.endsAt);
  const win=bookingWindow(nowMs);
  if(starts.valueOf()<win.from||ends.valueOf()>win.until)throw new AppError('Escolha um período a partir da próxima hora e em até 90 dias.');
  const notes=text(input.notes,500);
- const service=await ex.first('SELECT id,active FROM portal_services WHERE id=?',required(input.serviceId,'Serviço',100));
+ const service=await ex.first<{id:string;active:number;documents:ServiceDocument[]}>('SELECT id,active,documents FROM portal_services WHERE id=?',required(input.serviceId,'Serviço',100));
  if(!service||!service.active)throw new AppError('Serviço indisponível. Escolha outro serviço.');
  if(input.vesselId==null&&!input.vessel)throw new AppError('Informe a embarcação.');
+ const equipment=parseEquipment(input.equipment,hours),onboard=parseOnboard(input.onboard);
+ // Ciente: com lista, é obrigatório e a versão que o cliente viu tem de ser a atual (a lista pode ter mudado no meio do preenchimento).
+ const docs=service.documents;
+ if(docs.length){
+  if(input.documentsAck!==true)throw new AppError('Marque que está ciente da documentação necessária.');
+  if(input.documentsVersion!==documentsVersion(docs))throw new AppError('A documentação deste serviço mudou. Confira e marque de novo.',409);
+ }
  return atomic(ex,async tx=>{
+  // Preço de hoje do cliente (especial ou da classe) e a classe do envio: ficam congelados no pedido, linha a linha.
+  const price=await servicePriceFor(tx,orgId,service.id);
+  const {lines,total}=await priceLines(tx,orgId,price,hours,equipment);
   let vesselId:string;
   if(input.vesselId!=null){
    const v=await tx.first('SELECT id FROM vessels WHERE id=? AND org_id=? AND active=1',required(input.vesselId,'Embarcação',100),orgId);
    if(!v)throw new AppError(NOT_FOUND,404);
    vesselId=v.id;
   }else vesselId=(await saveVessel(tx,orgId,{name:input.vessel!.name,imo:input.vessel!.imo,flag:input.vessel!.flag,notes:input.vessel!.notes})).id;
-  // Toda hora do período precisa de algum berço ativo livre (a mesma regra do verde da grade).
-  const red=await tx.first<{n:number}>(
-   `SELECT count(*)::int n FROM generate_series(?::timestamptz,?::timestamptz-interval '1 hour',interval '1 hour') h(t)
-    WHERE NOT EXISTS(SELECT 1 FROM berths b WHERE b.active=1 AND NOT EXISTS(
-     SELECT 1 FROM berth_occupancy o WHERE o.berth_id=b.id AND o.starts_at<h.t+interval '1 hour' AND o.ends_at>h.t))`,
-   starts.toISOString(),ends.toISOString());
-  if(red!.n>0)throw new AppError('Há horários indisponíveis no período.',409);
   const seq=await tx.first<{n:number}>("SELECT nextval('work_order_number_seq')::int n");
-  // Preço de hoje do cliente (especial ou da classe) e a classe do envio: ficam congelados no pedido.
-  const {hourlyCents:cents,clientClass}=await servicePriceFor(tx,orgId,service.id);
-  const id=crypto.randomUUID();
-  await tx.run(`INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,client_class,notes,created_at)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,seq!.n,orgId,s.user.id,service.id,vesselId,starts.toISOString(),ends.toISOString(),hours,cents,hours*cents,clientClass,notes,nowIso());
+  const id=crypto.randomUUID(),t=nowIso();
+  await tx.run(`INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,client_class,notes,created_at,
+    requested_starts_at,requested_ends_at,onboard_name,onboard_phone,documents_ack,documents_ack_at)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?::text::jsonb,?)`,id,seq!.n,orgId,s.user.id,service.id,vesselId,starts.toISOString(),ends.toISOString(),hours,price.hourlyCents,total,price.clientClass,notes,t,
+   starts.toISOString(),ends.toISOString(),onboard.name,onboard.phone,docs.length?JSON.stringify(docs):null,docs.length?t:null);
+  let position=0;
+  for(const l of lines)await tx.run(`INSERT INTO berth_booking_lines(id,booking_id,position,kind,origin,equipment_type_id,quantity,hours,hourly_cents,price_source,computed_cents,created_at)
+   VALUES(?,?,?,?,'cliente',?,?,?,?,?,?,?)`,crypto.randomUUID(),id,position++,l.kind,l.typeId,l.quantity,l.hours,l.hourlyCents,l.source,l.cents,t);
   await notifyCommercial(tx,'portal_pedido','portal_pedido:'+id,'Novo pedido do portal',id,async sp=>{
    const o=await sp.first<{acronym:string;service:string}>('SELECT o.acronym,sv.name service FROM requester_orgs o,portal_services sv WHERE o.id=? AND sv.id=?',orgId,service.id);
    return `${o?.acronym??'—'} · ${o?.service??''} · ${brShort(starts.toISOString())} a ${brShort(ends.toISOString())}`;
@@ -86,18 +98,33 @@ async function notifyCommercial(tx:Executor,type:'portal_pedido'|'portal_respost
  }catch(e){console.error('[alertas] aviso não gravado:',type,dedupeKey,e instanceof Error?e.message:e);}
 }
 
-/** Pedidos do cliente da sessão. Nunca traz o preço calculado nem a nota interna; o valor proposto só depois da proposta. */
+/** Pedidos do cliente da sessão, com as linhas. Nunca traz a classe, a origem do preço, o valor/hora congelado nem a nota interna: no portal o valor/hora
+ * é `price_cents` e o calculado do pedido original, `estimate_cents`. O valor proposto, o período proposto e a proposta de cada linha só com proposta vigente. */
 export async function listMyBookings(ex:Executor,s:PortalSession):Promise<Row[]>{
  const rows=await ex.all(
   `SELECT k.id,k.os_number,k.status,k.starts_at,k.ends_at,k.hours,k.notes,k.proposal_version,k.proposed_cents,k.proposal_text,
     k.refuse_reason,k.client_reason,k.cancel_reason,k.created_at,k.proposed_at,k.answered_at,k.confirmed_at,k.closed_at,
-    sv.name service_name,v.name vessel_name
+    k.onboard_name,k.onboard_phone,k.documents_ack,k.documents_ack_at,k.requested_starts_at,k.requested_ends_at,k.computed_cents estimate_cents,
+    k.proposed_starts_at,k.proposed_ends_at,sv.name service_name,v.name vessel_name
    FROM berth_bookings k JOIN portal_services sv ON sv.id=k.service_id JOIN vessels v ON v.id=k.vessel_id
    WHERE k.org_id=? ORDER BY k.created_at DESC,k.os_number DESC`,s.user.org_id);
+ // Linha incluída pelo Comercial (origem 'comercial') só existe para o cliente junto com a proposta.
+ const lineRows=await ex.all(
+  `SELECT l.id,l.booking_id,l.kind,l.origin,l.quantity,l.hours,l.hourly_cents,l.computed_cents,l.in_proposal,l.proposed_quantity,l.proposed_hours,l.proposed_cents,
+    coalesce(t.name,sv.name) name
+   FROM berth_booking_lines l JOIN berth_bookings k ON k.id=l.booking_id AND k.org_id=? JOIN portal_services sv ON sv.id=k.service_id
+   LEFT JOIN equipment_types t ON t.id=l.equipment_type_id
+   WHERE l.origin='cliente' OR k.proposal_version>0 ORDER BY l.position,l.created_at,l.id`,s.user.org_id);
+ const byBooking=new Map<string,Row[]>();
+ for(const l of lineRows)(byBooking.get(l.booking_id)||byBooking.set(l.booking_id,[]).get(l.booking_id)!).push(l);
  return rows.map(r=>{
   const shown=r.proposal_version>0;
+  const lines=(byBooking.get(r.id)||[]).map(l=>({id:l.id,kind:l.kind,name:l.name,origin:l.origin,quantity:l.quantity,hours:l.hours,price_cents:l.hourly_cents,estimate_cents:Number(l.computed_cents),
+   proposal:shown?{included:l.in_proposal===1,quantity:l.proposed_quantity??null,hours:l.proposed_hours??null,cents:l.proposed_cents==null?null:Number(l.proposed_cents)}:null}));
   return {...r,starts_at:iso(r.starts_at),ends_at:iso(r.ends_at),status_label:CLIENT_LABEL[r.status as BookingStatus],
-   proposed_cents:shown&&r.proposed_cents!=null?Number(r.proposed_cents):null,proposal_text:shown?r.proposal_text:''};
+   requested_starts_at:iso(r.requested_starts_at),requested_ends_at:iso(r.requested_ends_at),estimate_cents:Number(r.estimate_cents),
+   proposed_starts_at:shown?iso(r.proposed_starts_at):null,proposed_ends_at:shown?iso(r.proposed_ends_at):null,
+   proposed_cents:shown&&r.proposed_cents!=null?Number(r.proposed_cents):null,proposal_text:shown?r.proposal_text:'',lines};
  });
 }
 

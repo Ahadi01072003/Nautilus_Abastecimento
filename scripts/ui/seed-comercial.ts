@@ -92,7 +92,7 @@ async function bookingOf(me:Member,orgId:string,serviceId:string,vessel:string,d
  const u=await db().first<Row>('SELECT id,org_id,name,email FROM portal_users WHERE org_id=? ORDER BY created_at LIMIT 1',orgId);
  const d=new Date();d.setUTCHours(hour+3,0,0,0);d.setUTCDate(d.getUTCDate()+dayOffset);
  const starts=d.toISOString(),ends=new Date(d.getTime()+4*3600_000).toISOString();
- await submitBooking(db(),{user:{id:u!.id,org_id:u!.org_id,name:u!.name,email:u!.email},sessionId:crypto.randomUUID()},{serviceId,vessel:{name:vessel,flag:'Brasil'},startsAt:starts,endsAt:ends,notes:'Pedido da conferência de telas'});
+ await submitBooking(db(),{user:{id:u!.id,org_id:u!.org_id,name:u!.name,email:u!.email},sessionId:crypto.randomUUID()},{serviceId,onboard:{name:'Comandante da Semente',phone:'(21) 99999-0000'},vessel:{name:vessel,flag:'Brasil'},startsAt:starts,endsAt:ends,notes:'Pedido da conferência de telas'});
  void me;
 }
 

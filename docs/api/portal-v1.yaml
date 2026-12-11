@@ -160,7 +160,11 @@ paths:
   /services:
     get:
       tags: [Portal]
-      summary: Serviços ativos (sem preço)
+      summary: Serviços ativos, com o valor/hora do cliente e a documentação exigida
+      description: |
+        `price_cents` é o valor/hora do cliente hoje (preço especial ou o da classe; a API não diz qual). `documents` é a lista de
+        documentos que o cliente precisa providenciar (vazia = sem exigência) e `documents_version` identifica essa lista: o envio
+        do pedido manda de volta a versão que o cliente viu.
       responses:
         '200':
           description: OK.
@@ -170,11 +174,53 @@ paths:
                 type: array
                 items:
                   type: object
-                  required: [id, name, description]
+                  additionalProperties: false
+                  required: [id, name, description, price_cents, documents, documents_version]
                   properties:
                     id: {type: string}
                     name: {type: string}
                     description: {type: string}
+                    price_cents: {type: integer, description: 'Valor por hora, em centavos.'}
+                    documents:
+                      type: array
+                      items:
+                        type: object
+                        required: [name, description]
+                        properties: {name: {type: string, maxLength: 120}, description: {type: string, maxLength: 300}}
+                    documents_version: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
+  /equipment-types:
+    get:
+      tags: [Portal]
+      summary: Tipos de equipamento da base que o cliente pode pedir
+      description: |
+        Tipos ativos e com preço, por nome, com o valor/hora do cliente hoje. `jornada` é a janela diária de trabalho (horário de
+        São Paulo, `HH:MM`), usada pela tela para sugerir as horas de uso. Nunca traz a quantidade de unidades da frota.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [jornada, types]
+                properties:
+                  jornada:
+                    type: object
+                    additionalProperties: false
+                    required: [start, end]
+                    properties: {start: {type: string, example: '08:00'}, end: {type: string, example: '20:00'}}
+                  types:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, name, price_cents]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        price_cents: {type: integer, description: 'Valor por hora, em centavos.'}
         '401': {$ref: '#/components/responses/Error'}
   /vessels:
     get:
@@ -194,8 +240,9 @@ paths:
       tags: [Portal]
       summary: Agenda livre/ocupado por hora (America/Sao_Paulo)
       description: |
-        Verde (`true`) quando pelo menos um berço ativo está livre na hora. Hora passada e fora do horizonte de
-        90 dias são `false`. Nunca traz cliente, serviço, berço ou pedido.
+        Verde (`true`) é só a regra de tempo: da próxima hora até o horizonte de 90 dias. Hora passada, a hora em andamento e o que
+        passa do horizonte são `false`. Não olha berço, pedido nem bloqueio (o pedido é livre e o Comercial confere a disponibilidade):
+        a ocupação nunca chega ao cliente. Nunca traz cliente, serviço, berço ou pedido.
       parameters:
         - {name: from, in: query, required: false, description: 'AAAA-MM-DD; padrão: hoje em São Paulo.', schema: {type: string, format: date}}
         - {name: days, in: query, required: false, description: 'De 1 a 31; padrão 14.', schema: {type: integer, minimum: 1, maximum: 31}}
@@ -225,7 +272,10 @@ paths:
     get:
       tags: [Portal]
       summary: Pedidos do cliente da sessão
-      description: Sem o preço calculado nem a nota interna. `proposed_cents` e `proposal_text` só depois da proposta.
+      description: |
+        Com as linhas (serviço e equipamentos), o responsável a bordo e a documentação marcada como ciente. Sem a classe, a origem do preço,
+        o valor/hora congelado nem a nota interna. `proposed_cents`, `proposal_text`, `proposed_starts_at`/`proposed_ends_at` e a `proposal`
+        de cada linha só depois da proposta; linha de origem `comercial` só existe com proposta.
       responses:
         '200':
           description: OK.
@@ -240,7 +290,10 @@ paths:
       tags: [Portal]
       summary: Enviar um pedido
       description: |
-        Período em hora cheia, a partir da próxima hora e em até 90 dias. Toda hora do período precisa estar verde.
+        Pedido livre: período em hora cheia, a partir da próxima hora e em até 90 dias. Não há conferência de ocupação (pedidos
+        sobrepostos são aceitos; o Comercial resolve o conflito na proposta). O responsável a bordo é obrigatório. Com documentos no
+        serviço, `documentsAck` verdadeiro é obrigatório e `documentsVersion` tem de ser a de `services` (senão 409). O valor é
+        calculado no servidor: serviço (1 × horas do período) mais os equipamentos (quantidade × horas × valor/hora do cliente).
         Informe `vesselId` (embarcação do próprio cliente; de outro cliente → 404) ou `vessel` (cadastra uma nova).
       requestBody:
         required: true
@@ -248,9 +301,27 @@ paths:
           application/json:
             schema:
               type: object
-              required: [serviceId, startsAt, endsAt]
+              required: [serviceId, startsAt, endsAt, onboard]
               properties:
                 serviceId: {type: string}
+                equipment:
+                  type: array
+                  description: 'Opcional. Um item por tipo de `equipment-types`.'
+                  items:
+                    type: object
+                    required: [typeId, quantity, hours]
+                    properties:
+                      typeId: {type: string}
+                      quantity: {type: integer, minimum: 1, maximum: 10}
+                      hours: {type: integer, minimum: 1, description: 'Horas de uso por unidade, até as horas do período.'}
+                documentsAck: {type: boolean, description: 'Obrigatório (verdadeiro) quando o serviço tem documentos.'}
+                documentsVersion: {type: string, description: 'O `documents_version` que o cliente viu.'}
+                onboard:
+                  type: object
+                  required: [name, phone]
+                  properties:
+                    name: {type: string, maxLength: 120}
+                    phone: {type: string, description: 'Máscara livre; de 8 a 20 dígitos.'}
                 vesselId: {type: string}
                 vessel:
                   type: object
@@ -274,7 +345,7 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409':
-          description: Há horários indisponíveis no período ou embarcação repetida.
+          description: A documentação do serviço mudou desde que o cliente a viu (`documentsVersion` desatualizada) ou embarcação repetida.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /bookings/answer:
     post:
@@ -816,6 +887,40 @@ components:
         client_reason: {type: string}
         cancel_reason: {type: string}
         created_at: {type: string}
+        onboard_name: {type: string}
+        onboard_phone: {type: string}
+        documents_ack:
+          type: [array, 'null']
+          description: A lista de documentos que o cliente marcou como ciente (nulo se o serviço não exigia).
+          items: {type: object, properties: {name: {type: string}, description: {type: string}}}
+        documents_ack_at: {type: [string, 'null']}
+        requested_starts_at: {type: string, format: date-time, description: 'O período pedido, que não muda.'}
+        requested_ends_at: {type: string, format: date-time}
+        estimate_cents: {type: integer, description: 'Valor estimado do pedido original (soma das linhas), sem impostos.'}
+        proposed_starts_at: {type: [string, 'null'], format: date-time, description: 'Só com proposta vigente de outro período.'}
+        proposed_ends_at: {type: [string, 'null'], format: date-time}
+        lines:
+          type: array
+          items:
+            type: object
+            required: [id, kind, name, origin, quantity, hours, price_cents, estimate_cents, proposal]
+            properties:
+              id: {type: string}
+              kind: {type: string, enum: [servico, equipamento]}
+              name: {type: string}
+              origin: {type: string, enum: [cliente, comercial]}
+              quantity: {type: integer}
+              hours: {type: integer, description: 'Horas por unidade.'}
+              price_cents: {type: integer, description: 'Valor por hora, em centavos.'}
+              estimate_cents: {type: integer, description: 'Quantidade × horas × valor/hora do pedido original.'}
+              proposal:
+                type: [object, 'null']
+                description: Só quando há proposta vigente.
+                properties:
+                  included: {type: boolean}
+                  quantity: {type: [integer, 'null']}
+                  hours: {type: [integer, 'null']}
+                  cents: {type: [integer, 'null']}
     Booking:
       type: object
       description: Linha completa do pedido para o Comercial, com cliente, serviço, embarcação, berço e OS.

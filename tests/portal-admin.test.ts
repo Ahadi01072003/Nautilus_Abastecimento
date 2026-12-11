@@ -1,6 +1,6 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addPortalClient,addPortalUser,addMember,addLocation,servicePrices} from './helpers';
+import {freshDatabase,addPortalClient,addPortalUser,addMember,addLocation,servicePrices,ONBOARD} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {portalLogin,portalSession,acceptInvite} from '../lib/portal-auth';
 import {submitBooking,answerProposal} from '../lib/bookings';
@@ -217,7 +217,7 @@ test('berços, bloqueios, ocupação e serviços',async()=>{
 
 test('pedidos: proposta, confirmação, cancelamento e recusa enviam e-mail pelo after() só com e-mail ligado',async()=>{
  const {com,berth,service,s,email}=await scenario();
- const {id}=await submitBooking(db,s,{serviceId:service,vessel:{name:'Barco Mail'},startsAt:hour(48),endsAt:hour(50)});
+ const {id}=await submitBooking(db,s,{serviceId:service,onboard:ONBOARD,vessel:{name:'Barco Mail'},startsAt:hour(48),endsAt:hour(50)});
  assert.deepEqual(await g('commercial/counts',com),{pending:1,signups:0});
  const list=await g('commercial/bookings',com,'?status=em_validacao') as Row[];
  assert.ok(list.some(b=>b.id===id&&b.computed_cents===240000));
@@ -246,7 +246,7 @@ test('pedidos: proposta, confirmação, cancelamento e recusa enviam e-mail pelo
 
  // Falha no envio não vira erro da ação: só fica no log.
  mailOn=true;mailFails=true;
- const {id:id2}=await submitBooking(db,s,{serviceId:service,vessel:{name:'Barco Mail 2'},startsAt:hour(60),endsAt:hour(61)});
+ const {id:id2}=await submitBooking(db,s,{serviceId:service,onboard:ONBOARD,vessel:{name:'Barco Mail 2'},startsAt:hour(60),endsAt:hour(61)});
  const logged:unknown[]=[],orig=console.error;
  console.error=(...a:unknown[])=>{logged.push(a);};
  try{

@@ -1,6 +1,6 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,seedBooking,servicePrices} from './helpers';
+import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,seedBooking,servicePrices,ONBOARD} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {createInvite} from '../lib/portal-auth';
 import {saveBerth} from '../lib/berths';
@@ -69,10 +69,13 @@ test('login → envio → meus pedidos, pelo handler da rota, com cookie e orige
  assert.deepEqual(await me.json(),{user:{name:'Pessoa '+u.email.split('@')[0],email:u.email},org:{name:'Armadora Login'}});
 
  const services=await (await get('services',{token})).json() as Record<string,unknown>[];
- assert.deepEqual(services.find(s=>s.id===serviceId),{id:serviceId,name:'Atracação Sigilosa',description:'Atracação no cais'});
+ const svc=services.find(s=>s.id===serviceId)!;
+ assert.deepEqual(Object.keys(svc).sort(),['description','documents','documents_version','id','name','price_cents']);
+ assert.deepEqual([svc.name,svc.description,svc.documents],['Atracação Sigilosa','Atracação no cais',[]]);
+ assert.equal(typeof svc.price_cents,'number');assert.equal(typeof svc.documents_version,'string');
 
  const startsAt=hour(30),endsAt=hour(33);
- const sub=await post('bookings/submit',{token,body:{serviceId,vessel:{name:'Netuno Login',imo:'9074729'},startsAt,endsAt,notes:'Chegada cedo',orgId:'outra'}});
+ const sub=await post('bookings/submit',{token,body:{serviceId,onboard:ONBOARD,vessel:{name:'Netuno Login',imo:'9074729'},startsAt,endsAt,notes:'Chegada cedo',orgId:'outra'}});
  assert.equal(sub.status,200,await sub.clone().text());
  const {id,osNumber}=await sub.json();
  assert.ok(id);assert.equal(typeof osNumber,'number');
@@ -83,6 +86,7 @@ test('login → envio → meus pedidos, pelo handler da rota, com cookie e orige
  assert.equal(list[0].id,id);assert.equal(list[0].status_label,'Em análise');assert.equal(list[0].vessel_name,'Netuno Login');
  assert.equal(list[0].proposed_cents,null);
  assert.ok(!('computed_cents' in list[0])&&!('hourly_cents' in list[0])&&!('internal_note' in list[0]));
+ assert.equal(list[0].onboard_name,ONBOARD.name);assert.equal((list[0].lines as unknown[]).length,1);
 
  const vessels=await (await get('vessels',{token})).json() as Record<string,unknown>[];
  assert.deepEqual(vessels.map(v=>v.name),['Netuno Login']);
@@ -99,7 +103,7 @@ test('POST sem origem válida → 403',async()=>{
  assert.equal((await post('auth/login',{body:{email:u.email,password:u.password},origin:null})).status,403);
  assert.equal((await post('auth/login',{body:{email:u.email,password:u.password},origin:'https://outro.site'})).status,403);
  const token=await login(u.email,u.password);
- const body={serviceId,vessel:{name:'Barco Origem'},startsAt:hour(30),endsAt:hour(31)};
+ const body={serviceId,onboard:ONBOARD,vessel:{name:'Barco Origem'},startsAt:hour(30),endsAt:hour(31)};
  assert.equal((await post('bookings/submit',{token,body,origin:null})).status,403);
  assert.equal((await post('bookings/submit',{token,body,origin:'https://outro.site'})).status,403);
  assert.equal((await post('account/password',{token,body:{currentPassword:u.password,newPassword:'Outra#Senha2026'},origin:null})).status,403);
@@ -117,7 +121,7 @@ test('sem sessão: 401; cookie da área interna não vale; rota desconhecida: 40
  assert.equal((await post('vessels/save',{body:{}})).status,404);
 });
 
-test('availability nunca contém cliente, nome, serviço ou pedido',async()=>{
+test('availability nunca contém cliente, nome, serviço ou pedido, e não revela ocupação',async()=>{
  const berthId=await onlyBerth();
  const A=await addPortalClient(db,{name:'Armadora Alfa Sigilosa'});
  const startsAt=hour(50),endsAt=hour(52);
@@ -140,9 +144,10 @@ test('availability nunca contém cliente, nome, serviço ou pedido',async()=>{
   assert.equal(d.free.length,24);
   assert.ok(d.free.every((x:unknown)=>typeof x==='boolean'));
  }
- // As horas do confirmado de A ficam vermelhas (é o único berço ativo).
- const busy=body.days.flatMap((d:{free:boolean[]})=>d.free).filter((x:boolean)=>!x).length;
- assert.ok(busy>=2);
+ // A agenda não olha a ocupação: as horas do confirmado de A (único berço ativo) continuam livres.
+ const all=body.days.flatMap((d:{date:string;free:boolean[]})=>d.free.map((f:boolean,h:number)=>({date:d.date,h,f})));
+ const mark=(ms:number)=>{const sp=new Date(ms-3*3600000);return {date:sp.toISOString().slice(0,10),h:sp.getUTCHours()};};
+ for(const ms of [Date.parse(startsAt),Date.parse(startsAt)+3600000]){const m=mark(ms);assert.equal(all.find((x:{date:string;h:number;f:boolean})=>x.date===m.date&&x.h===m.h)?.f,true,`hora ocupada deve vir livre: ${m.date} ${m.h}h`);}
  const text=JSON.stringify(body);
  for(const secret of ['Armadora Alfa Sigilosa','Atracação Sigilosa',k.id,A.orgId,serviceId,berthId,berth!.name,vessel!.name,'org','name','service'])
   assert.ok(!text.includes(secret),`não deve conter ${secret}`);
@@ -193,7 +198,7 @@ test('aceite da proposta pelo handler; resposta repetida → 409',async()=>{
  const {orgId}=await addPortalClient(db);
  const u=await addPortalUser(db,orgId);
  const token=await login(u.email,u.password);
- const {id}=await (await post('bookings/submit',{token,body:{serviceId,vessel:{name:'Barco Aceite'},startsAt:hour(60),endsAt:hour(62)}})).json();
+ const {id}=await (await post('bookings/submit',{token,body:{serviceId,onboard:ONBOARD,vessel:{name:'Barco Aceite'},startsAt:hour(60),endsAt:hour(62)}})).json();
  await db.run("UPDATE berth_bookings SET status='proposta_enviada',proposed_cents=300000,proposal_text='Valor',proposal_version=1 WHERE id=?",id);
  const list=await (await get('bookings',{token})).json() as Record<string,unknown>[];
  assert.equal(list[0].proposed_cents,300000);assert.equal(list[0].status_label,'Proposta recebida');
@@ -209,7 +214,7 @@ test('OS do pedido cancelada no Planejamento: Meus pedidos (rota) e o e-mail mos
  const {orgId}=await addPortalClient(db,{name:'Armadora Neutra'});
  const u=await addPortalUser(db,orgId);
  const token=await login(u.email,u.password);
- const sub=await post('bookings/submit',{token,body:{serviceId,vessel:{name:'Netuno Neutro'},startsAt:hour(60),endsAt:hour(62)}});
+ const sub=await post('bookings/submit',{token,body:{serviceId,onboard:ONBOARD,vessel:{name:'Netuno Neutro'},startsAt:hour(60),endsAt:hour(62)}});
  assert.equal(sub.status,200,await sub.clone().text());
  const {id}=await sub.json() as {id:string};
  const ver=async()=>(await db.first('SELECT version,proposal_version FROM berth_bookings WHERE id=?',id))!;

@@ -94,6 +94,8 @@ export async function seedBooking(database:Database,opts:{startsAt:string;endsAt
  }
  const hours=(Date.parse(opts.endsAt)-Date.parse(opts.startsAt))/3600000,osNumber=++osCounter;
  await database.run('INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,status,berth_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,osNumber,orgId,userId,serviceId,vesselId,opts.startsAt,opts.endsAt,hours,10000,hours*10000,opts.status||'confirmada',opts.berthId??null,t);
+ // Todo pedido tem a linha do serviço (quantidade 1, horas do período), como o envio grava.
+ await database.run("INSERT INTO berth_booking_lines(id,booking_id,position,kind,quantity,hours,hourly_cents,computed_cents,created_at) VALUES(?,?,0,'servico',1,?,10000,?,?)",crypto.randomUUID(),id,hours,hours*10000,t);
  return {id,osNumber,orgId,userId,serviceId,vesselId};
 }
 
@@ -114,3 +116,6 @@ export async function waitForLockWait(database:Database){
  }
  throw new Error('Nenhuma sessão esperando bloqueio.');
 }
+
+/** Responsável a bordo válido (obrigatório no envio do pedido). */
+export const ONBOARD={name:'Comandante Teste',phone:'(21) 99999-0000'};

@@ -99,25 +99,17 @@ export async function removeBlock(ex:Executor,actor:Member,blockId:string):Promi
  });
 }
 
-/** Grade de 24 horas por dia (SP). Verde = algum berço ativo livre; passado e fora do horizonte de 90 dias = false. */
-export async function availability(ex:Executor,fromDate:string,days:number,nowMs:number=Date.now()):Promise<{from:string;days:{date:string;free:boolean[]}[]}>{
- const n=clampDays(days),start=spMidnight(fromDate),end=start+n*DAY;
+/** Agenda do portal: hora livre = só a regra de tempo (da próxima hora até o horizonte). Não olha berço, pedido nem bloqueio: o pedido é livre
+ * e o Comercial resolve o conflito depois. A ocupação nunca chega ao cliente. */
+export function availability(fromDate:string,days:number,nowMs:number=Date.now()):{from:string;days:{date:string;free:boolean[]}[]}{
+ const n=clampDays(days),start=spMidnight(fromDate);
  const horizon=bookingWindow(nowMs).until;
- const active=(await ex.first<{n:number}>('SELECT count(*)::int n FROM berths WHERE active=1'))?.n??0;
- const rows=await ex.all<{berth_id:string;s:string;e:string}>(
-  `SELECT o.berth_id,o.starts_at s,o.ends_at e FROM berth_occupancy o JOIN berths b ON b.id=o.berth_id
-   WHERE b.active=1 AND o.starts_at<? AND o.ends_at>?`,new Date(end).toISOString(),new Date(start).toISOString());
- const busy=new Map<number,Set<string>>();
- for(const r of rows){
-  const s=Math.max(new Date(r.s).valueOf(),start),e=Math.min(new Date(r.e).valueOf(),end);
-  for(let t=s;t<e;t+=HOUR){const k=(t-start)/HOUR;(busy.get(k)||busy.set(k,new Set()).get(k)!).add(r.berth_id);}
- }
  const out:{date:string;free:boolean[]}[]=[];
  for(let d=0;d<n;d++){
   const free:boolean[]=[];
   for(let h=0;h<24;h++){
    const t=start+(d*24+h)*HOUR;
-   free.push(t>=nowMs&&t<horizon&&active>0&&(busy.get(d*24+h)?.size??0)<active);
+   free.push(t>=nowMs&&t<horizon);
   }
   out.push({date:saoPauloDate(new Date(start+d*DAY)),free});
  }

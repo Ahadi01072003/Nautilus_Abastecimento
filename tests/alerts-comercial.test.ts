@@ -1,7 +1,7 @@
 // Avisos do Comercial no sino: cadastro em análise, pedido novo e resposta do cliente (Comercial v2, Entrega 1, Tarefa 5).
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,servicePrices} from './helpers';
+import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,servicePrices,ONBOARD} from './helpers';
 import {emitAlert,listAlerts,pollAlerts} from '../lib/alerts';
 import {dueReminders} from '../lib/alert-jobs';
 import {submitSignup,approveSignup,refuseSignup} from '../lib/portal-signup';
@@ -51,7 +51,7 @@ function cnpjOf(base12:string):string{
  const a=dv(base12),b=dv(base12+a);return base12+a+b;
 }
 const signupBody=(over:Row={}):Row=>{const n=++seq;return {cnpj:cnpjOf(String(30000000+n*7)+'0001'),legalName:'Empresa Marítima '+n+' Ltda',tradeName:'Marítima',companyPhone:'(21) 3333-4444',city:'Macaé',uf:'RJ',personName:'Fulana de Tal',jobTitle:'Compradora',personPhone:'+55 21 99999-0000',email:`pessoa${n}@cliente${n}.com`,acceptTerms:true,...over};};
-const submit=(startsAt:string,endsAt:string)=>submitBooking(db,session,{serviceId:service,vessel:{name:'Barco '+(++seq)},startsAt,endsAt},NOW);
+const submit=(startsAt:string,endsAt:string)=>submitBooking(db,session,{serviceId:service,onboard:ONBOARD,vessel:{name:'Barco '+(++seq)},startsAt,endsAt},NOW);
 const row=(id:string)=>db.first('SELECT * FROM berth_bookings WHERE id=?',id) as Promise<Row>;
 const berth=async()=>{await db.run('UPDATE berths SET active=0');return (await saveBerth(db,actor,{name:'Berço '+(++seq),locationId:loc,active:true})).id;};
 
