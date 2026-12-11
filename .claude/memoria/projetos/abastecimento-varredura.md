@@ -13,7 +13,7 @@
 - Item 3: equipamento sem combustível SOME do Abastecimento (seletores, solicitação, registro).
 - Item 4: telas por pessoa com padrão do perfil; o gestor SÓ RETIRA telas do padrão (`members.hidden_screens`), nunca acrescenta. O servidor bloqueia cada rota e página (`lib/screen-routes.ts`; rota sem mapa = 403 para quem não é gestor; o teste exige toda rota no mapa). Painel central: aviso sem tela de destino aparece sem link (planejador e operador continuam vendo os avisos da Manutenção). Sino e e-mail respeitam as telas. Leitura tolerante `to_jsonb(m)->'hidden_screens'`.
 - Mudança visível aceita: o planejador passa a baixar conjuntos de OS na Exportação.
-- Aberto (não perguntado ainda): a TV (`/programacao`, `/separacao`) segue aberta para quem tem Lista de OS ou Painel de OS mesmo com a Programação do dia retirada.
+- TV da Programação (decisão do usuário, 11/12): quem tem a Programação do dia RETIRADA também perde a TV, a separação, o relatório e a consolidação (`programBlocked` em `lib/screen-routes.ts`), mesmo vendo as telas de OS. Quem nunca teve a Programação do dia (operador, acompanhamento) segue abrindo a TV. Só no teste (a produção não tem a Programação do dia).
 
 ## Histórico do conserto urgente (PR #53)
 - **Conserto urgente publicado no teste (PR #53, sem migração).** Origem: o usuário foi barrado na PRODUÇÃO ao registrar abastecimento da ED-16-02 com 3.455 h (última leitura 231,9 h em 16/09/2026; histórico 58 → 124,8 → 191,6 → 208,1 → 231,9 h, uns 20 a 40 h/mês; o valor certo provavelmente era 345,5).
