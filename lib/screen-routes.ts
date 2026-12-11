@@ -119,7 +119,7 @@ export const ROUTE_SCREENS:Record<string,readonly string[]>={
  'POST commercial/signups/approve':COM_CLIENTS,'POST commercial/signups/refuse':COM_CLIENTS,'POST commercial/signups/reopen':COM_CLIENTS,
  'POST commercial/berths/save':['com-bercos'],'POST commercial/blocks/add':['com-bercos'],'POST commercial/blocks/remove':['com-bercos'],
  'POST commercial/services/save':['com-servicos'],'POST commercial/equipment-prices/save':['com-equipamentos'],
- 'POST commercial/bookings/propose':['com-pedidos'],'POST commercial/bookings/refuse':['com-pedidos'],'POST commercial/bookings/confirm':['com-pedidos'],'POST commercial/bookings/cancel':['com-pedidos'],
+ 'POST commercial/bookings/propose':['com-pedidos'],'POST commercial/bookings/refuse':['com-pedidos'],'POST commercial/bookings/confirm':['com-pedidos'],'POST commercial/bookings/cancel':['com-pedidos'],'POST commercial/bookings/onboard':['com-pedidos'],
 };
 
 /** Páginas fora do menu: seguem a tela de onde são abertas. */
