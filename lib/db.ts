@@ -1,4 +1,5 @@
 import postgres from 'postgres';
+import {databaseUrl as urlFromEnv} from './db-url.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Colunas variam por consulta; entradas passam pelos validadores do domínio.
 export type Row=Record<string,any>;
@@ -17,25 +18,9 @@ export function env(){
  return process.env as Env;
 }
 
-/** Endereço de conexão do banco. Com DATABASE_USER e DATABASE_PASSWORD, troca só o usuário e a senha do endereço
- *  (mantém o servidor e o projeto): é assim que o teste usa o próprio usuário e que a senha da produção pode ser
- *  trocada sem reescrever o endereço inteiro. Fora da produção da Vercel (prévias de ramos e o ramo de teste), sem
- *  usuário próprio, recusa conectar: o endereço da produção nunca é usado por código que ainda não foi publicado. */
+/** Endereço de conexão do banco; a regra (usuário próprio e trava fora da produção) está em lib/db-url.mjs. */
 export function databaseUrl(e:Env=env()){
- const url=e.DATABASE_URL;
- if(!url)throw new Error('DATABASE_URL não configurada.');
- const isTest=e.NAUTILUS_AMBIENTE==='teste'||e.VERCEL_GIT_COMMIT_REF==='teste';
- const outsideProduction=!!e.VERCEL_ENV&&e.VERCEL_ENV!=='production';
- if(!e.DATABASE_USER){
-  if(isTest||outsideProduction)throw new Error('Fora da produção sem usuário de banco próprio (DATABASE_USER): conexão recusada para não usar o banco da produção.');
-  return url;
- }
- if(!e.DATABASE_PASSWORD)throw new Error('DATABASE_USER definido sem a senha (DATABASE_PASSWORD).');
- const u=new URL(url),current=decodeURIComponent(u.username),dot=current.indexOf('.');
- // No pooler do Supabase o usuário vem como "usuario.projeto": troca só a parte do usuário.
- u.username=encodeURIComponent(dot>0?`${e.DATABASE_USER}${current.slice(dot)}`:e.DATABASE_USER);
- u.password=encodeURIComponent(e.DATABASE_PASSWORD);
- return u.toString();
+ return urlFromEnv(e);
 }
 
 /** Converte `?` em `$1..$n`, ignorando literais entre aspas simples. */
