@@ -1,0 +1,44 @@
+// Pedido livre do portal: regras puras das linhas (serviço + equipamentos) e dos documentos do serviço. Sem banco: servidor e telas.
+import {AppError} from './domain';
+import {jornadaHours} from './maintenance-jornada';
+import type {Jornada} from './maintenance-jornada';
+
+export const MAX_UNITS=10;
+export const MAX_DOCS=20;
+const MAX_CENTS=100_000_000_000;
+const HOUR=3600000;
+
+export type ServiceDocument={name:string;description:string};
+
+/** Lista de documentos vinda de fora (corpo de requisição): array de {name,description}, espaços das pontas tirados. */
+export function normalizeDocuments(v:unknown):ServiceDocument[]{
+ if(!Array.isArray(v))throw new AppError('Documentos inválidos.');
+ if(v.length>MAX_DOCS)throw new AppError(`Até ${MAX_DOCS} documentos por serviço.`);
+ return v.map(item=>{
+  if(typeof item!=='object'||item===null||Array.isArray(item))throw new AppError('Documentos inválidos.');
+  const o=item as Record<string,unknown>;
+  if(o.name!==undefined&&typeof o.name!=='string'||o.description!==undefined&&typeof o.description!=='string')throw new AppError('Documentos inválidos.');
+  const name=((o.name as string|undefined)??'').trim(),description=((o.description as string|undefined)??'').trim();
+  if(!name)throw new AppError('Informe o nome de cada documento.');
+  if(name.length>120||description.length>300)throw new AppError('Documento com texto longo demais.');
+  return {name,description};
+ });
+}
+
+/** Valor da linha em centavos: quantidade × horas por unidade × valor/hora. */
+export function lineCents(quantity:number,hours:number,hourlyCents:number):number{
+ const c=quantity*hours*hourlyCents;
+ if(!Number.isSafeInteger(c)||c>MAX_CENTS)throw new AppError('Valor muito alto: confira quantidade e horas.');
+ return c;
+}
+
+/** Horas cheias do período (ISO). */
+export function periodHoursOf(startsAt:string,endsAt:string):number{
+ return Math.round((Date.parse(endsAt)-Date.parse(startsAt))/HOUR);
+}
+
+/** Horas sugeridas de equipamento: as do período dentro da jornada (arredondadas para baixo); se der 0, as do período; mínimo 1. */
+export function suggestedHours(startsAt:string,endsAt:string,j:Jornada):number{
+ const inside=Math.floor(jornadaHours(Date.parse(startsAt),Date.parse(endsAt),j));
+ return Math.max(1,inside>0?inside:periodHoursOf(startsAt,endsAt));
+}
