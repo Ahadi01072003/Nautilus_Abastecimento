@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions} from '../lib/commercial-ui';
+import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions,proposalDraft,todayPrices,draftTotal,conflictSummary,type DraftLine,type BookingDetail} from '../lib/commercial-ui';
 
 const nb=(s:string)=>s.replace(/\s/g,' ');
 
@@ -71,4 +71,77 @@ test('hourlyReadLine: o texto de leitura do valor/hora do tipo (Manutenção e C
  assert.equal(hourlyReadLine(0),'R$ 0,00/h · preço Spot, definido pelo Comercial');
  assert.equal(hourlyReadLine(null),'Sem preço · definido pelo Comercial');
  assert.equal(hourlyReadLine(undefined),'Sem preço · definido pelo Comercial');
+});
+
+// Pedido livre: serviço de 8 h (09h–17h de 15/12), guindaste 2 un × 6 h pedido pelo cliente, uma empilhadeira que o Comercial incluiu antes.
+const START='2026-12-15T12:00:00.000Z',END=(h:number)=>new Date(Date.parse(START)+h*3600000).toISOString();
+const detail=():BookingDetail=>({starts_at:START,ends_at:END(8),lines:[
+ {id:'s',kind:'servico',origin:'cliente',equipment_type_id:null,type_name:null,quantity:1,hours:8,hourly_cents:100000,computed_cents:800000,today_hourly_cents:120000,in_proposal:1,proposed_quantity:1,proposed_hours:8,proposed_cents:800000},
+ {id:'g',kind:'equipamento',origin:'cliente',equipment_type_id:'t1',type_name:'Guindaste',quantity:2,hours:6,hourly_cents:50000,computed_cents:600000,today_hourly_cents:60000,in_proposal:1,proposed_quantity:2,proposed_hours:3,proposed_cents:250000},
+ {id:'p',kind:'equipamento',origin:'cliente',equipment_type_id:'t2',type_name:'Plataforma',quantity:1,hours:4,hourly_cents:30000,computed_cents:120000,today_hourly_cents:null,in_proposal:0,proposed_quantity:null,proposed_hours:null,proposed_cents:null},
+ {id:'e',kind:'equipamento',origin:'comercial',equipment_type_id:'t3',type_name:'Empilhadeira',quantity:1,hours:5,hourly_cents:20000,computed_cents:100000,today_hourly_cents:25000,in_proposal:1,proposed_quantity:1,proposed_hours:5,proposed_cents:90000},
+]});
+const span=(h:number)=>({startsAt:START,endsAt:END(h)});
+const by=(l:DraftLine[],id:string)=>l.find(x=>x.id===id)!;
+
+test('proposalDraft: período mais curto corta as horas; serviço = horas do período; valor = qtd × horas × valor/hora gravado',()=>{
+ const l=proposalDraft(detail(),span(4));
+ assert.equal(by(l,'s').hours,4);assert.equal(by(l,'s').cents,400000);
+ assert.equal(by(l,'g').hours,4);assert.equal(by(l,'g').quantity,2);assert.equal(by(l,'g').cents,2*4*50000);
+ assert.equal(by(l,'p').hours,4);assert.equal(by(l,'p').cents,30000*4);
+ // A linha que o Comercial incluiu antes não tem original do cliente: parte da própria proposta (5 h → 4 h) e recalcula pelo valor/hora gravado.
+ assert.equal(by(l,'e').hours,4);assert.equal(by(l,'e').cents,4*20000);
+});
+
+test('proposalDraft: período mais longo volta às horas pedidas pelo cliente, não às já propostas; a linha tirada volta à proposta',()=>{
+ const l=proposalDraft(detail(),span(12));
+ assert.equal(by(l,'s').hours,12);assert.equal(by(l,'s').cents,1200000);
+ assert.equal(by(l,'g').hours,6);assert.equal(by(l,'g').cents,2*6*50000);   // pedido: 6 h; a proposta anterior tinha 3 h
+ assert.equal(by(l,'p').included,true);                                       // estava fora (in_proposal=0): a revisão parte do pedido original
+ assert.equal(by(l,'e').hours,5);assert.equal(by(l,'e').cents,90000);          // incluída pelo Comercial: mantém o valor proposto se as horas não mudam
+ assert.deepEqual(l.map(x=>x.id),['s','g','p','e']);
+ assert.equal(by(l,'e').origin,'comercial');assert.equal(by(l,'s').origin,'cliente');
+});
+
+test('proposalDraft: o período atual dá as horas pedidas (equipamento menor que o período fica como pedido)',()=>{
+ const l=proposalDraft(detail(),span(8));
+ assert.equal(by(l,'g').hours,6);assert.equal(by(l,'s').hours,8);
+ assert.equal(by(l,'g').todayCents,60000);assert.equal(by(l,'p').todayCents,null);
+});
+
+test('todayPrices: troca o valor pelo de hoje onde há preço; a linha sem preço de hoje fica como está',()=>{
+ const base=proposalDraft(detail(),span(8));
+ const t=todayPrices(base,detail());
+ assert.equal(by(t,'s').cents,8*120000);
+ assert.equal(by(t,'g').cents,2*6*60000);
+ assert.equal(by(t,'p').cents,by(base,'p').cents);   // sem preço de hoje
+ assert.equal(by(t,'e').cents,5*25000);
+ // Não muda a entrada e preserva o que o Comercial desmarcou.
+ assert.equal(by(base,'s').cents,800000);
+ const off=base.map(x=>x.id==='g'?{...x,included:false}:x);
+ assert.equal(by(todayPrices(off,detail()),'g').included,false);
+ // Linha nova (sem id): usa o preço de hoje que já traz.
+ const novo:DraftLine={id:null,typeId:'t9',kind:'equipamento',name:'Gerador',origin:'novo',included:true,quantity:2,hours:3,cents:1,hourlyCents:10000,todayCents:15000};
+ assert.equal(todayPrices([novo],detail())[0].cents,2*3*15000);
+});
+
+test('draftTotal: soma só as linhas que ficam na proposta',()=>{
+ const l=proposalDraft(detail(),span(8));
+ // 800000 + 600000 + 120000 + 90000
+ assert.equal(draftTotal(l),1610000);
+ assert.equal(draftTotal(l.map(x=>x.id==='p'?{...x,included:false}:x)),1490000);
+ assert.equal(draftTotal([]),0);
+});
+
+test('conflictSummary: trecho, pedidos e berços livres no singular e no plural',()=>{
+ const at=(h:number)=>Date.parse('2026-12-15T00:00:00Z')+(h+3)*3600000; // hora de São Paulo
+ const w=(requests:number,occupied:number,capacity:number)=>({startsMs:at(13),endsMs:at(15),requests,occupied,capacity});
+ assert.equal(conflictSummary(w(3,1,2),'conflito'),'15/12 13h–15h · 3 pedidos para 1 berço livre (1 de 2 já ocupado)');
+ assert.equal(conflictSummary(w(3,0,2),'conflito'),'15/12 13h–15h · 3 pedidos para 2 berços livres');
+ assert.equal(conflictSummary(w(1,2,2),'conflito'),'15/12 13h–15h · 1 pedido para nenhum berço livre (2 de 2 já ocupados)');
+ assert.equal(conflictSummary(w(2,0,3),'simultaneo'),'15/12 13h–15h · 2 pedidos no mesmo horário, cabem em 3 berços livres');
+ assert.equal(conflictSummary(w(2,2,3),'simultaneo'),'15/12 13h–15h · 2 pedidos no mesmo horário, cabem em 1 berço livre (2 de 3 já ocupados)');
+ // Vira o dia: fim à meia-noite é 24h; fim em outro dia mostra a data.
+ assert.equal(conflictSummary({...w(2,0,2),startsMs:at(22),endsMs:at(24)},'conflito'),'15/12 22h–24h · 2 pedidos para 2 berços livres');
+ assert.equal(conflictSummary({...w(2,0,2),startsMs:at(22),endsMs:at(26)},'conflito'),'15/12 22h–16/12 02h · 2 pedidos para 2 berços livres');
 });

@@ -64,6 +64,11 @@ async function baseData(me:Member){
    ??((await registryMutate('registry/locations',{kind:'unidade',name:'Base Açu'},me)) as Row).id;
   await saveBerth(db(),me,{name:'Berço 1',locationId:loc,active:true,position:1});
  }
+ // Conferência dos conflitos (Entrega 2): um segundo berço, para os três pedidos do mesmo horário passarem da capacidade (Conflito) e um par caber (Simultâneo).
+ if(!await db().first("SELECT 1 FROM berths WHERE name='Berço 2'")){
+  const first=(await db().first<{location_id:string}>('SELECT location_id FROM berths ORDER BY created_at LIMIT 1'))!;
+  await saveBerth(db(),me,{name:'Berço 2',locationId:first.location_id,active:true,position:2});
+ }
  return {services,types};
 }
 
@@ -163,6 +168,12 @@ async function pedidoLivre(me:Member,orgId:string,services:Record<string,string>
  if((await db().first<{client_class:string}>('SELECT client_class FROM portal_clients WHERE org_id=?',costa))!.client_class==='spot')await mut('commercial/clients/class',{orgId:costa,clientClass:'recorrente',reason:'Contrato de volume assinado depois do pedido'});
 
  await pedidoLivre(me,eqnr,services,types);
+ // Simultâneo: o pedido do Porto Azul divide as horas do pedido da Costa Verde (dia seguinte aos três em Conflito) e os dois cabem nos dois berços.
+ if(!await db().first("SELECT 1 FROM berth_bookings WHERE notes='Pedido simultâneo da conferência de telas'")){
+  const u=(await db().first<Row>('SELECT id,org_id,name,email FROM portal_users WHERE org_id=? ORDER BY created_at LIMIT 1',paz))!;
+  const d=new Date();d.setUTCHours(10+3,0,0,0);d.setUTCDate(d.getUTCDate()+7);
+  await submitBooking(db(),{user:{id:u.id,org_id:u.org_id,name:u.name,email:u.email},sessionId:crypto.randomUUID()},{serviceId:services['Fundeio'],onboard:{name:'Imediato do Albatroz',phone:'(21) 98888-1111'},vesselId:(await db().first<{id:string}>('SELECT id FROM vessels WHERE org_id=? ORDER BY created_at LIMIT 1',paz))!.id,startsAt:d.toISOString(),endsAt:new Date(d.getTime()+4*3600_000).toISOString(),notes:'Pedido simultâneo da conferência de telas'});
+ }
 
  // Empresas já cadastradas com nome e raiz de CNPJ parecidos com o cadastro novo (sem portal).
  if(!await db().first("SELECT 1 FROM requester_orgs WHERE acronym='NVS'"))await registryMutate('registry/orgs',{name:'Navemar Serviços Marítimos',acronym:'NVS',category:'cliente',color:'#1F6F8B'},me);

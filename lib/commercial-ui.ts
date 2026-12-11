@@ -1,6 +1,8 @@
 // Comercial: valores em R$, linha de preço, período de bloqueio e posição na grade de ocupação.
 // Sem dependências de servidor: usado nas telas e nos testes. A conversão de horário é a de lib/agenda-time.
-import {cellMs,addDays} from './agenda-time';
+import {cellMs,addDays,spCell,shortDate} from './agenda-time';
+import {periodHoursOf} from './booking-lines';
+import type {Stretch} from './booking-conflicts';
 
 const HOUR=3600000,DAY=24*HOUR;
 const BRL=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
@@ -63,4 +65,56 @@ export function serviceTypeOptions(types:ServiceType[],currentId:string):{value:
   options.push({value:currentId,label:t?`${label(t)} (inativo)`:'Tipo inativo'});
  }
  return options;
+}
+
+// ---------------------------------------------------------------- Proposta por linha (Comercial › Pedidos)
+
+/** Linha do rascunho da proposta. `origin`: do pedido do cliente, incluída pelo Comercial numa proposta anterior ou nova (ainda sem id).
+ * `hourlyCents` é o valor/hora gravado (o da linha); `todayCents` o valor/hora de hoje do cliente (nulo: sem preço de hoje). */
+export type DraftLine={id:string|null;typeId:string|null;kind:'servico'|'equipamento';name:string;origin:'cliente'|'comercial'|'novo';included:boolean;
+ quantity:number;hours:number;cents:number;hourlyCents:number;todayCents:number|null};
+export type BookingDetail={starts_at:string;ends_at:string;lines:{id:string;kind:'servico'|'equipamento';origin:'cliente'|'comercial';equipment_type_id:string|null;type_name:string|null;
+ quantity:number;hours:number;hourly_cents:number;computed_cents:number;in_proposal:number;today_hourly_cents:number|null;proposed_quantity:number|null;proposed_hours:number|null;proposed_cents:number|null}[]};
+
+const lineValue=(quantity:number,hours:number,hourlyCents:number)=>quantity*hours*hourlyCents;
+
+/** Sugestão por linha para o período (spec §6.5), sempre a partir do pedido original do cliente: serviço = horas do período; equipamento = o menor
+ * entre as horas que o cliente pediu e as do período; valor = quantidade × horas × valor/hora gravado. Toda linha do cliente volta à proposta (a que saiu numa
+ * proposta anterior também). A linha que o Comercial incluiu antes não tem original: parte da própria proposta e mantém o valor proposto enquanto
+ * quantidade e horas não mudam. A ordem é a do pedido. */
+export function proposalDraft(detail:BookingDetail,period:{startsAt:string;endsAt:string}):DraftLine[]{
+ const ph=periodHoursOf(period.startsAt,period.endsAt);
+ return detail.lines.map(l=>{
+  const comercial=l.origin==='comercial';
+  const quantity=l.kind==='servico'?1:comercial?(l.proposed_quantity??l.quantity):l.quantity;
+  const asked=comercial?(l.proposed_hours??l.hours):l.hours;
+  const hours=l.kind==='servico'?ph:Math.max(1,Math.min(asked,ph));
+  const cents=comercial&&l.proposed_cents!=null&&hours===asked&&quantity===(l.proposed_quantity??l.quantity)?l.proposed_cents:lineValue(quantity,hours,l.hourly_cents);
+  return {id:l.id,typeId:l.equipment_type_id,kind:l.kind,name:l.kind==='servico'?'Serviço':l.type_name||'Equipamento',origin:l.origin,included:true,quantity,hours,cents,hourlyCents:l.hourly_cents,todayCents:l.today_hourly_cents};
+ });
+}
+
+/** Troca o valor das linhas pelo de hoje (quantidade × horas × valor/hora de hoje) onde há preço de hoje; as sem preço ficam como estão. */
+export function todayPrices(lines:DraftLine[],detail:Pick<BookingDetail,'lines'>):DraftLine[]{
+ const today=new Map(detail.lines.map(l=>[l.id,l.today_hourly_cents]));
+ return lines.map(l=>{
+  const t=l.id!=null&&today.has(l.id)?today.get(l.id)!:l.todayCents;
+  return t==null?l:{...l,cents:lineValue(l.quantity,l.hours,t)};
+ });
+}
+
+/** Soma das linhas que ficam na proposta. */
+export const draftTotal=(lines:DraftLine[])=>lines.reduce((a,l)=>l.included?a+l.cents:a,0);
+
+/** Trecho do conflito em texto: "15/12 13h–15h · 3 pedidos para 1 berço livre (1 de 2 já ocupado)". Berços livres = capacidade − ocupados. */
+export function conflictSummary(worst:Stretch,state:'conflito'|'simultaneo'):string{
+ const s=spCell(worst.startsMs),e=spCell(worst.endsMs),h=(n:number)=>String(n).padStart(2,'0')+'h';
+ const midnight=e.hour===0&&e.date===addDays(s.date,1);
+ const when=`${shortDate(s.date)} ${h(s.hour)}–${e.date===s.date?h(e.hour):midnight?'24h':`${shortDate(e.date)} ${h(e.hour)}`}`;
+ const free=Math.max(0,worst.capacity-worst.occupied),r=worst.requests;
+ const berths=free===0?'nenhum berço livre':`${free} ${free===1?'berço livre':'berços livres'}`;
+ const busy=worst.occupied>0?` (${worst.occupied} de ${worst.capacity} já ${worst.occupied===1?'ocupado':'ocupados'})`:'';
+ return state==='conflito'
+  ?`${when} · ${r} ${r===1?'pedido':'pedidos'} para ${berths}${busy}`
+  :`${when} · ${r} pedidos no mesmo horário, cabem em ${berths}${busy}`;
 }

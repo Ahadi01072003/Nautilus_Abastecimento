@@ -300,11 +300,13 @@ export async function bookingDetail(ex:Executor,id:string):Promise<Row>{
  const ls=await ex.all(`SELECT l.id,l.position,l.kind,l.origin,l.equipment_type_id,l.quantity,l.hours,l.hourly_cents,l.price_source,l.computed_cents,l.in_proposal,
    l.proposed_quantity,l.proposed_hours,l.proposed_cents,t.name type_name,t.active type_active
   FROM berth_booking_lines l LEFT JOIN equipment_types t ON t.id=l.equipment_type_id WHERE l.booking_id=? ORDER BY l.position,l.created_at,l.id`,id);
- const today=new Map((await equipmentPricesFor(ex,r.org_id)).map(p=>[p.id,p.hourlyCents]));
+ const options=await equipmentPricesFor(ex,r.org_id);
+ const today=new Map(options.map(p=>[p.id,p.hourlyCents]));
  const lines=ls.map(l=>({...l,computed_cents:Number(l.computed_cents),proposed_cents:l.proposed_cents==null?null:Number(l.proposed_cents),
   type_name:l.type_name??null,type_active:l.type_active??null,
   today_hourly_cents:l.kind==='servico'?Number(r.current_hourly_cents):today.get(l.equipment_type_id)??null}));
- return {...internalRow(r),lines,conflict:await conflictBox(ex,id)};
+ // `equipment_options`: tipos ativos com preço e o valor/hora de hoje do cliente (especial ou da classe), para o "Incluir equipamento" da proposta.
+ return {...internalRow(r),lines,equipment_options:options.map(p=>({id:p.id,name:p.name,hourly_cents:p.hourlyCents})),conflict:await conflictBox(ex,id)};
 }
 
 /** Quadro do detalhe: situação, pior trecho e os outros pedidos do grupo (classe de hoje, depois quem pediu primeiro). Nulo: pedido encerrado ou sem conflito nem grupo. */
