@@ -5,6 +5,7 @@ import type {Metadata} from 'next';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {SESSION_COOKIE,sessionMember} from '@/lib/auth';
+import {requirePage} from '@/lib/screen-routes';
 import {loanPrint} from '@/lib/tools-loans';
 import {db,type Row} from '@/lib/db';
 import {audit} from '@/lib/registry';
@@ -63,7 +64,7 @@ export default async function LoanTerm({params,searchParams}:{params:Promise<{id
  const member=await sessionMember(token).catch(()=>null);
  if(!member||member.must_change_password)redirect('/');
  let r:Awaited<ReturnType<typeof loanPrint>>;
- try{await rateLimit(member.id,'export');r=await loanPrint(member,id,returnId);}
+ try{await requirePage(member,'/ferramentaria/emprestimo');await rateLimit(member.id,'export');r=await loanPrint(member,id,returnId);}
  catch(e){if(!(e instanceof AppError))throw e;return <main className="sheet"><style>{css}</style><p>{e.message}</p></main>;}
  const loan=r.loan as Row,ret=r.ret as Row|null;
  await db().tx(tx=>audit(tx,member,'Exportação: termo de empréstimo',loan.id,{code:loan.code,return:ret?Number(ret.number):undefined}));

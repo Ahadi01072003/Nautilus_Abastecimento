@@ -5,6 +5,7 @@ import {emailSetup,sendResendEmail} from './resend';
 import {db,type Executor,type Row} from './db';
 import {defaultPassword,hashPassword,normalizeUsername,checkTemporaryPassword} from './auth';
 import {AppError,businessDeadline,email,required,text,milli,dateISO,isoDay} from './domain';
+import {defaultScreens,HIDEABLE_SCREENS} from './screens';
 
 const id=()=>crypto.randomUUID();
 const now=()=>new Date().toISOString();
@@ -42,21 +43,31 @@ async function checkMeter(tx:Executor,equipmentId:string,at:string,start:number,
 }
 const idOf=(value:unknown,label:string)=>required(value,label,100);
 const flag=(value:unknown)=>value===false?0:1;
+/** Equipamento sem combustível compatível no cadastro não entra no Abastecimento. */
+function noFuel(e:Row|null){
+ if(e&&!e.fuel_ids?.length)throw new AppError(`O equipamento ${e.tag} não tem combustível compatível no cadastro e não recebe abastecimento. Se ele passou a abastecer, ajuste o cadastro em Cadastros gerais › Equipamentos.`);
+}
 
 export async function state(a:Member,page=0){
  if(!Number.isSafeInteger(page)||page<0||page>10000)throw new AppError('Página inválida.');
  // Abastecimento: o abastecedor registra, o planejador com o módulo agenda e os demais com o módulo
  // apenas solicitam (e veem só as próprias solicitações). Sem o módulo, nada de abastecimento.
- const manager=isManager(a),access=has(a,'abastecimento'),fueler=a.profile==='fueler',requester=access&&!manager&&!fueler&&!canPlan(a),limit=100,offset=page*limit;
+ // Telas por pessoa: sem "Solicitações" e sem "Abastecimentos", nada do Abastecimento; sem
+ // "Abastecimentos", nada de registros nem operadores; sem "Solicitações", ninguém para agendar.
+ // (Visão geral, estoque e alertas já são só do gestor, que vê todas as telas.)
+ const visible=modules(a),sees=(v:string)=>isManager(a)||visible.includes(v);
+ const manager=isManager(a),fueler=a.profile==='fueler',access=has(a,'abastecimento')&&(sees('solicitacoes')||sees('abastecimentos')),records=manager||(fueler&&sees('abastecimentos'));
+ const requester=access&&!manager&&!fueler&&!canPlan(a),limit=100,offset=page*limit;
  const appointmentWhere=!access?' WHERE false':requester?' WHERE a.requester_id=?':fueler?" WHERE a.status='scheduled' OR EXISTS(SELECT 1 FROM supplies own WHERE own.appointment_id=a.id AND own.author_id=?)":'';
- const appointmentArgs=requester||fueler?[a.id]:[];
+ const appointmentArgs=access&&(requester||fueler)?[a.id]:[];
  const supplyWhere=manager?'':' WHERE s.author_id=?',supplyArgs=manager?[]:[a.id];
  const none=Promise.resolve([] as Row[]);
  const [fuels,equipment,operators,supplies,movements,requests,holidays,stats,daily,appointments,executors,notifications,appointmentCount,supplyCount]=await Promise.all([
-  all(manager?'SELECT * FROM fuels ORDER BY name':`SELECT id,name,unit,integral,active${fueler?',stock_milli':''} FROM fuels WHERE active=1 ORDER BY name`),
-  all(manager?'SELECT * FROM equipment ORDER BY tag':'SELECT id,tag,description,type,fuel_ids,active FROM equipment WHERE active=1 ORDER BY tag'),
-  manager||fueler?all('SELECT id,name,badge,active FROM operators'+(manager?'':' WHERE active=1')+' ORDER BY name'):none,
-  manager||fueler?all('SELECT s.id,s.appointment_id,s.fuel_id,s.equipment_id,s.operator_id,s.quantity_milli,s.occurred_at,s.created_at,s.author_id,s.author_name,s.equipment_tag,s.equipment_name,s.operator_name,s.fuel_name,s.unit,s.hourmeter_milli,s.hourmeter_end_milli,s.notes,s.status,s.cancel_reason FROM supplies s'+supplyWhere+' ORDER BY s.occurred_at DESC LIMIT ? OFFSET ?',...supplyArgs,limit,offset):none,
+  manager||access?all(manager?'SELECT * FROM fuels ORDER BY name':`SELECT id,name,unit,integral,active${fueler?',stock_milli':''} FROM fuels WHERE active=1 ORDER BY name`):none,
+  // Equipamento sem combustível compatível não abastece: fica fora de todas as listas do Abastecimento.
+  manager||access?all(manager?'SELECT * FROM equipment WHERE cardinality(fuel_ids)>0 ORDER BY tag':'SELECT id,tag,description,type,fuel_ids,active FROM equipment WHERE active=1 AND cardinality(fuel_ids)>0 ORDER BY tag'):none,
+  records?all('SELECT id,name,badge,active FROM operators'+(manager?'':' WHERE active=1')+' ORDER BY name'):none,
+  records?all('SELECT s.id,s.appointment_id,s.fuel_id,s.equipment_id,s.operator_id,s.quantity_milli,s.occurred_at,s.created_at,s.author_id,s.author_name,s.equipment_tag,s.equipment_name,s.operator_name,s.fuel_name,s.unit,s.hourmeter_milli,s.hourmeter_end_milli,s.notes,s.status,s.cancel_reason FROM supplies s'+supplyWhere+' ORDER BY s.occurred_at DESC LIMIT ? OFFSET ?',...supplyArgs,limit,offset):none,
   manager?all('SELECT m.*,f.name fuel_name,f.unit FROM movements m JOIN fuels f ON f.id=m.fuel_id ORDER BY m.occurred_at DESC LIMIT 200'):none,
   manager?all('SELECT r.id,r.fuel_id,r.requested_milli,r.received_milli,r.stock_reference_milli,r.opened_at,r.deadline,r.status,f.name fuel_name,f.unit,f.stock_milli,f.minimum_milli FROM requests r JOIN fuels f ON f.id=r.fuel_id ORDER BY r.opened_at DESC LIMIT 200'):none,
   manager?all('SELECT * FROM holidays ORDER BY date'):none,
@@ -64,15 +75,15 @@ export async function state(a:Member,page=0){
   // Histórico diário completo (por dia e combustível) para o gráfico com zoom ano › mês › dia.
   manager?all(`SELECT ${LOCAL_DAY} AS day,fuel_id,SUM(quantity_milli)::bigint quantity_milli,COUNT(*) count FROM supplies WHERE status='confirmed' GROUP BY 1,2 ORDER BY 1`):none,
   all(`SELECT a.id,a.equipment_id,a.equipment_tag,a.equipment_name,a.fuel_id,a.fuel_name,a.hourmeter_milli,a.requester_id,a.requester_name,a.created_at,a.status,a.scheduled_at,a.assigned_member_id,a.assigned_name,a.updated_at,a.completed_at,a.cancel_reason,a.version,s.id supply_id FROM appointments a LEFT JOIN supplies s ON s.appointment_id=a.id AND s.status='confirmed'${appointmentWhere} ORDER BY CASE WHEN a.status='scheduled' THEN 0 WHEN a.status='requested' THEN 1 ELSE 2 END,a.created_at DESC LIMIT ? OFFSET ?`,...appointmentArgs,limit,offset),
-  canPlan(a)?all("SELECT id,name FROM members WHERE active=1 AND profile IN ('fueler','manager') ORDER BY name"):none,
+  canPlan(a)&&sees('solicitacoes')?all("SELECT id,name FROM members WHERE active=1 AND profile IN ('fueler','manager') ORDER BY name"):none,
   manager?all('SELECT n.id,n.status,n.attempts,n.sent_at,n.last_error,n.created_at,e.kind,m.name recipient_name FROM notifications n JOIN notification_events e ON e.id=n.event_id JOIN members m ON m.id=n.member_id ORDER BY n.created_at DESC LIMIT 100'):none,
   first('SELECT count(*) total FROM appointments a'+appointmentWhere,...appointmentArgs),
-  manager||fueler?first('SELECT count(*) total FROM supplies s'+supplyWhere,...supplyArgs):Promise.resolve({total:0})
+  records?first('SELECT count(*) total FROM supplies s'+supplyWhere,...supplyArgs):Promise.resolve({total:0})
  ]);
  await requireFresh(a);
  const setup=emailSetup();
  return {
-  actor:{id:a.id,name:a.name,username:a.username,role:a.profile,capabilities:a.capabilities||[],canFuel:canRecord(a),canPlan:canPlan(a),canRequest:canRequest(a),modules:modules(a)},
+  actor:{id:a.id,name:a.name,username:a.username,role:a.profile,capabilities:a.capabilities||[],canFuel:canRecord(a)&&sees('abastecimentos'),canPlan:canPlan(a)&&sees('solicitacoes'),canRequest:canRequest(a)&&sees('solicitacoes'),modules:visible},
   fuels,equipment,operators,supplies,movements,requests,holidays,stats,daily,appointments,executors,notifications,
   pagination:{page,limit,appointments:appointmentCount?.total||0,supplies:supplyCount?.total||0},
   emailReady:setup.ready&&setup.enabled,...(manager?{emailSetup:setup}:{}),generatedAt:now()
@@ -88,6 +99,7 @@ export async function mutate(path:string,b:Row,a:Member){
   const previous=await first('SELECT id,requester_id FROM appointments WHERE operation_key=?',key);
   if(previous){if(previous.requester_id!==a.id)throw new AppError('Esta solicitação pertence a outra pessoa.',403);return {id:previous.id,repeated:true};}
   const [e,f]=await Promise.all([first('SELECT * FROM equipment WHERE id=? AND active=1',idOf(b.equipmentId,'Equipamento')),first('SELECT * FROM fuels WHERE id=? AND active=1',idOf(b.fuelId,'Tipo de abastecimento'))]);
+  noFuel(e);
   if(!e||!f)throw new AppError('Selecione equipamento e combustível ativos.');
   if(!e.fuel_ids.includes(f.id))throw new AppError('Combustível incompatível com este equipamento.');
   const hour=milli(b.hourmeter,false,true),created=id();
@@ -105,6 +117,10 @@ export async function mutate(path:string,b:Row,a:Member){
   if(b.assignedMemberId&&!assigned)throw new AppError('Escolha uma pessoa ativa da equipe de abastecimento.');
   const previous=await first('SELECT * FROM appointments WHERE id=?',aid);
   if(!previous||!['requested','scheduled'].includes(previous.status))throw new AppError('Solicitação já encerrada ou não encontrada.',409);
+  // Uma solicitação reaberta (consumo cancelado) pode apontar para equipamento que deixou de abastecer.
+  const target=await first('SELECT tag,fuel_ids,active FROM equipment WHERE id=?',previous.equipment_id);
+  if(target&&!target.fuel_ids.length)throw new AppError(`O equipamento ${target.tag} não tem mais combustível compatível no cadastro e não recebe abastecimento. Cancele a solicitação ou ajuste o cadastro do equipamento.`,409);
+  if(target&&!target.fuel_ids.includes(previous.fuel_id))throw new AppError(`O equipamento ${target.tag} não aceita mais ${previous.fuel_name}. Cancele a solicitação ou ajuste o cadastro do equipamento.`,409);
   await db().tx(async tx=>{
    const changed=await tx.run("UPDATE appointments SET status='scheduled',scheduled_at=?,assigned_member_id=?,assigned_name=?,scheduled_by_id=?,scheduled_by_name=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status IN ('requested','scheduled')",date,assigned?.id||null,assigned?.name||null,a.id,a.name,t,aid,version);
    if(!changed)throw new AppError('A solicitação mudou. Atualize a tela antes de agendar.',409);
@@ -132,6 +148,7 @@ export async function mutate(path:string,b:Row,a:Member){
   requireProfile(a,['fueler','manager']);const key=required(b.operationKey,'Identificador da operação',100);
   const previous=await first('SELECT id,author_id FROM supplies WHERE operation_key=?',key);if(previous){if(previous.author_id!==a.id)throw new AppError('Operação já utilizada.',409);return {id:previous.id,repeated:true};}
   const [f,e,o]=await Promise.all([first('SELECT * FROM fuels WHERE id=? AND active=1',idOf(b.fuelId,'Combustível')),first('SELECT * FROM equipment WHERE id=? AND active=1',idOf(b.equipmentId,'Equipamento')),first('SELECT * FROM operators WHERE id=? AND active=1',idOf(b.operatorId,'Operador'))]);
+  noFuel(e);
   if(!f||!e||!o)throw new AppError('Selecione combustível, equipamento e operador ativos.');
   if(!e.fuel_ids.includes(f.id))throw new AppError('Combustível incompatível com este equipamento.');
   const quantity=milli(b.quantity,!!f.integral),date=dateISO(b.occurredAt),notes=text(b.notes,1200);
@@ -206,20 +223,37 @@ export async function mutate(path:string,b:Row,a:Member){
   if(b.orgScope!=null&&(!Array.isArray(b.orgScope)||b.orgScope.length>100||b.orgScope.some((o:unknown)=>typeof o!=='string')))throw new AppError('Escopo de organizações inválido.');
   const scope=profile==='manager'?[]:[...new Set<string>(b.orgScope||[])];
   if(scope.length){const known=await all('SELECT id FROM requester_orgs WHERE id = ANY(?::text[])',scope);if(known.length!==scope.length)throw new AppError('Escopo de organizações inválido.');}
+  // Telas retiradas do padrão do perfil: só telas que existem e que a pessoa teria pelo perfil e pelos
+  // acessos gravados agora (nunca acrescenta tela). O gestor vê tudo e grava a lista vazia. Sem o campo,
+  // mantém as retiradas atuais que ainda valem (ex.: um acesso tirado leva junto as telas dele).
+  const standard=defaultScreens(profile,caps);
+  let hidden:string[];
+  if(profile==='manager')hidden=[];
+  else if(b.hiddenScreens==null)hidden=((existing?.hidden_screens||[]) as string[]).filter(v=>standard.includes(v));
+  else{
+   if(!Array.isArray(b.hiddenScreens)||b.hiddenScreens.length>HIDEABLE_SCREENS.length||b.hiddenScreens.some((v:unknown)=>typeof v!=='string'))throw new AppError('Telas da pessoa: seleção inválida.',400,undefined,'hiddenScreens');
+   const asked=[...new Set<string>(b.hiddenScreens)];
+   const unknown=asked.filter(v=>!HIDEABLE_SCREENS.includes(v));
+   if(unknown.length)throw new AppError(`Telas da pessoa: tela inexistente (${unknown.join(', ')}).`,400,undefined,'hiddenScreens');
+   const outside=asked.filter(v=>!standard.includes(v));
+   if(outside.length)throw new AppError(`Telas da pessoa: ${outside.join(', ')} não faz parte dos módulos desta pessoa. Atualize a tela e confira os acessos.`,400,undefined,'hiddenScreens');
+   hidden=HIDEABLE_SCREENS.filter(v=>asked.includes(v));
+  }
   const notifyRequests=profile==='planner'?Number(b.notifyRequests!==false):1,notifySchedule=profile==='fueler'?Number(b.notifySchedule!==false):1,active=flag(b.active);
   if(!existing){
    const temporary=b.temporaryPassword?checkTemporaryPassword(b.temporaryPassword):defaultPassword();
    const hash=await hashPassword(temporary),mid=id();
    await db().tx(async tx=>{
-    await tx.run('INSERT INTO members(id,username,email,name,profile,capabilities,org_scope,notify_requests,notify_schedule,active,created_at,password_hash,must_change_password,password_changed_at) VALUES(?,?,?,?,?,?::text[],?::text[],?,?,?,?,?,1,?)',mid,username,addr,name,profile,caps,scope,notifyRequests,notifySchedule,active,t,hash,t);
-    await audit(tx,a,'Acesso criado',mid,{username,profile,capabilities:caps,active:!!active,customTemporaryPassword:!!b.temporaryPassword});
+    await tx.run('INSERT INTO members(id,username,email,name,profile,capabilities,org_scope,hidden_screens,notify_requests,notify_schedule,active,created_at,password_hash,must_change_password,password_changed_at) VALUES(?,?,?,?,?,?::text[],?::text[],?::text[],?,?,?,?,?,1,?)',mid,username,addr,name,profile,caps,scope,hidden,notifyRequests,notifySchedule,active,t,hash,t);
+    await audit(tx,a,'Acesso criado',mid,{username,profile,capabilities:caps,hiddenScreens:hidden,active:!!active,customTemporaryPassword:!!b.temporaryPassword});
    });
    return {id:mid,username,message:`Usuário ${username} criado. No primeiro acesso a pessoa usa a senha ${b.temporaryPassword?'provisória informada':'padrão'} e define a senha definitiva.`};
   }
   await db().tx(async tx=>{
-   await tx.run('UPDATE members SET username=?,email=?,name=?,profile=?,capabilities=?::text[],org_scope=?::text[],notify_requests=?,notify_schedule=?,active=? WHERE id=?',username,addr,name,profile,caps,scope,notifyRequests,notifySchedule,active,existing.id);
+   await tx.run('UPDATE members SET username=?,email=?,name=?,profile=?,capabilities=?::text[],org_scope=?::text[],hidden_screens=?::text[],notify_requests=?,notify_schedule=?,active=? WHERE id=?',username,addr,name,profile,caps,scope,hidden,notifyRequests,notifySchedule,active,existing.id);
+   // Telas retiradas valem na hora (o servidor relê o cadastro a cada pedido): não derruba a sessão.
    if(!active||existing.profile!==profile)await tx.run('DELETE FROM sessions WHERE member_id=?',existing.id);
-   await audit(tx,a,'Acesso atualizado',existing.id,{before:{username:existing.username,email:existing.email,profile:existing.profile,capabilities:existing.capabilities,orgScope:existing.org_scope,active:existing.active},after:{username,email:addr,profile,capabilities:caps,orgScope:scope,active,notifyRequests,notifySchedule}});
+   await audit(tx,a,'Acesso atualizado',existing.id,{before:{username:existing.username,email:existing.email,profile:existing.profile,capabilities:existing.capabilities,orgScope:existing.org_scope,hiddenScreens:existing.hidden_screens||[],active:existing.active},after:{username,email:addr,profile,capabilities:caps,orgScope:scope,hiddenScreens:hidden,active,notifyRequests,notifySchedule}});
   });
   return {id:existing.id,username};
  }

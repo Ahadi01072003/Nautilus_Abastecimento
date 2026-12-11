@@ -71,7 +71,7 @@ export async function destroySession(token:string|undefined){
 export async function sessionMember(token:string|undefined|null):Promise<(Member&{must_change_password:number})|null>{
  if(!token||token.length>100)return null;
  const id=tokenId(token);
- const row=await db().first("SELECT s.created_at session_created,s.expires_at,s.last_seen_at,m.id,m.username,m.email,m.name,m.profile,m.active,m.capabilities,m.must_change_password FROM sessions s JOIN members m ON m.id=s.member_id WHERE s.id=?",id);
+ const row=await db().first("SELECT s.created_at session_created,s.expires_at,s.last_seen_at,m.id,m.username,m.email,m.name,m.profile,m.active,m.capabilities,to_jsonb(m)->'hidden_screens' hidden_screens,m.must_change_password FROM sessions s JOIN members m ON m.id=s.member_id WHERE s.id=?",id);
  if(!row)return null;
  const t=Date.now();
  if(!row.active||!profiles.includes(row.profile)||row.expires_at<new Date(t).toISOString()||Date.parse(row.session_created)+SESSION_MAX_MS<t){
@@ -81,7 +81,7 @@ export async function sessionMember(token:string|undefined|null):Promise<(Member
  if(Date.parse(row.last_seen_at)<t-300_000)await db().run('UPDATE sessions SET last_seen_at=?,expires_at=? WHERE id=?',new Date(t).toISOString(),new Date(t+SESSION_IDLE_MS).toISOString(),id);
  const {session_created:_c,expires_at:_e,last_seen_at:_l,...member}=row;void _c;void _e;void _l;
  // Acessos efetivos: o módulo principal do perfil entra junto com os adicionais.
- return {...member,capabilities:effectiveCaps(member.profile,member.capabilities)} as Member&{must_change_password:number};
+ return {...member,capabilities:effectiveCaps(member.profile,member.capabilities),hidden_screens:member.profile==='manager'?[]:member.hidden_screens||[]} as Member&{must_change_password:number};
 }
 
 const INVALID='Usuário ou senha inválidos.';
