@@ -87,7 +87,9 @@ pedidos por dia, não há custo; e nunca fica desatualizado.
 ### 5.1 Decisões do construtor (para o usuário conferir)
 1. "Revisar proposta" também a partir de "aceita" (o último berço pode ter sido ocupado antes da confirmação).
 2. Conflito pelas horas do próprio pedido, não do grupo inteiro.
-3. Toda revisão parte do pedido original do cliente (as horas que ele pediu), não da composição já aceita.
+3. Toda revisão parte da proposta anterior (linhas, valores, itens fora e período proposto); o pedido original do cliente
+   fica visível como referência e é a base das sugestões quando o Comercial muda o período. (Trocado pelo usuário em
+   11/12/2026, depois da revisão final: antes dizia "parte do pedido original".)
 4. Recobráveis ignoram todas as OS do portal; nenhum número passado muda (produção sem portal; teste sem uso de equipamento
    nessas OS).
 5. Até 10 unidades por tipo no pedido, sem mostrar ao cliente quantas a base tem.
@@ -201,8 +203,9 @@ autorização de mergulho do armador, plano de mergulho) e registra a premissa.
     período. Valida limites (horas ≤ horas do período proposto; serviço sempre incluído, com as horas do período), grava os
     campos `proposed_*`, cria as linhas `origin=comercial` (numa revisão, a incluída que saiu é apagada; a do cliente fica
     com `in_proposal=0`), o total e o período proposto (nulo se igual ao atual).
-  - Revisão (inclusive a partir de "aceita") parte do pedido original do cliente, não da composição já aceita: as sugestões
-    usam as horas pedidas pelo cliente.
+  - Revisão (inclusive a partir de "aceita") parte da proposta anterior: cada linha como estava (na proposta ou fora,
+    quantidade, horas e valor), o período proposto pendente e o total anterior; enquanto o Comercial não digita um total, o
+    total = soma das linhas + o ajuste anterior. Ao mudar o período, as sugestões usam as horas pedidas pelo cliente.
   - Comparação mostrada ao Comercial: "Calculado para esta proposta" = Σ quantidade × horas × valor/hora das linhas na
     proposta; o total abaixo dele aparece como desconto, acima como acréscimo.
 - **Revisar proposta também a partir de "aceita"** (decisão do construtor): se outro pedido ocupou o último berço antes da
@@ -251,7 +254,7 @@ passado muda. Na tela da OS do Financeiro, essas OS mostram
 - Responsável obrigatório no envio; edição pelo Comercial; recusada em pedido encerrado.
 - Proposta por linha e total; mudar quantidade e horas, tirar e incluir linha; serviço não sai nem muda horas; horas acima
   do período proposto recusadas; contraproposta com novo período; aceite adota período e composição e mantém o pedido
-  original intacto; aceite com período já começado = 409; revisão a partir de "aceita" parte do pedido original.
+  original intacto; aceite com período já começado = 409; revisão a partir de "aceita" parte da proposta anterior.
 - Conflitos: grupo em cadeia (a ponta que cabe fica Simultâneo), simultâneo que cabe, conflito por ocupação confirmada e por
   bloqueio, período proposto.
 - Isolamento: nenhuma resposta do portal traz classe, conflito, `price_source`, nota interna, pedidos de outra empresa.
