@@ -8,6 +8,7 @@ import {Fragment,type CSSProperties} from 'react';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {SESSION_COOKIE,sessionMember} from '@/lib/auth';
+import {requirePage} from '@/lib/screen-routes';
 import {resourceAgendaData} from '@/lib/agenda';
 import {db} from '@/lib/db';
 import {audit} from '@/lib/registry';
@@ -124,7 +125,7 @@ export default async function ResourceAgendaPdf({searchParams}:{searchParams:Sea
  if(!member||member.must_change_password)redirect('/');
  const params=new URLSearchParams(Object.entries(s).map(([k,v])=>[k,one(v)]));
  let r:Awaited<ReturnType<typeof resourceAgendaData>>;
- try{await rateLimit(member.id,'export');r=await resourceAgendaData(member,params);}
+ try{await requirePage(member,'/agenda/recursos');await rateLimit(member.id,'export');r=await resourceAgendaData(member,params);}
  catch(e){if(!(e instanceof AppError))throw e;return <main><style>{css}</style><div className="err"><h1>Agenda de recursos indisponível</h1><p>{e.message}</p></div></main>;}
  const rows=resourceRows(r.allocations,r.kinds,r.picked);
  const allocCount=rows.reduce((n,x)=>n+x.items.length,0);

@@ -25,20 +25,24 @@ const SETS:Set[]=[
  {id:'requests',label:'Solicitações de reposição',desc:'Abertura, prazo e recebimentos.',group:'abastecimento'},
 ];
 
-export default function ExportCenter({manager,operation,finance=false,fuels}:{manager:boolean;operation:boolean;finance?:boolean;fuels:R[]}){
- const available=useMemo(()=>SETS.filter(s=>s.group==='abastecimento'?manager:s.group==='financeiro'?manager||finance:manager||operation),[manager,operation,finance]);
- const [sets,setSets]=useState<string[]>(()=>available.slice(0,1).map(s=>s.id));
+export default function ExportCenter({fuels}:{fuels:R[]}){
+ // Conjuntos liberados e organizações do escopo vêm do servidor (cada conjunto segue a tela de origem).
+ const [refs,setRefs]=useState<{sets:string[],orgs:R[]}|null>(null),[refsError,setRefsError]=useState('');
+ useEffect(()=>{load<{sets:string[],orgs:R[]}>('export/refs').then(r=>{setRefs(r);setRefsError('')}).catch(e=>setRefsError((e as Error).message))},[]);
+ const available=useMemo(()=>SETS.filter(s=>refs?.sets.includes(s.id)),[refs]);
+ const orgs=refs?.orgs||[];
+ const [chosen,setSets]=useState<string[]|null>(null);
+ const sets=useMemo(()=>chosen??available.slice(0,1).map(s=>s.id),[chosen,available]);
  const [format,setFormat]=useState<'xlsx'|'csv'>('xlsx'),[start,setStart]=useState(''),[end,setEnd]=useState(''),[fuel,setFuel]=useState('all'),[org,setOrg]=useState('all');
- const [orgs,setOrgs]=useState<R[]>([]),[preview,setPreview]=useState<{counts:Record<string,number>;limit:number;total:number}|null>(null),[previewError,setPreviewError]=useState(''),[busy,setBusy]=useState(false);
+ const [preview,setPreview]=useState<{counts:Record<string,number>;limit:number;total:number}|null>(null),[previewError,setPreviewError]=useState(''),[busy,setBusy]=useState(false);
  const hasOps=sets.some(id=>['operacao','financeiro'].includes(SETS.find(s=>s.id===id)?.group||'')),hasFuel=sets.some(id=>SETS.find(s=>s.id===id)?.group==='abastecimento');
  const query=useMemo(()=>new URLSearchParams({sets:sets.join(','),format,...(start?{start}:{}),...(end?{end}:{}),...(hasFuel&&fuel!=='all'?{fuel}:{}),...(hasOps&&org!=='all'?{org}:{})}).toString(),[sets,format,start,end,fuel,org,hasFuel,hasOps]);
  const invalid=!sets.length||!!(start&&end&&start>end);
- useEffect(()=>{if(!operation&&!manager&&!finance)return;load<R>(operation||manager?'orders/refs':'finance/rates').then(r=>setOrgs(r.orgs||[])).catch(()=>setOrgs([]))},[operation,manager,finance]);
  // Prévia com atraso curto: só contagens, sem gerar arquivo.
  useEffect(()=>{if(invalid)return;const t=setTimeout(()=>{load<{counts:Record<string,number>;limit:number;total:number}>('export/preview?'+query).then(p=>{setPreview(p);setPreviewError('')}).catch(e=>{setPreview(null);setPreviewError((e as Error).message)})},300);return()=>clearTimeout(t)},[query,invalid]);
  const over=preview?Object.entries(preview.counts).filter(([,n])=>n>preview.limit):[];
  const tooBig=!!preview&&Object.values(preview.counts).reduce((t,n)=>t+n,0)>preview.total;
- const toggle=(id:string)=>setSets(v=>v.includes(id)?v.filter(x=>x!==id):[...available.map(s=>s.id).filter(x=>x===id||v.includes(x))]);
+ const toggle=(id:string)=>setSets(()=>sets.includes(id)?sets.filter(x=>x!==id):available.map(s=>s.id).filter(x=>x===id||sets.includes(x)));
  async function generate(){
   setBusy(true);
   try{
@@ -57,6 +61,7 @@ export default function ExportCenter({manager,operation,finance=false,fuels}:{ma
  return <div className="xp">
   <section className="n-panel xp-main">
    <div className="xp-head"><span className="xp-icon"><FileSpreadsheet size={26}/></span><div><h2>Monte o arquivo</h2><p>Escolha os conjuntos, o período e o formato. A prévia mostra quantas linhas cada conjunto terá.</p></div></div>
+   {refsError&&<p className="xp-warn" role="alert"><AlertTriangle size={15}/>{refsError}</p>}
    {group('operacao','Operação · OS')}
    {group('financeiro','Financeiro · recobráveis')}
    {group('abastecimento','Abastecimento')}
