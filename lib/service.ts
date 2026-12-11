@@ -32,7 +32,13 @@ async function checkMeter(tx:Executor,equipmentId:string,at:string,start:number,
  const n=(v:number)=>v.toLocaleString('pt-BR');
  if(prev&&start/1000<prev.value)throw new AppError(`O horímetro é menor que a leitura anterior do equipamento (${n(prev.value)} h). Leituras não voltam; confira o valor e a data.`,409);
  if(next&&top/1000>next.value)throw new AppError(`O horímetro é maior que uma leitura registrada depois dessa data (${n(next.value)} h). Confira o valor e a data.`,409);
- if(prev&&top/1000-prev.value>(Date.parse(at)-Date.parse(prev.read_at))/3600000+1)throw new AppError(`O horímetro avançou mais horas do que se passaram desde a leitura anterior (${n(prev.value)} h). Confira o valor e a data.`,409);
+ // Salto maior que o relógio é fisicamente impossível (o motor não roda mais de 1 h por hora): quase sempre
+ // é vírgula esquecida. A mensagem mostra a conta para quem está com o equipamento na frente conferir.
+ if(prev){const hours=(Date.parse(at)-Date.parse(prev.read_at))/3600000;if(top/1000-prev.value>hours+1){
+  const when=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(prev.read_at)).replace(', ',' às ');
+  const r=(v:number)=>v.toLocaleString('pt-BR',{maximumFractionDigits:1});
+  throw new AppError(`O horímetro ${top>start?'final ':''}informado (${r(top/1000)} h) é impossível: a última leitura foi ${r(prev.value)} h em ${when}, e desde então passaram ${r(Math.max(0,hours))} h de relógio, então o máximo seria ${r(prev.value+Math.max(0,hours)+1)} h. Confira o valor no painel (a vírgula, por exemplo) e a data.`,409);
+ }}
 }
 const idOf=(value:unknown,label:string)=>required(value,label,100);
 const flag=(value:unknown)=>value===false?0:1;

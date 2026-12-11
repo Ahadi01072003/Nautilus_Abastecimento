@@ -30,6 +30,17 @@ const supply=(hourmeter:number,at:string,extra:Record<string,unknown>={})=>mutat
 const request=(equipmentId:string,fuelId:string,hourmeter:number)=>mutate('appointments',{operationKey:key(),equipmentId,fuelId,hourmeter},manager) as Promise<{id:string}>;
 const equipment=async(id:string,fuelIds:string[])=>{const e=(await db.first('SELECT * FROM equipment WHERE id=?',id))!;return registryMutate('registry/equipment',{id,tag:e.tag,description:e.description,typeId:'tp1',fuelIds,active:true},manager);};
 
+test('salto impossível de horímetro: a mensagem mostra a última leitura e o máximo possível',async()=>{
+ await db.run("INSERT INTO equipment(id,tag,description,type,fuel_ids,active,type_id) VALUES('eqj','EQ-J','Empilhadeira parada','Empilhadeira',ARRAY['diesel'],1,'tp1')");
+ const at=(h:number)=>new Date(Date.now()-h*3600000).toISOString();
+ const jump=(hourmeter:number,when:string)=>mutate('supplies',{operationKey:key(),equipmentId:'eqj',fuelId:'diesel',operatorId:'op1',quantity:1,occurredAt:when,hourmeter,notes:'Registro de teste'},manager) as Promise<{id:string}>;
+ await jump(231.9,at(30));
+ // Caso real do Thiago: 3.455 digitado no lugar de 345,5. 28 h de relógio depois, o máximo é 260,9 h (folga de 1 h).
+ await rejects(jump(3455,at(2)),409,/informado \(3\.455 h\) é impossível: a última leitura foi 231,9 h em .*passaram 28 h de relógio, então o máximo seria 260,9 h\. Confira o valor no painel/);
+ // O valor certo passa.
+ await jump(245.5,at(2));
+});
+
 test('datas fora da faixa: abastecimento antes de 2020 e agendamento além de um ano são recusados',()=>{
  assert.throws(()=>dateISO('2019-12-31T12:00:00Z'),/muito antiga/);
  // Ano digitado pela metade (0026) vira o ano 26 no navegador: não pode passar como data válida.
@@ -43,15 +54,15 @@ test('horímetro do abastecimento e da solicitação segue as leituras do equipa
  await supply(100,ago(10));
  await rejects(supply(99,ago(5)),409,/menor que a leitura anterior do equipamento \(100 h\)/);
  // 100 h em 5 h de relógio: valor digitado errado.
- await rejects(supply(200,ago(5)),409,/avançou mais horas do que se passaram/);
+ await rejects(supply(200,ago(5)),409,/é impossível: a última leitura foi/);
  const ok=await supply(104,ago(5));
  // Registro retroativo acima de uma leitura posterior.
  await rejects(supply(110,ago(8)),409,/maior que uma leitura registrada depois dessa data \(104 h\)/);
  // O horímetro final também conta.
- await rejects(supply(104,ago(4),{hourmeterEnd:300}),409,/avançou mais horas/);
+ await rejects(supply(104,ago(4),{hourmeterEnd:300}),409,/é impossível/);
  // Solicitação com horímetro impossível ficaria sem abastecimento que a atendesse.
  await rejects(request('eq1','diesel',50),409,/menor que a leitura anterior/);
- await rejects(request('eq1','diesel',5000),409,/avançou mais horas/);
+ await rejects(request('eq1','diesel',5000),409,/é impossível/);
  await request('eq1','diesel',105);
  // Abastecimento cancelado sai das leituras: o valor anterior volta a ser a referência.
  await mutate('supplies/cancel',{id:ok.id,reason:'Horímetro digitado errado'},manager);
