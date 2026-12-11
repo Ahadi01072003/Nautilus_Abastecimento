@@ -117,7 +117,7 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
  const stats=series.map((x,s)=>{
   const total=buckets.reduce((t,b)=>t+b.values[s],0);
   const peak=buckets.reduce<Bucket|null>((p,b)=>!p||b.values[s]>p.values[s]?b:p,null);
-  return {...x,total,peak:peak&&peak.values[s]>0?peak:null,top:(()=>{const t=niceMax(peak?.values[s]||0);return x.fuel.integral&&t%2?t+1:t;})(),unit:String(x.fuel.unit||'')};
+  return {...x,total,peak:peak&&peak.values[s]>0?peak:null,top:(()=>{const t=niceMax(peak?.values[s]||0);return x.fuel.integral?Math.ceil(t/2)*2:t;})(),unit:String(x.fuel.unit||'')};
  });
  // Período de maior consumo (para o botão Aproximar): com dois combustíveis, o que mais pesa somando
  // a proporção de cada um em relação à própria escala.
