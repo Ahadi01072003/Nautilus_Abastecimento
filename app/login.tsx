@@ -46,7 +46,7 @@ export function LoginScreen({unavailable=false}:{unavailable?:boolean}){
  }
  return <Shell><div className="auth-stack">
   {/* Cliente que abre o endereço do sistema: o caminho para o portal fica antes do login da equipe, à vista também no celular. */}
-  <Link className="auth-client" href={PORTAL_LOGIN_PATH}><Ship size={18} aria-hidden="true"/><span><b>É cliente da Nautilus?</b><small>Peça serviços e acompanhe seus pedidos.</small></span><em>Portal do cliente <ArrowRight size={15} aria-hidden="true"/></em></Link>
+  <Link className="auth-client" href={PORTAL_LOGIN_PATH}><Ship size={18} aria-hidden="true"/><span><b>É cliente?</b><small>Peça serviços e acompanhe seus pedidos.</small></span><em>Portal do cliente <ArrowRight size={15} aria-hidden="true"/></em></Link>
   <form className="auth-card" onSubmit={submit}>
   <div className="modal-eyebrow"><Compass size={16}/> NAUTILUS · ACESSO</div>
   <h1>Entrar</h1>

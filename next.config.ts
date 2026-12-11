@@ -17,12 +17,14 @@ const csp=[
 
 const nextConfig:NextConfig={
  poweredByHeader:false,
- // Endereço curto do portal do cliente, fácil de ditar ou mandar ("…/cliente"). Temporário (307) para poder mudar o destino depois.
+ // Endereço curto do portal do cliente, fácil de ditar ou mandar ("…/cliente"). Com o cookie do portal, direto ao portal
+ // (quem já entrou não vê o login de novo; sessão vencida cai na entrada pelo próprio portal); sem ele, a entrada.
+ // Temporário (307) para poder mudar o destino depois. lib/portal-links.ts e tests/portal-links.test.ts acompanham.
  async redirects(){
-  return [
-   {source:'/cliente',destination:'/portal/entrar',permanent:false},
-   {source:'/clientes',destination:'/portal/entrar',permanent:false},
-  ];
+  return ['/cliente','/clientes'].flatMap(source=>[
+   {source,destination:'/portal',permanent:false,has:[{type:'cookie' as const,key:'nautilus_portal'}]},
+   {source,destination:'/portal/entrar',permanent:false},
+  ]);
  },
  async headers(){
   return [{source:'/:path*',headers:[
