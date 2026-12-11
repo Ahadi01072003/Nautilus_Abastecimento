@@ -1,9 +1,10 @@
 // Listas sugeridas de documentos exigidos do cliente, uma por serviço ativo do nautilus_teste (24 serviços).
 // Premissa: são sugestões plausíveis só para demonstração, escritas a partir do nome e da descrição de cada serviço;
 // o Comercial precisa revisá-las (a tela mostra "Sugestão do sistema · revise" até alguém salvar o serviço).
-// Aplicar somente no nautilus_teste, nunca na produção: grave o texto de suggestedDocumentsSql() num .sql e rode
-// psql <url> --single-transaction -v ON_ERROR_STOP=1 -f arquivo.sql. Idempotente: cada UPDATE só toca o serviço de
-// lista vazia, então rodar de novo (ou depois de o Comercial editar a lista) não sobrescreve nada. Sem conexão ao importar.
+// Aplicar somente no nautilus_teste, nunca na produção, uma única vez: grave o texto de suggestedDocumentsScript()
+// (BEGIN; + 24 UPDATEs terminados em ponto e vírgula + COMMIT;) num .sql e rode psql <url> -v ON_ERROR_STOP=1 -f arquivo.sql.
+// Idempotente por segurança: cada UPDATE só toca o serviço de lista vazia, então rodar de novo (ou depois de o Comercial
+// editar a lista) não sobrescreve nada. Sem conexão ao importar.
 import {MAX_DOCS} from '../../lib/booking-lines';
 import type {ServiceDocument} from '../../lib/booking-lines';
 
@@ -45,4 +46,9 @@ export function suggestedDocumentsSql():string{
   if(list.length>MAX_DOCS)throw new Error(`Lista longa demais: ${name}`);
   return `UPDATE portal_services SET documents=${lit(JSON.stringify(list))}::jsonb,documents_suggested=1 WHERE lower(name)=lower(${lit(name)}) AND documents='[]'::jsonb`;
  }).join('\n');
+}
+
+/** Roteiro pronto para o psql -f: BEGIN; + cada UPDATE terminado em `;` + COMMIT; (tudo ou nada). */
+export function suggestedDocumentsScript():string{
+ return ['BEGIN;',...suggestedDocumentsSql().split('\n').map(stmt=>`${stmt};`),'COMMIT;'].join('\n')+'\n';
 }

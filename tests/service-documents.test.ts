@@ -1,9 +1,10 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addActivityType,servicePrices} from './helpers';
+import {freshDatabase,addMember,addActivityType,servicePrices,ADMIN_URL} from './helpers';
+import {connect} from '../lib/db';
 import {saveService,listServices,documentsVersion} from '../lib/portal-services';
 import {normalizeDocuments} from '../lib/booking-lines';
-import {SUGGESTED_DOCUMENTS,suggestedDocumentsSql} from '../scripts/sim/comercial-documentos';
+import {SUGGESTED_DOCUMENTS,suggestedDocumentsSql,suggestedDocumentsScript} from '../scripts/sim/comercial-documentos';
 import type {Database} from '../lib/db';
 import type {Member} from '../lib/permissions';
 
@@ -75,4 +76,27 @@ test('listas sugeridas: SQL idempotente e só onde a lista está vazia',async()=
   assert.ok(list.length>=2&&list.length<=4,k);
   assert.deepEqual(normalizeDocuments(list),list,k);
  }
+});
+
+test('roteiro sugerido: BEGIN, 24 UPDATEs terminados, COMMIT; roda inteiro como uma consulta simples e é idempotente',async()=>{
+ const lines=suggestedDocumentsScript().trimEnd().split('\n');
+ assert.equal(lines[0],'BEGIN;');
+ assert.equal(lines.at(-1),'COMMIT;');
+ const updates=lines.slice(1,-1);
+ assert.equal(updates.length,24);
+ for(const u of updates){assert.ok(u.startsWith('UPDATE portal_services SET ')&&u.endsWith(';'),u.slice(0,60));}
+ const name=Object.keys(SUGGESTED_DOCUMENTS)[5];
+ const {id}=await saveService(db,actor,base(name));
+ // BEGIN;/COMMIT; exigem uma conexão só (o pool recusa); sem parâmetros o driver manda tudo como consulta simples.
+ const dbName=(await db.first<{n:string}>('SELECT current_database() AS n'))!.n;
+ const url=new URL(ADMIN_URL);url.pathname='/'+dbName;
+ const one=connect(url.toString(),{max:1});
+ try{await one.run(suggestedDocumentsScript());}catch(e){await one.end();throw e;}
+ const once=await get(id);
+ try{await one.run(suggestedDocumentsScript());}finally{await one.end();}
+ const twice=await get(id);
+ assert.deepEqual(once.documents,SUGGESTED_DOCUMENTS[name]);
+ assert.equal(once.documents_suggested,1);
+ assert.deepEqual(twice.documents,once.documents);
+ assert.equal(twice.version,once.version);
 });
