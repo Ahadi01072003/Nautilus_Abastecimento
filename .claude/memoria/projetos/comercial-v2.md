@@ -24,6 +24,13 @@
 - Decidido pelo Claude (avisado): horas sugeridas pela jornada 08h–20h; responsável a bordo obrigatório; revisar também a partir de "aceita"; conflito pelas horas do próprio pedido; até 10 unidades por tipo e uma linha por tipo; o pedido original (`requested_*`, linhas do cliente) nunca é sobrescrito, a proposta fica em `proposed_*`; recobráveis, alertas e registro de uso ignoram todas as OS do portal; na revisão o total acompanha as linhas mantendo o ajuste anterior até o Comercial digitar um total; "Calculado para esta proposta" = Σ quantidade × horas × valor/hora em uso.
 - Pendências menores (lista completa no registro SDD): telefone do responsável mais restrito que "máscara livre" (aceita dígitos, espaço, ( ) + . -); responsável trocado depois da confirmação não muda o planejamento (a tela avisa); interruptor global de 32×18 reprova no check de diálogo (falso positivo).
 
+## Link do portal mais fácil (11/12/2026, pedido do usuário na revisão da Entrega 2)
+- Escolha do usuário (card): botão na entrada do Nautilus + endereço curto + quadro para copiar no Comercial.
+- Entrada do Nautilus (`app/login.tsx`): faixa "É cliente? · Portal do cliente →" acima do login (sem nome de empresa: o portal mistura OceanPact e Nautilus).
+- `/cliente` e `/clientes` (`next.config.ts`, 307): com o cookie `nautilus_portal` vão a `/portal`; sem ele, a `/portal/entrar` (que não olha a sessão). Caminhos em `lib/portal-links.ts`.
+- Comercial › Clientes do portal (`app/commercial-portal-links.tsx`): faixa com o link curto, Copiar ("Copiado" por 2 s) e "Copiar o link direto do cadastro". A base é a APP_URL (leitura `commercial/portal-link`, a mesma dos convites); sem ela, o endereço da tela.
+- Ficou para decidir: 44 px também no tablet (o Comercial usa 44 px só abaixo de 768 px).
+
 ## Decidido pelo usuário (10/12/2026)
 - **Uma tabela de preços só, no Comercial.** O valor/hora da Manutenção (`equipment_types.hourly_cents`) é o Spot. O lucro cessante usa esse valor. Cadastros e Manutenção só consultam.
 - **Senha só depois da aprovação**, por link de convite (prova o e-mail). Quem está em análise não entra.

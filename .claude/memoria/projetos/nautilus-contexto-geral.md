@@ -162,6 +162,7 @@ Atualizado em 11/12/2026, depois da publicação do Comercial v2 Entrega 2 (pedi
   - Comercial: selo Conflito/Simultâneo e filtro "Em conflito", quadro de conflito, proposta por linha (tirar, incluir, tabela de hoje, outro período, total com desconto/acréscimo), revisão também depois do aceite partindo da proposta anterior (decisão do usuário).
   - Financeiro ignora as OS do portal (cobrança pelo Comercial).
   - Roteiro: `/mnt/project-files/comercial-v2/roteiro-entrega2.md`.
+- **Link do portal mais fácil** (11/12/2026): faixa "Portal do cliente" na entrada do Nautilus, endereço curto `/cliente` (cliente logado vai direto ao portal) e faixa com o link e Copiar em Comercial › Clientes do portal (base pela APP_URL).
 - **Próximas entregas propostas:** 3 · recursos (choques com a Manutenção, TAG, demonstração); 4 · Boletim de Medição.
 
 ### 5.6 Abastecimento · varredura de usabilidade — conserto urgente no teste, varredura na fila (resumo em `projetos/abastecimento-varredura.md`)

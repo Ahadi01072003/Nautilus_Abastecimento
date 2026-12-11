@@ -37,7 +37,7 @@ export default function CommercialClients({refreshKey,initialTab,onChanged}:{ref
  const [link,setLink]=useState<ManualLink|null>(null);
  const set=(k:string,v:unknown)=>setForm(f=>({...f,[k]:v}));
 
- const refreshList=useCallback(async()=>{try{const [rows,link]=await Promise.all([load<R[]>('commercial/clients'),load<{base:string|null}>('commercial/portal-link')]);setList(rows);setPortalBase(link.base);setError('');}catch(e){setError(errorText(e));}},[]);
+ const refreshList=useCallback(async()=>{try{const [rows,portal]=await Promise.all([load<R[]>('commercial/clients'),load<{base:string|null}>('commercial/portal-link').catch(()=>({base:null}))]);setList(rows);setPortalBase(portal.base);setError('');}catch(e){setError(errorText(e));}},[]);
  const refreshDetail=useCallback(async(id:string)=>{try{setDetail(await load<R>('commercial/client?orgId='+encodeURIComponent(id)));setDetailError('');}catch(e){setDetailError(errorText(e));}},[]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Dados recebidos de uma consulta assíncrona ao servidor.
  useEffect(()=>{void refreshList();},[refreshList,refreshKey]);

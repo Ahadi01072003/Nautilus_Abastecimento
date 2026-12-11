@@ -8,7 +8,8 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {portalLinks,type PortalLink} from '@/lib/portal-links';
 
-/** Só é montado no navegador, depois da lista de clientes carregar (o `window` da reserva existe). */
+/** Montado por Clientes do portal só depois da lista e da base chegarem juntas (o `window` da reserva existe). Sem a base
+ *  (APP_URL ausente ou a leitura falhou), usa o endereço da tela. */
 export default function PortalLinks({base}:{base:string|null}){
  const [copied,setCopied]=useState<PortalLink['id']|null>(null);
  useEffect(()=>{if(!copied)return;const t=setTimeout(()=>setCopied(null),2000);return ()=>clearTimeout(t);},[copied]);
