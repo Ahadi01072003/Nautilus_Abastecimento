@@ -5,7 +5,7 @@
 import Link from 'next/link';
 import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {saoPauloDate} from '@/lib/sp-date';
-import {MAX_UNITS,lineCents,periodHoursOf,suggestedHours} from '@/lib/booking-lines';
+import {MAX_UNITS,lineCents,periodHoursOf,sendHint,suggestedHours} from '@/lib/booking-lines';
 import {type DayFree,type Period,addDays,clampFrom,daysBetween,missingDates,osLabel,periodStatus} from '@/lib/agenda-time';
 import {Alert,Empty,ErrorState,Loading,PortalError,PortalShell,errorText,money,portalLoad,portalPost,usePortalLoad} from './portal-kit';
 import {AgendaGrid,useAgendaColumns} from './agenda-grid';
@@ -78,6 +78,7 @@ function NovoPedido(){
  const [selection,setSelection]=useState<Period|null>(null);
  const [lines,setLines]=useState<EqLine[]>([]);
  const lineKey=useRef(0);
+ const barRef=useBarHeight();
  const [onboard,setOnboard]=useState({name:'',phone:''});
  const [phoneSeen,setPhoneSeen]=useState(false);
  const [notes,setNotes]=useState('');
@@ -136,10 +137,10 @@ function NovoPedido(){
  const vesselReady=vesselChoice===NEW?vessel.name.trim().length>0:!!vesselChoice;
  const onboardMissing=!onboard.name.trim()||!onboard.phone.trim();
  const phoneBad=!!onboard.phone.trim()&&!phoneOk(onboard.phone);
- const missingParts=[!serviceId&&'o serviço',!vesselReady&&'a embarcação',!selection&&'o período',eqIncomplete&&'o tipo de cada equipamento',
-  onboardMissing&&'o responsável a bordo',docs.length>0&&!ack&&'o ciente da documentação'].filter(Boolean) as string[];
+ const chooseParts=[!serviceId&&'o serviço',!vesselReady&&'a embarcação',!selection&&'o período',eqIncomplete&&'o tipo de cada equipamento'].filter(Boolean) as string[];
+ const missingHint=sendHint({choose:chooseParts,onboard:onboardMissing,ack:docs.length>0&&!ack});
  const invalid=eqInvalid||phoneBad||!!highValue;
- const canSend=!missingParts.length&&!invalid&&status==='livre'&&!busy;
+ const canSend=!missingHint&&!invalid&&status==='livre'&&!busy;
 
  function chooseService(id:string){
   if(id!==serviceId){setServiceId(id);setAck(false);setDocsError('');}
@@ -183,6 +184,9 @@ function NovoPedido(){
   </div>
  </section>;
 
+ const hintNode=missingHint?<span className="p-small p-muted">{missingHint}</span>
+  :invalid?<span className="p-small np-bad">Corrija os campos marcados em vermelho.</span>
+  :status==='ocupado'?<span className="p-small np-bad">O período inclui horas fora do prazo.</span>:null;
  return <form className="np" onSubmit={submit}>
   <section className="p-card" aria-labelledby="np-servico">
    <div className="p-card-head"><h2 id="np-servico"><span className="np-n">1</span>Serviço</h2></div>
@@ -322,12 +326,28 @@ function NovoPedido(){
    {error&&<Alert kind="error">{error}</Alert>}
    <div className="p-actions">
     <button className="p-btn p-btn-main" disabled={!canSend}>{busy?'Enviando…':'Enviar pedido'}</button>
-    {missingParts.length>0&&<span className="p-small p-muted">Para enviar, escolha {joinPt(missingParts)}.</span>}
-    {!missingParts.length&&invalid&&<span className="p-small np-bad">Corrija os campos marcados em vermelho.</span>}
-    {!missingParts.length&&!invalid&&status==='ocupado'&&<span className="p-small np-bad">O período inclui horas fora do prazo.</span>}
+    {hintNode}
+   </div>
+  </div>
+
+  <div className="np-bar" ref={barRef}>
+   {hintNode&&<div className="np-bar-hint" role="status">{hintNode}</div>}
+   <div className="np-bar-row">
+    <div className="np-bar-total"><span>Valor estimado</span><b>{rows.length?money(total):'—'}</b></div>
+    <button className="p-btn p-btn-main" disabled={!canSend}>{busy?'Enviando…':'Enviar pedido'}</button>
    </div>
   </div>
  </form>;
 }
 
-const joinPt=(xs:string[])=>xs.length<2?xs.join(''):`${xs.slice(0,-1).join(', ')} e ${xs[xs.length-1]}`;
+/** Mede a barra fixa do celular e reserva o mesmo espaço no fim do formulário (--np-bar-h). */
+function useBarHeight(){
+ const ro=useRef<ResizeObserver|null>(null);
+ return (el:HTMLDivElement|null)=>{
+  ro.current?.disconnect();ro.current=null;
+  const form=el?.parentElement;
+  if(!el||!form)return;
+  const set=()=>form.style.setProperty('--np-bar-h',`${el.offsetHeight}px`);
+  set();ro.current=new ResizeObserver(set);ro.current.observe(el);
+ };
+}

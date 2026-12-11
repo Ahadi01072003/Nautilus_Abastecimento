@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lineCents,periodHoursOf,suggestedHours,normalizeDocuments,MAX_UNITS,MAX_DOCS} from '../lib/booking-lines';
+import {lineCents,periodHoursOf,suggestedHours,normalizeDocuments,MAX_UNITS,MAX_DOCS,sendHint} from '../lib/booking-lines';
 
 const J={start:'08:00',end:'20:00'};
 
@@ -41,4 +41,12 @@ test('normalizeDocuments: tira espaços, valida formato, quantidade e tamanho',(
  assert.throws(()=>normalizeDocuments([{name:'a'.repeat(121)}]),/longo demais/);
  assert.throws(()=>normalizeDocuments([{name:'a',description:'b'.repeat(301)}]),/longo demais/);
  assert.equal(normalizeDocuments([{name:'a'.repeat(120),description:'b'.repeat(300)}]).length,1);
+});
+
+test('sendHint usa o verbo certo e lista só o que falta',()=>{
+  assert.equal(sendHint({choose:[],onboard:false,ack:false}),'');
+  assert.equal(sendHint({choose:[],onboard:true,ack:false}),'Para enviar, informe o responsável a bordo.');
+  assert.equal(sendHint({choose:['o serviço'],onboard:false,ack:true}),'Para enviar, escolha o serviço e marque o ciente da documentação.');
+  assert.equal(sendHint({choose:['o serviço','a embarcação','o período'],onboard:true,ack:true}),
+    'Para enviar, escolha o serviço, a embarcação e o período, informe o responsável a bordo e marque o ciente da documentação.');
 });

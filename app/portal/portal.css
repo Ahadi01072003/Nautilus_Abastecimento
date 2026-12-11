@@ -127,6 +127,7 @@ body:has(.portal){background:#EEF2F6}
 .np-new{margin-top:18px;padding:20px;border-radius:10px;background:var(--p-paper);border:1px solid var(--p-line)}
 textarea.p-input{resize:vertical;min-height:0}
 .np-send{display:grid;gap:12px}
+.np-bar{display:none}
 .np-bad{color:var(--p-danger);font-weight:600}
 .np-done{display:grid;gap:12px;justify-items:start}
 .np-done h2{font-size:1.5rem}
@@ -334,4 +335,17 @@ select.p-input{appearance:auto;padding-right:8px}
  .ag-cell{height:44px}
  .ag-hour{line-height:44px}
  .p-btn-sm{min-height:44px}
+}
+
+/* Barra do valor estimado e do envio, só no celular */
+@media (max-width:759px){
+ .np{padding-bottom:var(--np-bar-h,76px)}
+ .np-send .p-actions{display:none}
+ .np-bar{display:grid;gap:6px;position:fixed;left:0;right:0;bottom:0;z-index:20;box-sizing:border-box;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));background:var(--p-surface);border-top:1px solid var(--p-line);box-shadow:0 -4px 14px rgba(10,30,50,.12)}
+ .np-bar-hint{font-size:.875rem;line-height:1.35;overflow-wrap:anywhere}
+ .np-bar-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+ .np-bar-total{display:grid;min-width:0}
+ .np-bar-total span{font-size:.8125rem;font-weight:600;color:var(--p-ink-2)}
+ .np-bar-total b{font-family:var(--p-display);font-stretch:112%;font-weight:800;font-size:1.375rem;line-height:1.15;overflow-wrap:anywhere}
+ .np-bar .p-btn{flex:none;min-height:48px;min-width:44px}
 }

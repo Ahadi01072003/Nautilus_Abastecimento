@@ -42,3 +42,10 @@ export function suggestedHours(startsAt:string,endsAt:string,j:Jornada):number{
  const inside=Math.floor(jornadaHours(Date.parse(startsAt),Date.parse(endsAt),j));
  return Math.max(1,inside>0?inside:periodHoursOf(startsAt,endsAt));
 }
+
+/** Dica do que falta para enviar o pedido livre, com o verbo certo por item. Vazia quando nada falta. */
+export function sendHint(m:{choose:readonly string[];onboard:boolean;ack:boolean}):string{
+  const parts=[...(m.choose.length?[`escolha ${joinList(m.choose)}`]:[]),...(m.onboard?['informe o responsável a bordo']:[]),...(m.ack?['marque o ciente da documentação']:[])];
+  return parts.length?`Para enviar, ${joinList(parts)}.`:'';
+}
+const joinList=(xs:readonly string[])=>xs.length<2?xs.join(''):`${xs.slice(0,-1).join(', ')} e ${xs[xs.length-1]}`;
