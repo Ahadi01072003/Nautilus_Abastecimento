@@ -61,6 +61,7 @@ export default function EquipmentUses({orderId,refreshKey,onChanged}:{orderId:st
  const refresh=useCallback(async()=>{try{setData(await load<R>('finance/order-uses?os='+encodeURIComponent(orderId)))}catch{setData(null)}},[orderId]);
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Dados recebidos do servidor.
  useEffect(()=>{void refresh()},[refresh,refreshKey]);
+ if(data?.portal)return <section className="n-panel eu-panel"><p className="muted-text">OS do portal: cobrança pelo Comercial.</p></section>;
  if(!data?.eligible)return null;
  const open=(m:UseMode)=>setMode(m);
  async function confirmUse(u:R){try{const r=await post('finance/uses/confirm',{id:u.id});toast.success(r.message||'Conferido.');await refresh()}catch(e){toast.error((e as Error).message)}}

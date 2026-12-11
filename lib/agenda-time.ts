@@ -65,7 +65,7 @@ export function periodCells(p:Period):Cell[]{
 }
 
 /** Situação de um período diante da disponibilidade conhecida:
- *  'livre' (toda hora verde), 'ocupado' (alguma hora vermelha) ou 'pendente' (algum dia ainda não carregado). */
+ *  'livre' (toda hora verde), 'ocupado' (alguma hora fora do prazo: passada, em andamento ou além do horizonte) ou 'pendente' (algum dia ainda não carregado). */
 export function periodStatus(p:Period,days:readonly DayFree[]):'livre'|'ocupado'|'pendente'{
  const byDate=new Map(days.map(d=>[d.date,d.free]));
  let pending=false;

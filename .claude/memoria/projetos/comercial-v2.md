@@ -3,8 +3,8 @@
 ## Status
 - **Desenho geral:** aprovado em 08/12/2026 (`docs/superpowers/specs/2026-12-08-portal-comercial-v2-design.md`). A Parte P (ajustes do Planejamento) já estava no teste (migração 0037).
 - **Entrega 1 (cadastro próprio, classes e preços):** no teste em 10/12/2026 (PR #52, migração `0044_comercial_cadastro_precos.sql`; 840 testes). Falta a produção.
+- **Entrega 2 (pedido livre):** no teste em 11/12/2026 (PR #56, migração `0045_comercial_pedido_livre.sql` + listas sugeridas de documentos; 917 testes). Falta a produção (produção ainda não tem portal).
 - **Próximas entregas (divisão proposta em 10/12, o usuário não corrigiu):**
-  2. pedido livre (equipamentos, documentos "ciente", valor por linha, conflitos, contraproposta);
   3. recursos (choques com a Manutenção, TAG e reserva, demonstração nos `SIM-`);
   4. Boletim de Medição.
 
@@ -16,6 +16,13 @@
   - `lib/portal-signup.ts`, `lib/portal-terms.ts`, `lib/cnpj.ts`, `lib/commercial-pricing.ts`, `lib/commercial-prices.ts`;
   - telas: `app/portal/cadastro`, `app/commercial-signups.tsx`, `app/commercial-clients.tsx`, `app/commercial-client-sheet.tsx`, `app/commercial-equipment.tsx`;
   - semente das telas: `scripts/ui/seed-comercial.ts`.
+
+## Entrega 2 · pedido livre (11/12/2026)
+- Desenho `docs/superpowers/specs/2026-12-11-comercial-v2-entrega2-design.md`; plano `docs/superpowers/plans/2026-12-11-comercial-v2-entrega2.md`; roteiro, registro SDD e capturas em `/mnt/project-files/comercial-v2/` (`roteiro-entrega2.md`, `entrega2/sdd/`, `entrega2/telas/`).
+- Código: linhas do pedido em `berth_booking_lines` (serviço também é linha); regras puras `lib/booking-lines.ts`, `lib/booking-submit.ts`, `lib/booking-proposal.ts`, `lib/booking-conflicts.ts`, `lib/commercial-ui.ts`; telas `app/portal/page.tsx`, `app/portal/pedidos/page.tsx`, `app/commercial-bookings.tsx`, `app/commercial-proposal.tsx`; listas sugeridas `scripts/sim/comercial-documentos.ts`.
+- Decidido pelo usuário: conflitos = selo na fila + filtro "Em conflito" + quadro no pedido, sem reagrupar a fila; na proposta o Comercial muda tudo nas linhas (quantidade, horas, valor, tirar e incluir equipamento); a revisão parte da PROPOSTA ANTERIOR (card de 11/12, depois da revisão final), com o pedido original como referência.
+- Decidido pelo Claude (avisado): horas sugeridas pela jornada 08h–20h; responsável a bordo obrigatório; revisar também a partir de "aceita"; conflito pelas horas do próprio pedido; até 10 unidades por tipo e uma linha por tipo; o pedido original (`requested_*`, linhas do cliente) nunca é sobrescrito, a proposta fica em `proposed_*`; recobráveis, alertas e registro de uso ignoram todas as OS do portal; na revisão o total acompanha as linhas mantendo o ajuste anterior até o Comercial digitar um total; "Calculado para esta proposta" = Σ quantidade × horas × valor/hora em uso.
+- Pendências menores (lista completa no registro SDD): telefone do responsável mais restrito que "máscara livre" (aceita dígitos, espaço, ( ) + . -); responsável trocado depois da confirmação não muda o planejamento (a tela avisa); interruptor global de 32×18 reprova no check de diálogo (falso positivo).
 
 ## Decidido pelo usuário (10/12/2026)
 - **Uma tabela de preços só, no Comercial.** O valor/hora da Manutenção (`equipment_types.hourly_cents`) é o Spot. O lucro cessante usa esse valor. Cadastros e Manutenção só consultam.
@@ -34,10 +41,10 @@
 - **Depois:**
   - o aviso de pedido abrir o próprio pedido (hoje abre a fila);
   - a guarda de auditoria conferir a empresa no "CNPJ vinculado";
-  - `docs/api/portal-v1.yaml` desatualizado;
-  - toques pequenos na agenda do "Novo pedido" do portal no celular e botões < 44 px em Cadastros (pedir tarefa própria).
+  - botões < 44 px em Cadastros (pedir tarefa própria). A agenda do "Novo pedido" e o YAML foram resolvidos na Entrega 2.
 - **Antes da produção:**
   - chave de idempotência do e-mail (`signup:<id>:aprovado|recusado`);
   - resposta de enumeração;
-  - aplicar a 0044 junto com o código e passar as 4 tabelas novas para o dono do app (RLS ligado, sem política).
+  - aplicar a 0044 e a 0045 ANTES do código e passar as tabelas novas para o dono do app (RLS ligado, sem política);
+  - `NOT_PORTAL` (Financeiro) cita `berth_bookings`, que só existe com o portal: publicar junto.
 - **Para depois (achados de 10/12):** documento vencido do equipamento no sinal de choque.

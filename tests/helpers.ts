@@ -93,8 +93,17 @@ export async function seedBooking(database:Database,opts:{startsAt:string;endsAt
   await database.run('INSERT INTO vessels(id,org_id,name,created_at,updated_at) VALUES(?,?,?,?,?)',vesselId,orgId,'Barco '+vesselId.slice(0,6),t,t);
  }
  const hours=(Date.parse(opts.endsAt)-Date.parse(opts.startsAt))/3600000,osNumber=++osCounter;
- await database.run('INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,status,berth_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,osNumber,orgId,userId,serviceId,vesselId,opts.startsAt,opts.endsAt,hours,10000,hours*10000,opts.status||'confirmada',opts.berthId??null,t);
+ await database.run('INSERT INTO berth_bookings(id,os_number,org_id,user_id,service_id,vessel_id,starts_at,ends_at,hours,hourly_cents,computed_cents,status,berth_id,created_at,requested_starts_at,requested_ends_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,osNumber,orgId,userId,serviceId,vesselId,opts.startsAt,opts.endsAt,hours,10000,hours*10000,opts.status||'confirmada',opts.berthId??null,t,opts.startsAt,opts.endsAt);
+ // Todo pedido tem a linha do serviço (quantidade 1, horas do período), como o envio grava.
+ await database.run("INSERT INTO berth_booking_lines(id,booking_id,position,kind,quantity,hours,hourly_cents,computed_cents,created_at) VALUES(?,?,0,'servico',1,?,10000,?,?)",crypto.randomUUID(),id,hours,hours*10000,t);
  return {id,osNumber,orgId,userId,serviceId,vesselId};
+}
+
+/** Linhas da proposta "como pedido": todas as linhas atuais do pedido, incluídas, com a quantidade, as horas e o valor calculado do pedido original
+ *  (o serviço, com as horas do período vigente). Para quem só quer enviar a proposta sem mexer em nada. */
+export async function asIsLines(database:Database|import('../lib/db').Executor,bookingId:string){
+ const ls=await database.all('SELECT id,kind,quantity,hours,computed_cents FROM berth_booking_lines WHERE booking_id=? ORDER BY position',bookingId);
+ return ls.map(l=>({id:l.id as string,included:true,quantity:l.quantity as number,hours:l.hours as number,cents:Number(l.computed_cents)}));
 }
 
 /** Abre uma transação que executa `fn` e fica aberta (segurando os bloqueios) até `release()`. */
@@ -114,3 +123,6 @@ export async function waitForLockWait(database:Database){
  }
  throw new Error('Nenhuma sessão esperando bloqueio.');
 }
+
+/** Responsável a bordo válido (obrigatório no envio do pedido). */
+export const ONBOARD={name:'Comandante Teste',phone:'(21) 99999-0000'};

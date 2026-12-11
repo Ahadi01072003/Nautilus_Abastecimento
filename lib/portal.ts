@@ -6,7 +6,10 @@ import {AppError,required} from './domain';
 import {defaultBar} from './registry';
 import {changePortalPassword,type PortalSession} from './portal-auth';
 import {listVessels} from './vessels';
-import {listServices} from './portal-services';
+import {listServices,documentsVersion} from './portal-services';
+import {servicePriceFor,equipmentPricesFor} from './commercial-prices';
+import {jornadaSetting} from './maintenance';
+import type {ServiceDocument} from './booking-lines';
 import {availability} from './berths';
 import {submitBooking,listMyBookings,answerProposal} from './bookings';
 import {saoPauloDate} from './sp-date';
@@ -67,16 +70,25 @@ const reads:Record<string,Get>={
   if(!org)throw new AppError(NOT_FOUND,404);
   return {user:{name:s.user.name,email:s.user.email},org:{name:org.name}};
  },
- // Serviços ativos, sem preço: o cliente só vê valor na proposta.
- services:async()=>(await listServices(db(),{activeOnly:true})).map(r=>({id:r.id,name:r.name,description:r.description})),
+ // Serviços ativos com o valor/hora do cliente (o especial ou o da classe, sem dizer qual), os documentos e a versão da lista.
+ // Nunca `documents_suggested` (dado interno do Comercial).
+ services:async({s})=>{
+  const rows=await listServices(db(),{activeOnly:true});
+  return Promise.all(rows.map(async r=>{
+   const documents=r.documents as ServiceDocument[];
+   return {id:r.id,name:r.name,description:r.description,price_cents:(await servicePriceFor(db(),s.user.org_id,r.id)).hourlyCents,documents,documents_version:documentsVersion(documents)};
+  }));
+ },
+ // Tipos ativos com preço (por nome) e o valor/hora do cliente, mais a jornada para sugerir as horas. Sem quantidade de unidades da frota.
+ 'equipment-types':async({s})=>({jornada:await jornadaSetting(db()),types:(await equipmentPricesFor(db(),s.user.org_id)).map(t=>({id:t.id,name:t.name,price_cents:t.hourlyCents}))}),
  vessels:async({s})=>(await listVessels(db(),s.user.org_id)).filter(v=>v.active===1)
   .map(v=>({id:v.id,name:v.name,imo:v.imo,flag:v.flag,notes:v.notes,version:v.version})),
- // Só livre/ocupado por hora: nunca cliente, serviço, berço ou pedido.
+ // Só a regra de tempo por hora (livre = futuro dentro do horizonte): nunca cliente, serviço, berço, pedido nem ocupação.
  async availability(_ctx,url){
   const from=url.searchParams.get('from')||saoPauloDate();
   if(!DAY_RE.test(from))throw new AppError('Data inválida.');
   const days=Number(url.searchParams.get('days')||14);
-  const r=await availability(db(),from,Number.isFinite(days)?days:14);
+  const r=availability(from,Number.isFinite(days)?days:14);
   return {from:r.from,days:r.days.map(d=>({date:d.date,free:d.free.map(x=>x===true)}))};
  },
  bookings:({s})=>listMyBookings(db(),s),
@@ -93,6 +105,7 @@ const actions:Record<string,Post>={
    vesselId:b.vesselId??undefined,
    vessel:vessel?{name:vessel.name,imo:vessel.imo,flag:vessel.flag,notes:vessel.notes}:undefined,
    startsAt:b.startsAt,endsAt:b.endsAt,notes:b.notes,
+   equipment:b.equipment,documentsAck:b.documentsAck,documentsVersion:b.documentsVersion,onboard:b.onboard,
   });
  },
  'bookings/answer':({s},b)=>{

@@ -108,3 +108,25 @@ export async function servicePriceFor(ex:Executor,orgId:string,serviceId:string)
  if(r.special!=null)return {hourlyCents:Number(r.special),clientClass:r.client_class,source:'especial'};
  return {hourlyCents:classPrice({spotCents:r.hourly_cents,recorrenteCents:r.recorrente_cents,fixoCents:r.fixo_cents},r.client_class),clientClass:r.client_class,source:'classe'};
 }
+
+type EquipmentPriceRow={id:string;name:string;hourly_cents:number;recorrente_cents:number;fixo_cents:number;client_class:ClientClass;special:number|null};
+/** Tipos ativos com os três preços e o valor/hora do cliente (especial ou da classe de hoje); `typeId` restringe a um tipo. */
+async function equipmentRows(ex:Executor,orgId:string,typeId:string|null):Promise<{id:string;name:string;hourlyCents:number;source:'classe'|'especial'}[]>{
+ const rows=await ex.all<EquipmentPriceRow>(
+  `SELECT t.id,t.name,t.hourly_cents,t.recorrente_cents,t.fixo_cents,c.client_class,p.hourly_cents special
+   FROM portal_clients c,equipment_types t LEFT JOIN portal_client_prices p ON p.org_id=? AND p.equipment_type_id=t.id
+   WHERE c.org_id=? AND t.active=1 AND t.hourly_cents IS NOT NULL AND t.recorrente_cents IS NOT NULL AND t.fixo_cents IS NOT NULL ${typeId==null?'':'AND t.id=?'}
+   ORDER BY lower(t.name),t.id`,orgId,orgId,...(typeId==null?[]:[typeId]));
+ return rows.map(r=>r.special!=null
+  ?{id:r.id,name:r.name,hourlyCents:Number(r.special),source:'especial' as const}
+  :{id:r.id,name:r.name,hourlyCents:classPrice({spotCents:r.hourly_cents,recorrenteCents:r.recorrente_cents,fixoCents:r.fixo_cents},r.client_class),source:'classe' as const});
+}
+
+/** Valor/hora de um tipo de equipamento para o cliente hoje (o especial, se houver; senão o da classe). Nulo: tipo inexistente, inativo ou sem os três preços. */
+export async function equipmentPriceFor(ex:Executor,orgId:string,typeId:string):Promise<{hourlyCents:number;source:'classe'|'especial'}|null>{
+ const r=(await equipmentRows(ex,orgId,typeId))[0];
+ return r?{hourlyCents:r.hourlyCents,source:r.source}:null;
+}
+
+/** Tipos que o cliente pode pedir (ativos e com preço), por nome, com o valor/hora dele. */
+export const equipmentPricesFor=(ex:Executor,orgId:string)=>equipmentRows(ex,orgId,null);
