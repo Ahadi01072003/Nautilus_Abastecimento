@@ -1,4 +1,5 @@
 import postgres from 'postgres';
+import {databaseUrl as urlFromEnv} from './db-url.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Colunas variam por consulta; entradas passam pelos validadores do domínio.
 export type Row=Record<string,any>;
@@ -11,8 +12,15 @@ export type Executor={
 };
 export type Database=Executor&{tx<T>(fn:(tx:Executor)=>Promise<T>):Promise<T>};
 
+type Env={DATABASE_URL?:string;DATABASE_USER?:string;DATABASE_PASSWORD?:string;NAUTILUS_AMBIENTE?:string;VERCEL_ENV?:string;VERCEL_GIT_COMMIT_REF?:string;
+ RESEND_API_KEY?:string;EMAIL_FROM?:string;EMAIL_ENABLED?:string;CRON_SECRET?:string;DEFAULT_PASSWORD?:string;APP_URL?:string};
 export function env(){
- return process.env as {DATABASE_URL?:string;RESEND_API_KEY?:string;EMAIL_FROM?:string;EMAIL_ENABLED?:string;CRON_SECRET?:string;DEFAULT_PASSWORD?:string;APP_URL?:string};
+ return process.env as Env;
+}
+
+/** Endereço de conexão do banco; a regra (usuário próprio e trava fora da produção) está em lib/db-url.mjs. */
+export function databaseUrl(e:Env=env()){
+ return urlFromEnv(e);
 }
 
 /** Converte `?` em `$1..$n`, ignorando literais entre aspas simples. */
@@ -72,9 +80,7 @@ export function connect(url:string,options:postgres.Options<Record<string,never>
 export function db():Database{
  if(override)return override;
  if(!instance){
-  const url=env().DATABASE_URL;
-  if(!url)throw new Error('DATABASE_URL não configurada.');
-  instance=connect(url);
+  instance=connect(databaseUrl());
  }
  return instance;
 }

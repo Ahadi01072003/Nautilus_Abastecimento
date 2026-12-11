@@ -95,11 +95,9 @@ TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres npm test   # cria 
 
 ## Publicação
 
-A conta da Vercel ainda **não está conectada ao GitHub**, então os deploys atuais usam um “inicializador”: a Vercel recebe só um `package.json` e um `vercel.json` cujo `installCommand` baixa este repositório (público) em um **commit fixo** e roda `npm ci` + `next build`. Para publicar uma nova versão nesse modo, gere um deploy com o novo SHA do commit.
+A Vercel está ligada ao GitHub: cada push no `main` publica a produção e cada outro ramo gera uma prévia própria. As prévias **não** podem usar o banco da produção: sem `DATABASE_USER`/`DATABASE_PASSWORD` próprios o site recusa conectar fora da produção (`lib/db-url.mjs`), e a senha da produção só deve existir nas variáveis do alvo *Production*. Essa trava no código evita uso por engano; quem fecha o acesso é a senha não estar nas prévias.
 
-Recomendado (deploy automático a cada push): na Vercel, *Project › Settings › Git › Connect Git Repository*, autorize o GitHub e escolha `Ahadi01072003/Nautilus_Abastecimento`; defina como branch de produção o branch que for usado (ex.: `main`). As variáveis de ambiente já estão no projeto.
-
-Mudanças de banco: aplique os arquivos novos de `db/migrations/` com `npm run db:migrate` usando a `DATABASE_URL` de produção (o usuário `nautilus_app` já usa o schema `nautilus`).
+Mudanças de banco: aplique os arquivos novos de `db/migrations/` com `npm run db:migrate` usando a `DATABASE_URL` de produção; se a senha da produção estiver em `DATABASE_PASSWORD`, passe também `DATABASE_USER` e `DATABASE_PASSWORD` (os scripts seguem a mesma regra do site). O usuário `nautilus_app` já usa o schema `nautilus`.
 
 ## Variáveis de ambiente
 
@@ -107,7 +105,8 @@ Veja `.env.example`. Em produção ficam na Vercel (as sensíveis como *Sensitiv
 
 | Variável | Uso |
 | --- | --- |
-| `DATABASE_URL` | Pooler do Supabase (porta 6543) com o usuário restrito `nautilus_app` |
+| `DATABASE_URL` | Pooler do Supabase (porta 6543): servidor, porta e banco; usuário `nautilus_app.<projeto>` |
+| `DATABASE_USER`, `DATABASE_PASSWORD` | Trocam o usuário e a senha da `DATABASE_URL`. `DATABASE_USER` leva só o nome do papel (o sufixo `.<projeto>` é mantido) ou o nome completo. Obrigatórios fora da produção (prévias e teste); na produção, servem para trocar a senha sem reescrever o endereço |
 | `DEFAULT_PASSWORD` | Senha padrão de primeiro acesso (obrigatória em produção) |
 | `APP_URL` | Endereço público usado nos links dos e-mails |
 | `CRON_SECRET` | Protege a rotina diária `/api/cron/notifications` |
