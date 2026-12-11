@@ -191,6 +191,15 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
   const c=chart.getBoundingClientRect(),r=bar.getBoundingClientRect(),half=both?95:75;
   setTipX(Math.min(c.width-half,Math.max(half,r.left+r.width/2-c.left)));
  },[hover,both,buckets,width]);
+ // Com mais períodos do que cabem, o gráfico abre mostrando os mais recentes (à direita).
+ const scrollRef=useRef<HTMLDivElement>(null);
+ useLayoutEffect(()=>{const el=scrollRef.current;if(el)el.scrollLeft=el.scrollWidth;},[view,both]);
+ const dense=width/Math.max(1,buckets.length)<34;
+ // Tabela no modo Ambos: data curta (a completa fica na dica e no rótulo da barra) para caber no celular.
+ const tableLabel=(b:Bucket)=>{
+  if(!both||view.level!=='day')return b.long;
+  return `${WEEKDAYS[toDate(b.key).getUTCDay()]}, ${pretty(b.key).slice(0,view.range.start.slice(0,4)===view.range.end.slice(0,4)?5:10)}`;
+ };
  const subtitle=both?stats.map(x=>`${x.fuel.name} (${x.unit})`).join(' e '):fuel?`${unit} de ${fuel.name}`:'Sem combustível ativo';
  const fuelNames=stats.map(x=>x.fuel.name).join(both?' ou ':'');
 
@@ -206,13 +215,13 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
    <div className="zc-field"><span>Agrupar por</span><div className="zc-segment">{(['year','month','day'] as Level[]).map(l=><button type="button" key={l} className={view.level===l?'active':''} aria-pressed={view.level===l} onClick={()=>chooseLevel(l)}>{LEVEL_NAMES[l]}</button>)}</div></div>
   </div>
   <div className="zc-crumbs"><nav aria-label="Nível do gráfico">{crumbs.map((c,i)=><span key={c.label}>{i>0&&<ChevronRight size={13}/>}{c.action&&i<crumbs.length-1?<button type="button" onClick={c.action}>{c.label}</button>:<b>{c.label}</b>}</span>)}</nav><small>Role o mouse sobre o gráfico para aproximar (ano › mês › dia) ou afastar. Clique numa barra para detalhar.</small></div>
-  {both?<div className="zc-summary">{stats.map(x=><span key={x.fuel.id}><i className="zc-swatch" style={{background:x.color}}/><b>{number(x.total)}</b> {x.unit} de {x.fuel.name}</span>)}<span><b>{count}</b> {count===1?'abastecimento':'abastecimentos'}</span>{stats.some(x=>x.peak)&&<span>Maior consumo: {stats.filter(x=>x.peak).map((x,k)=><span key={x.fuel.id} className="zc-peak">{k>0&&' · '}{x.fuel.name} em <b>{x.peak!.long}</b> ({qty(x.peak!.values[stats.indexOf(x)],x.unit)})</span>)}</span>}</div>
+  {both?<div className="zc-summary">{stats.map(x=><span key={x.fuel.id}><i className="zc-swatch" style={{background:x.color}}/><b>{number(x.total)}</b> {x.unit} de {x.fuel.name}</span>)}<span><b>{count}</b> {count===1?'abastecimento':'abastecimentos'}</span>{stats.some(x=>x.peak)&&<span>Maior consumo: {stats.filter(x=>x.peak).map((x,k)=><span key={x.fuel.id}>{k>0&&' · '}{x.fuel.name} em <b>{x.peak!.long}</b> ({qty(x.peak!.values[stats.indexOf(x)],x.unit)})</span>)}</span>}</div>
   :<div className="zc-summary"><span><b>{number(stats[0]?.total||0)}</b> {unit} no período</span><span><b>{count}</b> {count===1?'abastecimento':'abastecimentos'}</span>{stats[0]?.peak&&<span>Maior consumo: <b>{stats[0].peak.long}</b> ({qty(stats[0].peak.values[0])})</span>}</div>}
   {both&&<div className="zc-legend" aria-label="Legenda do gráfico">{stats.map((x,s)=><span key={x.fuel.id}><i className="zc-swatch" style={{background:x.color}}/>{x.fuel.name} ({x.unit}) <small>· escala da {s===0?'esquerda':'direita'}</small></span>)}</div>}
   <div className={`zc-chart ${both?'zc-both':''}`} ref={chartRef}>
    {both&&<div className="zc-units" aria-hidden="true">{stats.map(x=><span key={x.fuel.id} style={{color:x.color}}>{x.unit}</span>)}</div>}
    {stats[0]&&<div className="zc-y" aria-hidden="true" style={both?{color:stats[0].color}:undefined}>{ticks(stats[0]).map((t,k)=><span key={k}>{t}</span>)}</div>}
-   <div className="zc-scroll" onScroll={()=>setHover(null)}>
+   <div className={`zc-scroll ${dense?'zc-dense':''}`} ref={scrollRef} onScroll={()=>setHover(null)}>
     <div className={`zc-plot ${pulse?'zc-pulse-'+pulse:''}`} ref={plotRef} onMouseLeave={()=>setHover(null)} style={{gridTemplateColumns:`repeat(${buckets.length},minmax(0,1fr))`,minWidth:both&&count?buckets.length*PAIR_MIN:undefined}}>
      {buckets.map((b,i)=><button type="button" key={b.key} className={`zc-bar ${hover===i?'hover':''}`} onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)} onClick={()=>zoomIn(i)} aria-label={`${b.long}: ${both?stats.map((x,s)=>`${x.fuel.name} ${qty(b.values[s],x.unit)}`).join(', ')+',':qty(b.values[0]??0)} em ${plural(b.count)}${view.level!=='day'?'. Clique para detalhar.':''}`} style={{cursor:view.level==='day'?'default':'zoom-in'}}>
       {both?<span className="zc-pair">{stats.map((x,s)=><span key={x.fuel.id} style={{height:`${b.values[s]/x.top*100}%`,background:x.color}} className={b.values[s]>0?'has':''}/>)}</span>
@@ -226,6 +235,6 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
    {hovered&&tipX!==null&&<div className="zc-tip" style={{left:tipX}} role="status">{both?<>{stats.map((x,s)=><b key={x.fuel.id} className="zc-tip-line"><i className="zc-swatch" style={{background:x.color}}/>{qty(hovered.values[s],x.unit)} <em>{x.fuel.name}</em></b>)}</>:<b>{qty(hovered.values[0]??0)}</b>}<span>{hovered.long}</span><small>{plural(hovered.count)}</small></div>}
   </div>
   <div className="zc-footer"><button type="button" className="text-action" onClick={()=>setTable(t=>!t)} aria-expanded={table}><Table2 size={14}/> {table?'Ocultar tabela':'Ver em tabela'}</button></div>
-  {table&&<div className="table-scroll zc-table"><table><thead><tr><th>{LEVEL_NAMES[view.level]}</th>{both?stats.map(x=><th key={x.fuel.id} className="text-right">{x.fuel.name} ({x.unit})</th>):<th className="text-right">Quantidade ({unit})</th>}<th className="text-right">Abastecimentos</th></tr></thead><tbody>{buckets.filter(b=>b.count>0).map(b=><tr key={b.key}><td>{b.long}</td>{stats.map((x,s)=><td key={x.fuel.id} className="text-right numeric">{number(b.values[s])}</td>)}<td className="text-right numeric">{b.count}</td></tr>)}{!count&&<tr><td colSpan={2+stats.length}>Nenhum abastecimento no período.</td></tr>}</tbody>{both&&count>0&&<tfoot><tr><th>Total</th>{stats.map(x=><th key={x.fuel.id} className="text-right numeric">{number(x.total)}</th>)}<th className="text-right numeric">{count}</th></tr></tfoot>}</table></div>}
+  {table&&<div className="table-scroll zc-table"><table><thead><tr><th>{LEVEL_NAMES[view.level]}</th>{both?stats.map(x=><th key={x.fuel.id} className="text-right">{x.fuel.name} ({x.unit})</th>):<th className="text-right">Quantidade ({unit})</th>}<th className="text-right">{both?<><span className="zc-long">Abastecimentos</span><abbr className="zc-short" title="Abastecimentos">Abast.</abbr></>:'Abastecimentos'}</th></tr></thead><tbody>{buckets.filter(b=>b.count>0).map(b=><tr key={b.key}><td className={both?'zc-nowrap':undefined}>{tableLabel(b)}</td>{stats.map((x,s)=><td key={x.fuel.id} className="text-right numeric">{number(b.values[s])}</td>)}<td className="text-right numeric">{b.count}</td></tr>)}{!count&&<tr><td colSpan={2+stats.length}>Nenhum abastecimento no período.</td></tr>}</tbody>{both&&count>0&&<tfoot><tr><th>Total</th>{stats.map(x=><th key={x.fuel.id} className="text-right numeric">{number(x.total)}</th>)}<th className="text-right numeric">{count}</th></tr></tfoot>}</table></div>}
  </section>;
 }

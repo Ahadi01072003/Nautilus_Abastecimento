@@ -105,8 +105,6 @@
 .zc-legend small{color:#7d939f;font-size:.72rem}
 .zc-swatch{display:inline-block;width:11px;height:11px;border-radius:3px;flex-shrink:0;vertical-align:-1px;margin-right:6px}
 .zc-legend .zc-swatch{margin-right:0}
-.zc-summary>span{display:inline-flex;align-items:center;flex-wrap:wrap}
-.zc-peak{white-space:pre}
 .zc-bar:focus-visible{outline:2px solid #087f77;outline-offset:2px}
 .zc-bar small{position:absolute;bottom:-22px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:.66rem;color:#7d939f}
 .zc-tip{position:absolute;top:-6px;transform:translate(-50%,-100%);background:#03161f;color:#fff;border-radius:7px;padding:8px 11px;font-size:.74rem;display:flex;flex-direction:column;gap:2px;pointer-events:none;white-space:nowrap;box-shadow:0 6px 18px #071d2b33;z-index:5}
@@ -123,8 +121,10 @@
 .zc-table th{background:#f9fbfc;color:#8194a0;font-weight:500;padding:9px 14px;text-align:left}
 .zc-table td{padding:9px 14px;border-top:1px solid #dde3e1;color:#466577}
 .zc-table .text-right{text-align:right}
+.zc-scroll.zc-dense .zc-bar:first-child small{left:0;transform:none}
+.zc-table .zc-nowrap{white-space:nowrap}.zc-table .zc-short{display:none;text-decoration:none}
 .zc-table tfoot th{border-top:1px solid #c7d0ce;color:#0b1d25;font-weight:600}
-@media(max-width:767px){.zc-filters{padding:12px 16px}.zc-field{flex:1 1 140px}.zc-field select,.zc-field input{width:100%}.zc-chart{margin:16px 12px 14px 4px}.zc-chart.zc-both{margin-top:30px}.zc-legend{padding-left:16px;padding-right:16px}.zc-crumbs,.zc-summary{padding-left:16px;padding-right:16px}}
+@media(max-width:767px){.zc-filters{padding:12px 16px}.zc-field{flex:1 1 140px}.zc-field select,.zc-field input{width:100%}.zc-chart{margin:16px 12px 14px 4px}.zc-chart.zc-both{margin-top:30px}.zc-legend{padding-left:16px;padding-right:16px}.zc-crumbs,.zc-summary{padding-left:16px;padding-right:16px}.zc-table{margin:0 12px 16px}.zc-table th,.zc-table td{padding:9px 8px}.zc-table .zc-long{display:none}.zc-table .zc-short{display:inline}}
 .overview-middle:has(.zc){grid-template-columns:minmax(0,1fr)}
 .overview-middle:has(.zc) .supply-watch .request-summary{width:auto;margin:16px 21px 5px}
 /* Navegação por módulos expansíveis */
