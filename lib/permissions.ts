@@ -1,20 +1,17 @@
 import {AppError} from './domain';
 import {db} from './db';
+import {effectiveCaps,visibleScreens,PROFILE_MODULE as SCREEN_PROFILE_MODULE} from './screens';
+export {effectiveCaps};
 
 /** Perfil do usuário: define o módulo principal. O gestor tem todos os módulos. */
 export type Profile='fueler'|'planner'|'operator'|'maintainer'|'almoxarife'|'manager';
 /** Acessos adicionais (outros módulos), acumuláveis com o módulo principal do perfil. */
 export type Capability='abastecimento'|'planejamento'|'operacao'|'manutencao'|'cadastros'|'acompanhamento'|'financeiro'|'ferramentaria'|'avaliacoes';
 export const capabilities:Capability[]=['abastecimento','planejamento','operacao','manutencao','cadastros','acompanhamento','financeiro','ferramentaria','avaliacoes'];
-export type Member={id:string;profile:Profile;active?:number|boolean;name:string;capabilities?:string[];[key:string]:unknown};
+export type Member={id:string;profile:Profile;active?:number|boolean;name:string;capabilities?:string[];hidden_screens?:string[];[key:string]:unknown};
 export const profiles:Profile[]=['fueler','planner','operator','maintainer','almoxarife','manager'];
 /** Módulo principal concedido por cada perfil (não precisa ser marcado nos acessos adicionais). */
-export const PROFILE_MODULE:Record<Exclude<Profile,'manager'>,Capability>={fueler:'abastecimento',planner:'planejamento',operator:'operacao',maintainer:'manutencao',almoxarife:'ferramentaria'};
-/** Acessos efetivos: módulo principal do perfil + acessos adicionais gravados. */
-export function effectiveCaps(profile:string,stored:string[]|null|undefined):string[]{
- const main=PROFILE_MODULE[profile as keyof typeof PROFILE_MODULE];
- return [...new Set([...(main?[main]:[]),...(stored||[])])];
-}
+export const PROFILE_MODULE:Record<Exclude<Profile,'manager'>,Capability>=SCREEN_PROFILE_MODULE;
 export function isManager(a:Member){return a.profile==='manager';}
 export function has(a:Member,c:Capability){return isManager(a)||effectiveCaps(a.profile,a.capabilities).includes(c);}
 /** Abastecimento: solicitar é de quem tem o módulo; agendar é do planejador com o módulo; registrar é do abastecedor. */
@@ -34,39 +31,26 @@ export async function requireAny(a:Member,list:Capability[]){
  if(!isManager(current)&&!list.some(c=>current.capabilities.includes(c)))throw new AppError('Seu acesso não permite esta ação.',403,'FORBIDDEN');
  return current;
 }
-/** Cadastro atual (perfil, acessos e escopo), sem exigir um acesso específico. */
+/** Cadastro atual (perfil, acessos, escopo e telas retiradas), sem exigir um acesso específico. */
 export async function loadAccess(a:Member){
- const current=await db().first('SELECT profile,active,capabilities,org_scope FROM members WHERE id=?',a.id);
+ const current=await db().first('SELECT profile,active,capabilities,org_scope,hidden_screens FROM members WHERE id=?',a.id);
  if(!current?.active)throw new AppError('Seu acesso mudou. Atualize a tela.',403);
  // Capacidades efetivas: o módulo principal do perfil já vem incluído.
- return {...a,profile:current.profile,capabilities:effectiveCaps(current.profile,current.capabilities),org_scope:current.org_scope||[]} as Member&{capabilities:string[],org_scope:string[]};
+ return {...a,profile:current.profile,capabilities:effectiveCaps(current.profile,current.capabilities),org_scope:current.org_scope||[],hidden_screens:current.profile==='manager'?[]:current.hidden_screens||[]} as Member&{capabilities:string[],org_scope:string[],hidden_screens:string[]};
 }
-export const fuelModules=['visao','solicitacoes','abastecimentos','estoque','alertas'];
-export const registryModules=['cad-solicitantes','cad-locais','cad-equipamentos','cad-colaboradores','cad-checklists','cad-categorias'];
-export const planningModules=['plan-fluxos','plan-atividade','plan-os'];
-export const operationModules=['op-painel','op-os','op-registro'];
-export const maintenanceModules=['man-painel','man-criterios','man-corretivas','man-leituras'];
-export const toolsModules=['fer-painel','fer-inventario','fer-movimentar','fer-emprestimos','fer-cadastros'];
-export const quizModules=['ava-questionarios','ava-respostas'];
-export const financeModules=['fin-painel','fin-solicitacoes','fin-tarifas','fin-config'];
-/** Telas liberadas: o módulo principal do perfil e os módulos dos acessos adicionais (o gestor vê
- * todos). O servidor revalida cada consulta e comando. */
+/** A pessoa (com o cadastro já lido) vê a tela? O gestor vê todas. */
+export function hasScreen(a:Member,id:string){return isManager(a)||modules(a).includes(id);}
+/** Basta uma das telas. Relê o cadastro: telas retiradas valem na hora, sem derrubar a sessão. */
+export async function requireScreen(a:Member,ids:readonly string[]){
+ const current=await loadAccess(a);
+ if(!isManager(current)&&!ids.some(id=>modules(current).includes(id)))throw new AppError('Seu acesso não inclui esta tela.',403,'FORBIDDEN_SCREEN');
+ return current;
+}
+/** Telas liberadas: o padrão do perfil (módulo principal e módulos dos acessos adicionais) sem as telas
+ * retiradas da pessoa; o gestor vê todas. Painel central sempre; Exportação quando há conjunto a
+ * exportar. A regra fica em lib/screens.ts; o servidor revalida cada consulta e comando por tela. */
 export function modules(a:Member){
- // Painel central: tela inicial de todos (o conteúdo segue o acesso de cada pessoa).
- const list:string[]=['painel'];
- if(has(a,'abastecimento'))list.push(...(isManager(a)?fuelModules:canRecord(a)?['solicitacoes','abastecimentos']:['solicitacoes']));
- if(has(a,'planejamento'))list.push(...planningModules);
- // Operação: quem executa; "Acompanhamento" consulta o painel e os apontamentos.
- if(has(a,'operacao'))list.push(...operationModules);
- else if(has(a,'acompanhamento'))list.push('op-painel','op-os');
- if(has(a,'manutencao'))list.push(...maintenanceModules);
- if(has(a,'financeiro'))list.push(...financeModules);
- if(has(a,'ferramentaria'))list.push(...toolsModules);
- if(has(a,'avaliacoes'))list.push(...quizModules);
- if(has(a,'cadastros'))list.push(...registryModules);
- // Exportação: o gestor exporta tudo; quem consulta OS exporta os dados de Operação do seu escopo.
- if(isManager(a)||canSeeOrders(a)||has(a,'financeiro'))list.push('exportacao');
- return list;
+ return visibleScreens(a.profile,effectiveCaps(a.profile,a.capabilities),isManager(a)?[]:a.hidden_screens);
 }
 /** Pode consultar OS lançadas (respeitando o escopo de organizações). */
 export function canSeeOrders(a:Member){return has(a,'planejamento')||has(a,'acompanhamento')||has(a,'operacao');}
