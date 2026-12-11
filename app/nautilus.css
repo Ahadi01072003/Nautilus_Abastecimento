@@ -260,4 +260,3 @@ fieldset.n-field{border:0;padding:0;margin:0;min-width:0}fieldset.n-field>legend
 .g-ghead{height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #c7d0ce;background:#eaf0ee;font-size:.76rem;color:#23404a;position:relative;z-index:2}
 .g-ghead span{color:#557587}
 .g-body>.g-ghead{background:color-mix(in srgb,#eaf0ee 70%,transparent)}
-.meter-confirm{display:flex;gap:12px;align-items:flex-start;border:1px solid #eed9b5;background:#fff8ec;border-radius:7px;padding:13px 15px;cursor:pointer;min-height:44px}.meter-confirm input{width:20px;height:20px;margin-top:1px;flex-shrink:0;accent-color:#087f77}.meter-confirm b{display:block;font-size:.82rem;font-weight:600;color:#6d4d17}.meter-confirm small{display:block;font-size:.74rem;color:#8a6a35;margin-top:4px;line-height:1.6}
