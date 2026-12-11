@@ -198,7 +198,7 @@ const actions:Record<string,Post>={
  'commercial/berths/save':(b,m)=>saveBerth(db(),m,{id:optId(b.id),name:b.name,locationId:b.locationId,active:bool(b.active),position:b.position,version:b.version}),
  'commercial/blocks/add':(b,m)=>addBlock(db(),m,{berthId:idOf(b.berthId,'Berço'),startsAt:str(b.startsAt),endsAt:str(b.endsAt),reason:b.reason}),
  async 'commercial/blocks/remove'(b,m){await removeBlock(db(),m,idOf(b.id,'Bloqueio'));return {ok:true};},
- 'commercial/services/save':(b,m)=>saveService(db(),m,{id:optId(b.id),name:b.name,description:b.description,hourlyCents:b.hourlyCents,recorrenteCents:b.recorrenteCents,fixoCents:b.fixoCents,activityTypeId:b.activityTypeId,active:bool(b.active),version:b.version}),
+ 'commercial/services/save':(b,m)=>saveService(db(),m,{id:optId(b.id),name:b.name,description:b.description,hourlyCents:b.hourlyCents,recorrenteCents:b.recorrenteCents,fixoCents:b.fixoCents,activityTypeId:b.activityTypeId,active:bool(b.active),version:b.version,documents:b.documents}),
  'commercial/clients/class':(b,m)=>setClientClass(db(),m,{orgId:b.orgId,clientClass:b.clientClass,reason:b.reason}),
  'commercial/client-prices/save':(b,m)=>saveClientPrice(db(),m,{orgId:b.orgId,kind:b.kind as 'servico'|'equipamento',itemId:b.itemId,hourlyCents:b.hourlyCents}),
  'commercial/client-prices/remove':(b,m)=>removeClientPrice(db(),m,{id:b.id}),
