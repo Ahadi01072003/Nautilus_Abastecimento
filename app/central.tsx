@@ -65,7 +65,9 @@ export default function Central({refreshKey,onGo}:{refreshKey:number,onGo:(view:
    </div>
    <section className="ce-alerts" aria-label="Avisos">
     <header><h2>Avisos</h2><div className="ce-mods" role="group" aria-label="Módulo">{['',...modules].map(m=><button key={m||'all'} type="button" aria-pressed={mod===m} onClick={()=>setMod(m)}>{m?MOD[m][0]:'Todos'}</button>)}</div></header>
-    {alerts.length?<ul>{alerts.map(a=>{const [label,color,Icon]=SEV[a.severity];return <li key={a.id}><button type="button" style={{['--t' as string]:color}} onClick={()=>onGo(a.link.view,a.link.os)}><Icon size={17} aria-label={label}/><div><b>{a.title}</b><span>{a.detail}</span><small>{MOD[a.module][0]}{a.at?` · ${fmt(a.at)}`:''}</small></div><ArrowRight size={15} className="go"/></button></li>})}</ul>
+    {alerts.length?<ul>{alerts.map(a=>{const [label,color,Icon]=SEV[a.severity];const body=<><Icon size={17} aria-label={label}/><div><b>{a.title}</b><span>{a.detail}</span><small>{MOD[a.module][0]}{a.at?` · ${fmt(a.at)}`:''}</small></div></>;
+     // Aviso de uma tela que a pessoa não vê: informa, sem botão (não abre tela em branco).
+     return <li key={a.id}>{a.link?<button type="button" style={{['--t' as string]:color}} onClick={()=>onGo(a.link.view,a.link.os)}>{body}<ArrowRight size={15} className="go"/></button>:<div className="ce-info" style={{['--t' as string]:color}}>{body}</div>}</li>})}</ul>
      :<div className="ce-clear"><CheckCircle2 size={26}/><b>{(data.alerts as R[]).length?'Nenhum aviso com estes filtros':'Tudo em dia'}</b><span>{(data.alerts as R[]).length?'Ajuste a gravidade ou o módulo.':'Nenhum aviso pendente no seu acesso.'}</span></div>}
    </section>
   </div>

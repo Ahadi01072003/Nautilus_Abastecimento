@@ -219,8 +219,9 @@ test('planejamento e manutenção: rotas de tela retirada dão 403; rotas compar
  await rejects(route(tech,'GET','maint/records'),403);await rejects(route(tech,'POST','maint/corrective'),403);
  await route(tech,'GET','maint/record');await route(tech,'GET','condition');
  const c=await centralState(tech);
- assert.equal(c.sections.manutencao.openCorrectives,null);
- assert.ok(!c.alerts.some((x:Row)=>x.id.startsWith('corr:')),'sem aviso de corretiva');
+ // Sem a tela Corretivas, o número e o aviso continuam, sem link (o aviso não abre tela em branco).
+ assert.equal(c.sections.manutencao.openCorrectives,1);
+ const corr=c.alerts.find((x:Row)=>x.id.startsWith('corr:'));assert.ok(corr);assert.equal(corr.link,null);
  // Bloqueio do equipamento: vai para a Condição técnica (Cadastros › Equipamentos), não para Corretivas.
  assert.ok(c.alerts.filter((x:Row)=>x.id.startsWith('imp:')).every((x:Row)=>x.link.view==='cad-equipamentos'));
 });
@@ -237,24 +238,25 @@ test('painel central: blocos e links só para telas que a pessoa vê (nada abre 
  const launched=await planningMutate('planning/launch',{id,version:(await planDetail(planner,id)).plan.version,launchKey:key()},planner) as Row;
  await maintenanceMutate('maint/plan',{equipmentId:'eq1',name:'Mensal',method:'dias',interval:30,tolerance:2,anchorDate:dateOf(localDay(Date.now())-40),tasks:['Lubrificar']},tech);
 
- const linksOk=(c:Row)=>{for(const x of c.alerts as Row[])assert.ok((c.views as string[]).includes(x.link.view),`${x.id} → ${x.link.view} fora das telas`);};
+ const linksOk=(c:Row)=>{for(const x of c.alerts as Row[])if(x.link)assert.ok((c.views as string[]).includes(x.link.view),`${x.id} → ${x.link.view} fora das telas`);};
  // Planejador (sem Operação): antes o aviso da OS abria Apontamentos (em branco); agora vai à Lista de OS.
  let c=await centralState(planner);linksOk(c);
  const late=(c.alerts as Row[]).find(x=>x.id==='late:'+launched.workOrderId);
  assert.ok(late);assert.deepEqual(late.link,{view:'plan-os'});
  assert.ok(c.sections.operacao&&c.sections.planejamento);
- // Sem tela da Manutenção, o planejador não recebe o bloco nem os avisos de preventiva (antes abriam em branco).
- assert.equal(c.sections.manutencao,undefined);assert.ok(!(c.alerts as Row[]).some(x=>x.module==='manutencao'));
+ // Sem tela da Manutenção, o planejador segue vendo o bloco e o aviso de preventiva (como no main), sem link.
+ assert.ok(c.sections.manutencao);
+ const prev=(c.alerts as Row[]).find(x=>x.id.startsWith('prev:'));assert.ok(prev);assert.equal(prev.link,null);
  // Sem a Lista de OS: some o bloco da Operação e os avisos de OS.
  await save(planner,'planner',[],['plan-os']);
  c=await centralState(planner);linksOk(c);
  assert.equal(c.sections.operacao,undefined);assert.ok(!(c.alerts as Row[]).some(x=>x.module==='operacao'));
- // Mantenedor: com o Painel de preventivas vê o bloco e o aviso; sem ele, não.
+ // Mantenedor: com o Painel de preventivas o aviso leva a ele; sem ele, o aviso fica, sem link.
  c=await centralState(tech);linksOk(c);
  assert.ok(c.sections.manutencao);assert.ok((c.alerts as Row[]).some(x=>x.id.startsWith('prev:')&&x.link.view==='man-painel'));
  await save(tech,'maintainer',[],['man-painel']);
  c=await centralState(tech);linksOk(c);
- assert.equal(c.sections.manutencao,undefined);assert.ok(!(c.alerts as Row[]).some(x=>x.id.startsWith('prev:')));
+ assert.ok(c.sections.manutencao);assert.equal((c.alerts as Row[]).find(x=>x.id.startsWith('prev:'))?.link,null);
  // Acompanhamento (cliente): link da OS segue em Apontamentos; gestor vê tudo.
  const client=await addMember(db,'fueler');await save(client,'fueler',['acompanhamento']);
  c=await centralState(client);linksOk(c);
@@ -286,6 +288,15 @@ test('exportação: cada conjunto exige a tela de origem; sem conjunto, sem a te
  assert.ok(allowedSets(await loadAccess(manager)).includes('supplies'));
 });
 
+test('Financeiro sem Apontamentos corrige o uso pelo Painel de recobráveis (como antes)',async()=>{
+ // Painel de recobráveis › Corrigir usa POST finance/uses/correct; quem só tem o Financeiro não tem "Apontamentos".
+ const fin=await addMember(db,'fueler');await save(fin,'fueler',['financeiro']);
+ assert.ok(!modules(await loadAccess(fin)).includes('op-os'));
+ await route(fin,'POST','finance/uses/correct');await route(fin,'POST','finance/uses/confirm');
+ await save(fin,'fueler',['financeiro'],['fin-painel']);
+ await rejects(route(fin,'POST','finance/uses/correct'),403);
+});
+
 test('páginas fora do menu seguem a tela de onde são abertas',async()=>{
  const op=await addMember(db,'operator');await save(op,'operator',[]);
  await requirePage(op,'/relatorio');await requirePage(op,'/agenda');await requirePage(op,'/apresentacao');
@@ -295,6 +306,14 @@ test('páginas fora do menu seguem a tela de onde são abertas',async()=>{
  await save(op,'operator',[],['op-os','op-painel','op-registro']);
  await rejects(requirePage(op,'/apresentacao'),403);await rejects(requirePage(op,'/agenda/recursos'),403);
  await requirePage(manager,'/recobravel');
+});
+
+test('Cancelar OS em Apontamentos segue o perfil, mesmo sem a Lista de OS',async()=>{
+ // Apontamentos › Cancelar OS usa POST planning/cancel (só Planejador e Gestão, conferido em lib/cancel.ts).
+ const planner=await addMember(db,'planner');await save(planner,'planner',['acompanhamento'],['plan-os']);
+ await route(planner,'POST','planning/cancel');
+ await save(planner,'planner',['acompanhamento'],['plan-os','op-os']);
+ await rejects(route(planner,'POST','planning/cancel'),403);
 });
 
 // ───────────────────────── Cadastro do usuário ─────────────────────────
