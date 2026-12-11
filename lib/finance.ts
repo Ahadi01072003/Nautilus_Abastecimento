@@ -44,7 +44,7 @@ function dbError(e:unknown):never{
 
 /** OS que nasceu de pedido do portal (berth_bookings.os_number = work_orders.number): a cobrança é do Comercial, por linha do
  *  pedido; o motor de diárias e o previsto a ignoram por inteiro, inclusive os usos dela na janela de outra OS do cliente. */
-const NOT_PORTAL='NOT EXISTS (SELECT 1 FROM berth_bookings k WHERE k.os_number=w.number)';
+export const NOT_PORTAL='NOT EXISTS (SELECT 1 FROM berth_bookings k WHERE k.os_number=w.number)';
 const ratesOf=(ex:Executor,equipmentId?:string,orgId?:string)=>ex.all(`SELECT * FROM recovery_rates${equipmentId?' WHERE equipment_id=? AND org_id=?':''} ORDER BY valid_from`,...(equipmentId?[equipmentId,orgId]:[]));
 /** Usos do equipamento para o cliente perto do período (a janela máxima é de 168 h). */
 const usesNear=(ex:Executor,equipmentId:string,orgId:string,from:number,to:number)=>ex.all(`SELECT u.*,w.number FROM equipment_uses u JOIN work_orders w ON w.id=u.work_order_id
@@ -76,7 +76,7 @@ export async function orderUses(member:Member,workOrderId:string){
  if(!wo||!inScope(a,wo.org_id))throw new AppError('OS não encontrada ou fora do seu acesso.',404);
  const can={register:isFinance(a)||(a.capabilities.includes('operacao')&&OPEN.includes(wo.status)),correct:isFinance(a)};
  // OS do portal: sem diária nem previsto aqui; a tela só avisa que a cobrança é do Comercial.
- if(await db().first(`SELECT 1 FROM work_orders w WHERE w.id=? AND NOT ${NOT_PORTAL}`,wo.id))return {eligible:false,portal:true,equipment:[],uses:[],dailies:[],can};
+ if(await db().first(`SELECT 1 FROM work_orders w WHERE w.id=? AND NOT ${NOT_PORTAL}`,wo.id))return {eligible:false,portal:true,equipment:[],uses:[],dailies:[],can:{...can,register:false}};
  const [rates,reserved,uses]=await Promise.all([
   ratesOf(db()),
   db().all('SELECT DISTINCT e.id,e.tag FROM reservations r JOIN equipment e ON e.id=r.equipment_id WHERE r.plan_id=? ORDER BY e.tag',wo.current_plan_id),
@@ -298,6 +298,8 @@ export async function financeMutate(path:string,b:Row,member:Member){
   const wo=await db().first('SELECT * FROM work_orders WHERE id=?',required(b.workOrderId,'OS',100));
   if(!wo)throw new AppError('OS não encontrada.',404);
   canRegister(a,wo);
+  // OS do portal: a cobrança é do Comercial; nada de uso recobrável nela (a trava de sobreposição segue valendo para as demais).
+  if(await db().first(`SELECT 1 FROM work_orders w WHERE w.id=? AND NOT ${NOT_PORTAL}`,wo.id))throw new AppError('OS do portal: cobrança pelo Comercial.',409);
   const equipmentId=required(b.equipmentId,'Equipamento',100);
   if(!await db().first('SELECT 1 FROM reservations WHERE plan_id=? AND equipment_id=?',wo.current_plan_id,equipmentId))throw new AppError('Escolha um equipamento reservado nesta OS.');
   const start=moment(b.startedAt,'Início do uso');

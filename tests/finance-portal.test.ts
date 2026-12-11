@@ -8,6 +8,7 @@ import {registryMutate} from '../lib/registry';
 import {flowsMutate} from '../lib/flows';
 import {planningMutate,planDetail} from '../lib/planning';
 import {exportPreview} from '../lib/exports';
+import {centralState} from '../lib/central';
 import {financeMutate,orderUses,financePanel,dailyRows,forecastRows} from '../lib/finance';
 import type {Member} from '../lib/permissions';
 import type {Database,Row} from '../lib/db';
@@ -51,11 +52,14 @@ async function launch(start:number,end:number,eq:string,portal=false){
  if(portal){const b=await seedBooking(db,{startsAt:'2030-03-01T10:00:00Z',endsAt:'2030-03-01T12:00:00Z'});await db.run('UPDATE berth_bookings SET os_number=? WHERE id=?',number,b.id);}
  return {wo,number};
 }
+/** Uso gravado direto no banco: simula dado legado numa OS do portal (o servidor agora recusa o registro). */
+const legado=(wo:string,eq:string,from:number,to:number|null)=>db.run("INSERT INTO equipment_uses(id,work_order_id,equipment_id,org_id,started_at,ended_at,end_source,started_by,started_by_name,review,operation_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+ crypto.randomUUID(),wo,eq,org,at(from),to==null?null:at(to),to==null?null:'registrado',fin.id,'Teste',to==null?'normal':'a_conferir',key(),at(0));
 const usar=(wo:string,eq:string,from:number,to:number)=>fm('uses/start',{operationKey:key(),workOrderId:wo,equipmentId:eq,startedAt:at(from),endedAt:at(to),confirm:true});
 
 test('OS do portal com uso de equipamento e tarifa: sem diária no painel, nas diárias e no previsto',async()=>{
  const p=await launch(-31,-27,'eq2',true);
- await usar(p.wo,'eq2',-30,-28);
+ await legado(p.wo,'eq2',-30,-28);
  const {row,det}=await panel('eq2');
  assert.ok(row,'o par equipamento e cliente continua no painel');
  assert.equal(row!.dailies,0);assert.equal(row!.confirmedCents+row!.pendingCents,0);
@@ -68,7 +72,7 @@ test('OS do portal com uso de equipamento e tarifa: sem diária no painel, nas d
 
 test('OS comum do mesmo cliente e equipamento continua com diária e não junta com o uso da OS do portal',async()=>{
  const p=await launch(-31,-28,'eq1',true),n=await launch(-27,-23,'eq1');
- await usar(p.wo,'eq1',-30,-29);await usar(n.wo,'eq1',-26,-25);
+ await legado(p.wo,'eq1',-30,-29);await usar(n.wo,'eq1',-26,-25);
  const view=await orderUses(fin,n.wo);
  assert.equal(view.dailies.length,1,'a diária da OS comum não foi atendida pela OS do portal');
  assert.equal(view.dailies[0].openerNumber,n.number);assert.equal(view.dailies[0].valueCents,500*8*100);
@@ -90,4 +94,30 @@ test('orderUses da OS do portal traz portal:true',async()=>{
  assert.equal(v.portal,true);assert.equal(v.eligible,false);assert.deepEqual(v.dailies,[]);
  const comum=await launch(-20,-18,'eq2');
  assert.equal((await orderUses(fin,comum.wo)).portal,false);
+});
+
+test('registrar uso numa OS do portal: 409 com o texto exato e nada gravado',async()=>{
+ const p=await launch(-31,-29,'eq2',true);
+ await assert.rejects(()=>usar(p.wo,'eq2',-30,-29.5),(e:Row)=>e.status===409&&e.message==='OS do portal: cobrança pelo Comercial.');
+ assert.equal(Number((await db.first('SELECT count(*)::int n FROM equipment_uses WHERE work_order_id=?',p.wo))!.n),0);
+ assert.equal((await orderUses(fin,p.wo)).can.register,false);
+});
+
+test('painel central: uso de OS do portal não gera aviso de uso aberto nem a conferir; o de OS comum gera',async()=>{
+ const p=await launch(-300,-290,'eq2',true),n=await launch(-280,-270,'eq1');
+ const alerts=async()=>(await centralState(manager)).alerts as Row[];
+ const count=async()=>{const a=(await alerts()).find(x=>x.id==='uses:review');return a?Number(String(a.title).match(/^(\d+)/)![1]):0;};
+ const base=await count();
+ await legado(p.wo,'eq2',-10,null);   // aberto há dias, em OS do portal
+ await legado(p.wo,'eq2',-299,-298.5);  // a conferir, em OS do portal
+ const before=await alerts();
+ const popen=await db.first('SELECT id FROM equipment_uses WHERE work_order_id=? AND ended_at IS NULL',p.wo);
+ assert.ok(popen&&!before.some(x=>x.id==='use:'+popen.id),'sem aviso de uso aberto da OS do portal');
+ assert.equal(await count(),base,'sem usos a conferir da OS do portal');
+ await legado(n.wo,'eq1',-10,null);
+ await legado(n.wo,'eq1',-279,-278.5);
+ const open=await db.first('SELECT id FROM equipment_uses WHERE work_order_id=? AND ended_at IS NULL',n.wo);
+ const after=await alerts();
+ assert.ok(after.some(x=>x.id==='use:'+open!.id),'uso aberto de OS comum continua avisando');
+ assert.equal(await count(),base+1,'uso a conferir de OS comum continua contando');
 });
