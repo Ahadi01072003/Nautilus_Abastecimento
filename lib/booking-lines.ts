@@ -8,6 +8,12 @@ export const MAX_DOCS=20;
 const MAX_CENTS=100_000_000_000;
 const HOUR=3600000;
 
+/** 409 do envio quando a lista de documentos do serviço mudou depois de o cliente marcar o ciente (a mesma frase que a tela confere). */
+export const DOCS_CHANGED='A documentação deste serviço mudou. Confira e marque de novo.';
+/** Para onde vai a falha do envio do pedido: 'docs' (só o 409 da documentação: desmarca o ciente e recarrega o serviço) ou 'error' (qualquer outra,
+ * inclusive o 409 de embarcação repetida: a mensagem aparece junto do botão de enviar). */
+export const submitFailure=(status:number|null|undefined,message:string):'docs'|'error'=>status===409&&message===DOCS_CHANGED?'docs':'error';
+
 export type ServiceDocument={name:string;description:string};
 
 /** Lista de documentos vinda de fora (corpo de requisição): array de {name,description}, espaços das pontas tirados. */

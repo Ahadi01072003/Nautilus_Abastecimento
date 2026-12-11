@@ -31,6 +31,7 @@
 .cm-os{font:700 .86rem/1.3 var(--f-mono);letter-spacing:.02em}
 .cm-qorg{font-weight:600;font-size:.9rem;color:var(--ink)}
 .cm-qmeta{font-size:.8rem;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cm-qprop{font-size:.78rem;color:var(--ink-2)}
 .cm-qfoot{display:flex;justify-content:space-between;gap:10px;font-size:.78rem;color:var(--ink-2)}
 .cm-qfoot b{font-family:var(--f-mono);color:var(--ink);white-space:nowrap}
 .cm-placeholder{display:grid;place-items:center;gap:10px;text-align:center;min-height:260px;padding:30px;border:1px dashed var(--line);border-radius:6px;color:var(--ink-2);font-size:.88rem}

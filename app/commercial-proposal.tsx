@@ -1,5 +1,6 @@
 'use client';
-// Comercial › Pedidos: formulário da proposta (enviar ou revisar) por linha. Parte sempre do pedido original do cliente (lib/commercial-ui `proposalDraft`):
+// Comercial › Pedidos: formulário da proposta (enviar ou revisar) por linha. A primeira proposta parte do pedido original do cliente; a revisão parte da
+// proposta anterior (lib/commercial-ui `revisionStart` e `proposalDraft`), e mudar o período volta a sugerir a partir do pedido do cliente:
 // período com data e hora cheia, quantidade, horas e valor de cada linha, tirar linha, incluir equipamento, tabela de hoje, total editável.
 // O servidor recebe TODAS as linhas atuais do pedido (as do cliente e as que o Comercial incluiu antes) e as novas em `added`.
 import {useEffect,useRef,useState,type FormEvent} from 'react';
@@ -9,7 +10,7 @@ import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Choice,Field,fromLocalInput,localIssue,toLocalInput,type R} from './kit';
 import {money,reaisToCents,centsToReais} from './commercial-kit';
-import {draftTotal,proposalDraft,todayPrices,previousProposal,keepAdjustment,keepEdits,type DraftLine,type BookingDetail} from '@/lib/commercial-ui';
+import {proposalCompare,proposalDraft,revisionStart,todayPrices,previousProposal,keepEdits,type DraftLine,type BookingDetail} from '@/lib/commercial-ui';
 import {periodHoursOf,MAX_UNITS} from '@/lib/booking-lines';
 
 const MAX_CENTS=100_000_000_000;
@@ -40,14 +41,19 @@ function readPeriod(start:string,end:string):{period:{startsAt:string;endsAt:str
 }
 
 export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;saving:boolean;serverError:string;onSend:(body:R)=>void;onDirty:(dirty:boolean)=>void}){
- const [init]=useState(()=>({start:toLocalInput(b.starts_at),end:toLocalInput(b.ends_at),text:(b.proposal_text||'') as string,note:(b.internal_note||'') as string,
-  rows:proposalDraft(b as BookingDetail,{startsAt:b.starts_at,endsAt:b.ends_at}).map(l=>rowOf(l,l.id!))}));
+ // Revisão: abre com a proposta anterior (linhas, período proposto ainda pendente e total proposto); primeira proposta: com o pedido do cliente.
+ const [init]=useState(()=>{
+  const r=revisionStart(b as BookingDetail&{proposed_starts_at:string|null;proposed_ends_at:string|null});
+  return {start:toLocalInput(r.period.startsAt),end:toLocalInput(r.period.endsAt),text:(b.proposal_text||'') as string,note:(b.internal_note||'') as string,fromProposal:r.fromProposal,
+   totalText:r.totalCents==null?null:centsToReais(r.totalCents),
+   rows:proposalDraft(b as BookingDetail,r.period,r.fromProposal?'proposta':'pedido').map(l=>rowOf(l,l.id!))};
+ });
  const [start,setStart]=useState(init.start),[end,setEnd]=useState(init.end);
  const seq=useRef(0);
  const [rows,setRows]=useState<Row[]>(init.rows);
- const [totalText,setTotalText]=useState<string|null>(null);
+ const [totalText,setTotalText]=useState<string|null>(init.totalText);
  const [text,setText]=useState<string>(init.text),[note,setNote]=useState<string>(init.note);
- const [base]=useState(()=>snapshot(init.start,init.end,init.rows,null,init.text,init.note));
+ const [base]=useState(()=>snapshot(init.start,init.end,init.rows,init.totalText,init.text,init.note));
  const dirty=snapshot(start,end,rows,totalText,text,note)!==base;
  // O pai precisa saber se há algo digitado: abrir outro pedido pede confirmação.
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false);},[dirty,onDirty]);
@@ -57,9 +63,11 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
  const ph=period?periodHoursOf(period.startsAt,period.endsAt):b.hours as number;
  const options:{id:string;name:string;hourly_cents:number}[]=b.equipment_options||[];
 
- const sum=draftTotal(rows.map(r=>({...r.line,cents:reaisToCents(r.v)??0})));
+ // Linhas como estão digitadas: a soma dos valores e o calculado (quantidade × horas × valor/hora em uso).
+ const typed=rows.map(r=>({...r.line,quantity:r.line.kind==='servico'?1:whole(r.q)??0,hours:r.line.kind==='servico'?ph:whole(r.h)??0,cents:reaisToCents(r.v)??0}));
+ const sum=proposalCompare(typed,null).sum;
  const total=totalText==null?sum:reaisToCents(totalText);
- const adjust=total==null?null:total-sum;
+ const cmp=proposalCompare(typed,total);
 
  /** Outro período: refaz a sugestão de cada linha do pedido (partindo do pedido do cliente) e ajusta as horas das linhas novas. */
  function changePeriod(s:string,e:string){
@@ -67,7 +75,8 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
   const p=readPeriod(s,e).period;
   if(!p)return;
   const hours=periodHoursOf(p.startsAt,p.endsAt);
-  const kept=(r:Row,fresh:DraftLine)=>rowOf({...keepEdits(fresh,{quantity:whole(r.q),hours:r.hw,cents:reaisToCents(r.v),hoursTouched:r.ht,valueTouched:r.vt},hours),included:r.line.included},r.key,r);
+  // O valor/hora em uso (o de hoje, se o Comercial usou a tabela de hoje) continua valendo nos recálculos.
+  const kept=(r:Row,fresh:DraftLine)=>rowOf({...keepEdits({...fresh,hourlyCents:r.line.hourlyCents},{quantity:whole(r.q),hours:r.hw,cents:reaisToCents(r.v),hoursTouched:r.ht,valueTouched:r.vt},hours),included:r.line.included},r.key,r);
   setRows(old=>[...proposalDraft(b as BookingDetail,p).map(d=>{const r=old.find(x=>x.line.id===d.id);return r?kept(r,d):rowOf(d,d.id!);}),
    ...old.filter(r=>r.line.id==null).map(r=>kept(r,{...r.line,hours,cents:r.line.quantity*hours*r.line.hourlyCents}))]);
  }
@@ -90,8 +99,9 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
   setRows(rs=>[...rs,rowOf(line,`n${++seq.current}`)]);setPick('');
  }
  function useToday(){
-  const now=todayPrices(rows.map(r=>({...r.line,quantity:whole(r.q)??r.line.quantity,hours:whole(r.h)??r.line.hours})),b as BookingDetail);
-  setRows(rs=>rs.map((r,i)=>({...r,v:centsToReais(now[i].cents),vt:true})));
+  // Sem preço de hoje a linha fica como está (valor digitado incluído); com preço, o valor é recalculado por ele e ele passa a ser o valor/hora em uso.
+  const now=todayPrices(typed,b as BookingDetail);
+  setRows(rs=>rs.map((r,i)=>now[i]===typed[i]?r:{...r,line:{...r.line,hourlyCents:now[i].hourlyCents},v:centsToReais(now[i].cents),vt:true}));
   const without=rows.filter(r=>r.line.included&&(r.line.id?b.lines.find((l:R)=>l.id===r.line.id)?.today_hourly_cents:r.line.todayCents)==null).length;
   setTodayNote(without?`${without} ${without===1?'linha ficou':'linhas ficaram'} como estava: sem preço de hoje.`:'');
  }
@@ -119,11 +129,14 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
   return o&&o.origin==='cliente'?(o.kind==='servico'?`pedido: ${o.hours} h`:`pedido: ${o.quantity} × ${o.hours} h`):'';
  };
  const todayOf=(l:DraftLine)=>l.id?b.lines.find((x:R)=>x.id===l.id)?.today_hourly_cents:l.todayCents;
+ /** Valor/hora gravado no pedido (o de uma linha nova é o de hoje). `l.hourlyCents` é o em uso: muda com "Usar a tabela de hoje". */
+ const recordedOf=(l:DraftLine):number=>l.id?b.lines.find((x:R)=>x.id===l.id)?.hourly_cents??l.hourlyCents:l.hourlyCents;
  const label=b.status==='em_validacao'?'Enviar proposta':'Enviar proposta revisada';
  const erroTotal=totalText!=null&&total==null;
 
  return <form className="cm-form cm-pform" onSubmit={submit} noValidate>
   {b.status==='aceita'&&<div className="notice warn" role="status"><AlertTriangle size={17}/><span>{WARN_ACCEPTED}</span></div>}
+  {init.fromProposal&&<div className="notice" role="note"><Info size={17}/><span>Revisão: o formulário abre com a proposta anterior (linhas, horas, valores, período e total). O que o cliente pediu continua em cada linha.</span></div>}
   <fieldset className="cm-pperiod"><legend>Período da proposta (São Paulo)</legend>
    <div className="form-grid">
     <Field label="Início *"><Input type="datetime-local" step={3600} required value={start} onChange={e=>changePeriod(e.target.value,end)}/></Field>
@@ -151,7 +164,7 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
      <label><span>Horas</span>{svc?<output>{ph}</output>:<Input inputMode="numeric" autoComplete="off" disabled={!l.included} value={r.h} aria-label={`Horas de ${l.name}`} aria-invalid={l.included&&(whole(r.h)==null||whole(r.h)!>ph||whole(r.h)===0)} onChange={e=>edit(r.key,'h',e.target.value)}/>}</label>
      <label><span>Valor (R$)</span><Input inputMode="decimal" autoComplete="off" disabled={!l.included} value={r.v} aria-label={`Valor de ${l.name}`} aria-invalid={l.included&&reaisToCents(r.v)==null} onChange={e=>patch(r.key,x=>({...x,v:e.target.value,vt:true}))}/></label>
     </div>
-    <small className="cm-pl-note">{[req,`gravado ${money(l.hourlyCents)}/h`,t==null?'Hoje: sem preço':t!==l.hourlyCents?`Hoje: ${money(t)}/h`:''].filter(Boolean).join(' · ')}</small>
+    <small className="cm-pl-note">{[req,`gravado ${money(recordedOf(l))}/h`,l.hourlyCents!==recordedOf(l)?`em uso: ${money(l.hourlyCents)}/h (hoje)`:t==null?'Hoje: sem preço':t!==recordedOf(l)?`Hoje: ${money(t)}/h`:''].filter(Boolean).join(' · ')}</small>
    </li>;})}</ul>
 
   <div className="cm-padd">
@@ -163,13 +176,17 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
   {pickError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{pickError}</div>}
 
   <div className="cm-totalbox">
-   {prev&&<div className="cm-prevprop"><span>Proposta anterior: <b>{money(prev.totalCents)}</b>{prev.adjustCents!==0&&<> (ajuste <b>{signed(prev.adjustCents)}</b>)</>}</span>
-    {prev.adjustCents!==0&&<Button type="button" variant="outline" size="sm" onClick={()=>setTotalText(centsToReais(keepAdjustment(sum,prev.adjustCents)))}>Manter o ajuste anterior</Button>}</div>}
-   <div className="cm-calc"><span className="cm-eyebrow">Calculado para esta proposta</span><strong>{money(sum)}</strong><small>Soma das linhas que ficam na proposta.</small></div>
+   {prev&&<div className="cm-prevprop"><span>Proposta anterior: <b>{money(prev.totalCents)}</b>{prev.adjustCents!==0&&<> (ajuste <b>{signed(prev.adjustCents)}</b>)</>} · o total abaixo começa nela.</span></div>}
+   <div className="cm-calc"><span className="cm-eyebrow">Calculado para esta proposta</span><strong>{money(cmp.calculated)}</strong>
+    <small>Quantidade × horas × valor/hora das linhas que ficam na proposta.</small>
+    {cmp.sumDiffers&&<small>Soma das linhas: <b>{money(cmp.sum)}</b></small>}</div>
    <Field label="Valor total proposto (R$) *" hint={erroTotal?'Informe o valor em reais, por exemplo 6.000,00.':undefined}>
     <Input inputMode="decimal" autoComplete="off" required value={totalText??centsToReais(sum)} aria-invalid={erroTotal} onChange={e=>setTotalText(e.target.value)}/>
    </Field>
-   {adjust!=null&&adjust!==0&&<div className="cm-adjust" role="status"><span>Ajuste sobre as linhas: <b>{signed(adjust)}</b> · {adjust<0?'desconto':'acréscimo'}. O cliente vê a linha de ajuste.</span><Button type="button" variant="outline" size="sm" onClick={()=>setTotalText(null)}>Usar a soma das linhas</Button></div>}
+   {(cmp.vsCalculated||(cmp.adjust!=null&&cmp.adjust!==0))&&<div className="cm-adjust" role="status"><span>
+    {cmp.vsCalculated&&<>{cmp.vsCalculated.kind==='desconto'?'Desconto':'Acréscimo'} de <b>{money(cmp.vsCalculated.cents)}</b> sobre o calculado{cmp.sumDiffers?'. ':'; '}</>}
+    {cmp.adjust!=null&&cmp.adjust!==0&&(cmp.sumDiffers||!cmp.vsCalculated?<>Ajuste sobre as linhas: <b>{signed(cmp.adjust)}</b>; o cliente vê a linha de ajuste.</>:<>o cliente vê a linha de ajuste.</>)}</span>
+    {cmp.adjust!=null&&cmp.adjust!==0&&<Button type="button" variant="outline" size="sm" onClick={()=>setTotalText(null)}>Usar a soma das linhas</Button>}</div>}
   </div>
   <div className="cm-taxnote"><Info size={15}/><span>O cliente vê o valor com o aviso: “{TAX}”</span></div>
   <div className="form-grid">

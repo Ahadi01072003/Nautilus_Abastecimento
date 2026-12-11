@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions,proposalDraft,todayPrices,draftTotal,conflictSummary,previousProposal,keepAdjustment,keepEdits,type LineEdit,type DraftLine,type BookingDetail} from '../lib/commercial-ui';
+import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions,proposalDraft,revisionStart,todayPrices,draftTotal,calculatedTotal,proposalCompare,conflictSummary,previousProposal,keepEdits,requestedPeriodNote,shortPeriod,type LineEdit,type DraftLine,type BookingDetail} from '../lib/commercial-ui';
 
 const nb=(s:string)=>s.replace(/\s/g,' ');
 
@@ -116,6 +116,8 @@ test('todayPrices: troca o valor pelo de hoje onde há preço; a linha sem preç
  assert.equal(by(t,'g').cents,2*6*60000);
  assert.equal(by(t,'p').cents,by(base,'p').cents);   // sem preço de hoje
  assert.equal(by(t,'e').cents,5*25000);
+ // O valor/hora em uso passa a ser o de hoje (os recálculos seguintes partem dele); sem preço de hoje, fica o gravado.
+ assert.equal(by(t,'g').hourlyCents,60000);assert.equal(by(t,'p').hourlyCents,30000);
  // Não muda a entrada e preserva o que o Comercial desmarcou.
  assert.equal(by(base,'s').cents,800000);
  const off=base.map(x=>x.id==='g'?{...x,included:false}:x);
@@ -146,6 +148,90 @@ test('conflictSummary: trecho, pedidos e berços livres no singular e no plural'
  assert.equal(conflictSummary({...w(2,0,2),startsMs:at(22),endsMs:at(26)},'conflito'),'15/12 22h–16/12 02h · 2 pedidos para 2 berços livres');
 });
 
+test('todayPrices: linha sem preço de hoje mantém o valor que está nela (digitado), não volta ao inicial',()=>{
+ const base=proposalDraft(detail(),span(8)).map(x=>x.id==='p'?{...x,cents:77700}:x);
+ assert.equal(by(todayPrices(base,detail()),'p').cents,77700);
+});
+
+test('calculatedTotal e proposalCompare: calculado = Σ quantidade × horas × valor/hora em uso; total abaixo é desconto, acima é acréscimo',()=>{
+ const l=proposalDraft(detail(),span(8));   // s 8×100000, g 2×6×50000, p 4×30000, e 1×5×20000
+ assert.equal(calculatedTotal(l),800000+600000+120000+100000);
+ // Linha tirada não conta; o valor/hora em uso é o da linha (depois de "tabela de hoje", o de hoje).
+ assert.equal(calculatedTotal(l.map(x=>x.id==='p'?{...x,included:false}:x)),1500000);
+ assert.equal(calculatedTotal(todayPrices(l,detail()).filter(x=>x.id==='g')),2*6*60000);
+ // Valores digitados diferentes do calculado: aparece a soma das linhas; o total sobre o calculado.
+ const typed=l;   // a Empilhadeira do Comercial vale 90000 (digitado) e não 100000: soma 1610000, calculado 1620000
+ const c=proposalCompare(typed,1500000);
+ assert.deepEqual(c,{calculated:1620000,sum:1610000,sumDiffers:true,total:1500000,vsCalculated:{kind:'desconto',cents:120000},adjust:-110000});
+ assert.deepEqual(proposalCompare(typed,1700000).vsCalculated,{kind:'acréscimo',cents:80000});
+ // Total igual ao calculado: sem desconto nem acréscimo; soma igual ao calculado: não repete a soma.
+ const same=proposalCompare(l.map(x=>x.id==='e'?{...x,cents:100000}:x),1620000);
+ assert.equal(same.vsCalculated,null);assert.equal(same.sumDiffers,false);assert.equal(same.adjust,0);
+ // Total em branco (campo inválido): sem comparação.
+ assert.equal(proposalCompare(l,null).vsCalculated,null);assert.equal(proposalCompare(l,null).adjust,null);
+});
+
+// Revisão: o pedido já teve proposta (proposal_version>0). Guindaste 3 h × 2 por R$ 2.500 (valor digitado), Plataforma do cliente fora,
+// Empilhadeira do Comercial dentro, e outro horário proposto e ainda não aceito (um dia depois, 8 h).
+const NEXT_DAY='2026-12-16T12:00:00.000Z',NEXT_END=new Date(Date.parse(NEXT_DAY)+8*3600000).toISOString();
+const revised=():BookingDetail&{proposed_starts_at:string|null;proposed_ends_at:string|null}=>({...detail(),proposal_version:1,proposed_cents:1500000,computed_cents:1520000,proposed_starts_at:NEXT_DAY,proposed_ends_at:NEXT_END});
+
+test('revisionStart: com proposta anterior parte dela (período proposto pendente, total proposto); sem proposta, do pedido',()=>{
+ const r=revisionStart(revised());
+ assert.deepEqual(r,{period:{startsAt:NEXT_DAY,endsAt:NEXT_END},fromProposal:true,totalCents:1500000});
+ // Proposta aceita: o período proposto já virou o atual (proposed_* nulo): abre com o atual.
+ assert.deepEqual(revisionStart({...revised(),proposed_starts_at:null,proposed_ends_at:null}).period,{startsAt:START,endsAt:END(8)});
+ // Primeira proposta: pedido original, sem total.
+ assert.deepEqual(revisionStart({...detail(),proposal_version:0}),{period:{startsAt:START,endsAt:END(8)},fromProposal:false,totalCents:null});
+ assert.deepEqual(revisionStart(detail()).fromProposal,false);
+});
+
+test('proposalDraft (revisão): cada linha como estava na proposta anterior; a do cliente tirada continua tirada; a incluída pelo Comercial com seus valores',()=>{
+ const rv=revised(),l=proposalDraft(rv,revisionStart(rv).period,'proposta');
+ assert.equal(by(l,'s').included,true);assert.equal(by(l,'s').hours,8);assert.equal(by(l,'s').cents,800000);
+ // Guindaste: 2 un × 3 h proposto (o pedido era 6 h) e o valor digitado de R$ 2.500, não 2×3×500.
+ assert.equal(by(l,'g').included,true);assert.deepEqual([by(l,'g').quantity,by(l,'g').hours,by(l,'g').cents],[2,3,250000]);
+ // Plataforma saiu da proposta: volta desmarcada, com o que o cliente pediu para o caso de voltar.
+ assert.equal(by(l,'p').included,false);assert.deepEqual([by(l,'p').quantity,by(l,'p').hours,by(l,'p').cents],[1,4,120000]);
+ // Empilhadeira incluída pelo Comercial: seus valores.
+ assert.equal(by(l,'e').included,true);assert.deepEqual([by(l,'e').hours,by(l,'e').cents,by(l,'e').origin],[5,90000,'comercial']);
+ assert.equal(draftTotal(l),800000+250000+90000);
+ assert.deepEqual(l.map(x=>x.id),['s','g','p','e']);
+ // O valor/hora gravado continua o da linha (base dos recálculos).
+ assert.equal(by(l,'g').hourlyCents,50000);
+});
+
+test('proposalDraft (revisão): valor proposto só vale se quantidade e horas ainda são as propostas; senão recalcula pelo valor/hora',()=>{
+ const rv=revised();
+ // Período proposto mais curto que as horas propostas do equipamento (5 h → 4 h): corta e recalcula.
+ const l=proposalDraft(rv,span(4),'proposta');
+ assert.equal(by(l,'e').hours,4);assert.equal(by(l,'e').cents,4*20000);
+ assert.equal(by(l,'s').hours,4);assert.equal(by(l,'s').cents,400000);
+ // Pedido sem proposta nunca parte da proposta, mesmo que peçam: usa o original.
+ const first=proposalDraft({...detail(),proposal_version:0},span(8),'proposta');
+ assert.equal(by(first,'p').included,true);assert.equal(by(first,'g').hours,6);
+});
+
+test('proposalDraft (revisão) ao mudar o período: a base volta a ser o pedido do cliente (sugestões); a tirada volta à base original',()=>{
+ const l=proposalDraft(revised(),span(12));   // sem o 3º argumento: do pedido original
+ assert.equal(by(l,'g').hours,6);assert.equal(by(l,'p').included,true);
+});
+
+test('shortPeriod: "15/12 13h–17h", vira o dia com 24h ou a data do fim',()=>{
+ const at=(h:number)=>new Date(Date.parse('2026-12-15T03:00:00Z')+h*3600000).toISOString();
+ assert.equal(shortPeriod({startsAt:at(13),endsAt:at(17)}),'15/12 13h–17h');
+ assert.equal(shortPeriod({startsAt:at(22),endsAt:at(24)}),'15/12 22h–24h');
+ assert.equal(shortPeriod({startsAt:at(22),endsAt:at(26)}),'15/12 22h–16/12 02h');
+});
+
+test('requestedPeriodNote: período pedido que difere do atual, em texto curto; igual ou ausente, nada',()=>{
+ const at=(h:number)=>new Date(Date.parse('2026-12-15T03:00:00Z')+h*3600000).toISOString();   // hora de São Paulo
+ const asked={startsAt:at(9),endsAt:at(17)},now={startsAt:at(13),endsAt:at(17)};
+ assert.equal(requestedPeriodNote(asked,now),'Horário pedido: de 15/12 09h–17h para 15/12 13h–17h.');
+ assert.equal(requestedPeriodNote(asked,asked),'');
+ assert.equal(requestedPeriodNote({startsAt:null,endsAt:null},now),'');
+});
+
 test('previousProposal: total e ajuste (total proposto − soma das linhas na proposta); sem proposta, nulo',()=>{
  const line=(id:string,inP:number,c:number|null)=>({id,kind:'equipamento' as const,origin:'cliente' as const,equipment_type_id:null,type_name:null,quantity:1,hours:4,hourly_cents:1000,computed_cents:4000,in_proposal:inP,today_hourly_cents:null,proposed_quantity:inP?1:null,proposed_hours:inP?4:null,proposed_cents:c});
  const d={proposal_version:1,proposed_cents:1000000,computed_cents:2000000,lines:[line('a',1,600000),line('b',1,360000),line('c',0,null)]};
@@ -156,7 +242,6 @@ test('previousProposal: total e ajuste (total proposto − soma das linhas na pr
  assert.deepEqual(previousProposal({...d,lines:[],proposed_cents:1700000}),{totalCents:1700000,adjustCents:-300000});
  assert.equal(previousProposal({...d,proposal_version:0}),null);
  assert.equal(previousProposal({...d,proposed_cents:null}),null);
- assert.equal(keepAdjustment(700000,-360000),340000);
 });
 
 test('keepEdits: período novo mantém quantidade e valor digitados; horas digitadas só são cortadas; o que não foi tocado segue a sugestão',()=>{

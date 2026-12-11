@@ -55,7 +55,7 @@ export default function CommercialServices({refreshKey}:{refreshKey:number}){
  const typeName=(id:string)=>{const t=allTypes.find(x=>x.id===id);return t?`${t.code} · ${t.name}${t.active===1?'':' (inativo)'}`:'Tipo inativo';};
 
  return <div className="cm-stack">
-  <Panel title="Serviços do portal" subtitle="O cliente escolhe o serviço sem ver o preço. O preço do pedido é horas × o valor por hora da classe do cliente (Spot, Recorrente ou Fixo), gravado no envio."
+  <Panel title="Serviços do portal" subtitle="O cliente escolhe o serviço no portal e vê o valor por hora da classe dele. O preço do pedido é horas × o valor por hora da classe do cliente (Spot, Recorrente ou Fixo), gravado no envio."
    action={<Button className="primary-action" onClick={()=>open()}><Plus size={16}/> Novo serviço</Button>}>
    {data.services.length?<div className="table-scroll cm-cards cm-cards-lg"><Table><TableHeader><TableRow><TableHead>Serviço</TableHead><TableHead className="text-right">Spot</TableHead><TableHead className="text-right">Recorrente</TableHead><TableHead className="text-right">Fixo</TableHead><TableHead>Documentos</TableHead><TableHead>Tipo de atividade da OS</TableHead><TableHead>Situação</TableHead><TableHead/></TableRow></TableHeader><TableBody>
     {data.services.map((s:R)=><TableRow key={s.id}>

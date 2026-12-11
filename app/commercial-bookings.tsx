@@ -16,7 +16,7 @@ import {periodLabel,osLabel} from '@/lib/agenda-time';
 import {CLASS_LABEL,isClientClass,type ClientClass} from '@/lib/commercial-pricing';
 import {classBadge} from './commercial-client-sheet';
 import ProposalForm from './commercial-proposal';
-import {conflictSummary} from '@/lib/commercial-ui';
+import {conflictSummary,requestedPeriodNote,shortPeriod} from '@/lib/commercial-ui';
 import type {Stretch} from '@/lib/booking-conflicts';
 
 const PENDING=['em_validacao','aceita'];
@@ -25,6 +25,8 @@ const matches=(b:R,f:string)=>f==='todos'||(f==='pendentes'?PENDING.includes(b.s
 /** Mensagem do servidor quando a versão enviada já não vale (lib/bookings CHANGED). */
 const SERVER_CHANGED=/mudou/i;
 const period=(b:R)=>periodLabel({startsAt:b.starts_at,endsAt:b.ends_at});
+/** Contraproposta de horário ainda pendente ("15/12 13h–17h"), o que o selo de conflito da fila usa; vazio se não há ou é igual ao atual. */
+const proposedPeriod=(b:R)=>b.status==='proposta_enviada'&&b.proposed_starts_at&&b.proposed_ends_at&&(b.proposed_starts_at!==b.starts_at||b.proposed_ends_at!==b.ends_at)?shortPeriod({startsAt:b.proposed_starts_at,endsAt:b.proposed_ends_at}):'';
 /** Classe do cliente no envio (a do preço gravado) e a de hoje; pedidos antigos sem classe contam como Spot. */
 const sentClass=(b:R):ClientClass=>isClientClass(b.client_class)?b.client_class:'spot';
 const nowClass=(b:R):ClientClass=>isClientClass(b.org_class)?b.org_class:sentClass(b);
@@ -91,6 +93,7 @@ export default function CommercialBookings({refreshKey,onChanged}:{refreshKey:nu
     <span className="cm-qtop"><b className="cm-os">{osLabel(b.os_number)}</b><span className="cm-qbadges"><ConflictBadge state={b.conflict_state}/><BookingBadge status={b.status}/></span></span>
     <span className="cm-qorg">{b.org_name} <span className="cm-qclass">{classBadge(sentClass(b))}{classChanged(b)&&<small className="cm-qnow">agora {CLASS_LABEL[nowClass(b)]}</small>}</span></span>
     <span className="cm-qmeta">{b.service_name} · {b.vessel_name}</span>
+    {proposedPeriod(b)&&<span className="cm-qprop">Proposto: {proposedPeriod(b)}</span>}
     <span className="cm-qfoot"><span>{period(b)} · {b.hours} h</span><b>{money(b.proposed_cents??b.computed_cents)}</b></span>
    </button></li>)}</ul>
    :<Empty icon={Inbox} title={filter==='pendentes'?'Nenhum pedido esperando ação':'Nenhum pedido nesta situação'} description={filter==='pendentes'?'Pedidos novos e propostas aceitas pelo cliente aparecem aqui.':undefined}/>}
@@ -153,6 +156,7 @@ function Onboard({b,onDone,onConflict}:{b:R,onDone:(msg:string)=>Promise<void>,o
  }
  return <section className="cm-onboard" aria-label="Responsável a bordo">
   <span className="cm-eyebrow">Responsável a bordo</span>
+  {b.status==='confirmada'&&<small className="cm-muted">A descrição do planejamento foi feita na confirmação. Avise a Operação da troca.</small>}
   {closed?<p>{b.onboard_name?`${b.onboard_name} · ${b.onboard_phone}`:'Não informado.'}</p>
   :<form onSubmit={e=>void submit(e)} noValidate>
    <div className="form-grid">
@@ -167,10 +171,13 @@ function Onboard({b,onDone,onConflict}:{b:R,onDone:(msg:string)=>Promise<void>,o
 
 function Detail({b,alert,epoch,onDirty,onBack,onOpen,onDone,onConflict}:{b:R,alert:string,epoch:number,onDirty:(d:boolean)=>void,onBack:()=>void,onOpen:(id:string)=>void,onDone:(msg:string)=>Promise<void>,onConflict:(sentVersion:number,serverMsg:string)=>Promise<void>}){
  const os=osLabel(b.os_number);
+ // Depois do aceite de outro horário: o que o cliente tinha pedido e o que ficou.
+ const askedNote=b.status!=='recusada_cliente'?requestedPeriodNote({startsAt:b.requested_starts_at,endsAt:b.requested_ends_at},{startsAt:b.starts_at,endsAt:b.ends_at}):'';
  const history=[
   {at:b.created_at,text:`Pedido enviado por ${b.user_name}`},
   b.proposed_at&&{at:b.proposed_at,text:`Proposta ${b.proposal_version>1?`revisada (versão ${b.proposal_version})`:'enviada'} por ${b.proposed_by_name||'—'}`},
   b.answered_at&&{at:b.answered_at,text:b.status==='recusada_cliente'?'Recusada pelo cliente':'Aceita pelo cliente'},
+  b.answered_at&&askedNote&&{at:b.answered_at,text:askedNote},
   b.confirmed_at&&{at:b.confirmed_at,text:`Confirmado por ${b.confirmed_by_name||'—'}${b.berth_name?` no ${b.berth_name}`:''}`},
   b.closed_at&&{at:b.closed_at,text:`${b.status==='recusada'?'Recusado':'Cancelado'} por ${b.closed_by_name||'—'}`},
  ].filter(Boolean) as {at:string,text:string}[];

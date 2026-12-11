@@ -201,6 +201,7 @@ select.p-input{appearance:auto;padding-right:8px}
 .mp-os{font-family:var(--p-display);font-stretch:112%;font-weight:700;font-size:1.0625rem}
 .mp-what{font-weight:600;overflow-wrap:anywhere}
 .mp-when{color:var(--p-ink-2);font-size:.9375rem}
+.mp-asked{color:var(--p-ink-2);font-size:.875rem}
 .mp-side{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .mp-detail{color:var(--p-ink-2);font-size:.9375rem;overflow-wrap:anywhere}
 .mp-tag-em_validacao,.mp-tag-aceita{background:var(--p-surface);color:var(--p-ink);border-color:var(--p-field)}

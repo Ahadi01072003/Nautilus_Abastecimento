@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lineCents,periodHoursOf,suggestedHours,normalizeDocuments,MAX_UNITS,MAX_DOCS,sendHint} from '../lib/booking-lines';
+import {lineCents,periodHoursOf,suggestedHours,normalizeDocuments,MAX_UNITS,MAX_DOCS,sendHint,DOCS_CHANGED,submitFailure} from '../lib/booking-lines';
 
 const J={start:'08:00',end:'20:00'};
 
@@ -49,4 +49,13 @@ test('sendHint usa o verbo certo e lista só o que falta',()=>{
   assert.equal(sendHint({choose:['o serviço'],onboard:false,ack:true}),'Para enviar, escolha o serviço e marque o ciente da documentação.');
   assert.equal(sendHint({choose:['o serviço','a embarcação','o período'],onboard:true,ack:true}),
     'Para enviar, escolha o serviço, a embarcação e o período, informe o responsável a bordo e marque o ciente da documentação.');
+});
+
+test('submitFailure: só o 409 da documentação pede o ciente de novo; outro 409 (embarcação repetida) e os demais erros vão para o erro do envio',()=>{
+  assert.equal(DOCS_CHANGED,'A documentação deste serviço mudou. Confira e marque de novo.');
+  assert.equal(submitFailure(409,DOCS_CHANGED),'docs');
+  assert.equal(submitFailure(409,'Já existe uma embarcação com este nome para este cliente.'),'error');
+  assert.equal(submitFailure(409,'Já existe uma embarcação com este IMO para este cliente.'),'error');
+  assert.equal(submitFailure(400,DOCS_CHANGED),'error');
+  assert.equal(submitFailure(null,'Sem conexão.'),'error');
 });

@@ -6,6 +6,7 @@
 import Link from 'next/link';
 import {useState} from 'react';
 import {osLabel,periodHours,periodLabel} from '@/lib/agenda-time';
+import {requestedPeriodNote} from '@/lib/commercial-ui';
 import {Alert,Empty,ErrorState,Loading,PortalError,PortalShell,errorText,money,portalPost,usePortalLoad} from '../portal-kit';
 
 type Status='em_validacao'|'proposta_enviada'|'aceita'|'confirmada'|'recusada'|'recusada_cliente'|'cancelada';
@@ -19,7 +20,7 @@ type Booking={
  service_name:string;vessel_name:string;proposal_version:number;proposed_cents:number|null;proposal_text:string;
  refuse_reason:string|null;client_reason:string|null;cancel_reason:string|null;
  onboard_name:string;onboard_phone:string;documents_ack:Doc[]|null;documents_ack_at:string|null;
- estimate_cents:number;proposed_starts_at:string|null;proposed_ends_at:string|null;lines:Line[];
+ estimate_cents:number;requested_starts_at:string|null;requested_ends_at:string|null;proposed_starts_at:string|null;proposed_ends_at:string|null;lines:Line[];
 };
 const TAX_NOTICE='Impostos conforme a legislação, destacados na nota fiscal.';
 /** Resposta recusada com 409: o Comercial revisou, cancelou ou a proposta já foi respondida (outra aba ou pessoa). */
@@ -54,6 +55,7 @@ function Pedidos(){
         <b className="mp-os">{osLabel(r.os_number)}</b>
         <span className="mp-what">{r.service_name} · {r.vessel_name}</span>
         <span className="mp-when">{periodLabel({startsAt:r.starts_at,endsAt:r.ends_at})} · {periodHours({startsAt:r.starts_at,endsAt:r.ends_at})} h</span>
+        {asked(r)&&<span className="mp-asked">{asked(r)}</span>}
        </div>
        <div className="mp-side">
         <span className={`p-tag mp-tag-${r.status}`}>{r.status_label}</span>
@@ -72,6 +74,9 @@ function Pedidos(){
   </section>
  </div>;
 }
+
+/** O cliente aceitou outro horário: o que ele tinha pedido, ao lado do atual (sem aviso se igual). */
+const asked=(r:Booking)=>requestedPeriodNote({startsAt:r.requested_starts_at,endsAt:r.requested_ends_at},{startsAt:r.starts_at,endsAt:r.ends_at});
 
 /** Uma linha sobre o que acontece agora, conforme a situação. */
 function Detail({r}:{r:Booking}){

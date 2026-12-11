@@ -78,39 +78,74 @@ export type BookingDetail={starts_at:string;ends_at:string;proposal_version?:num
 
 const lineValue=(quantity:number,hours:number,hourlyCents:number)=>quantity*hours*hourlyCents;
 
-/** Sugestão por linha para o período (spec §6.5), sempre a partir do pedido original do cliente: serviço = horas do período; equipamento = o menor
- * entre as horas que o cliente pediu e as do período; valor = quantidade × horas × valor/hora gravado. Toda linha do cliente volta à proposta (a que saiu numa
- * proposta anterior também). A linha que o Comercial incluiu antes não tem original: parte da própria proposta e mantém o valor proposto enquanto
- * quantidade e horas não mudam. A ordem é a do pedido. */
-export function proposalDraft(detail:BookingDetail,period:{startsAt:string;endsAt:string}):DraftLine[]{
+/** Rascunho por linha para o período (spec §6.5). Base `pedido` (padrão: primeira proposta e mudança de período): sempre a partir do pedido original do cliente;
+ * serviço = horas do período; equipamento = o menor entre as horas que o cliente pediu e as do período; valor = quantidade × horas × valor/hora gravado.
+ * Toda linha do cliente entra na proposta. A linha que o Comercial incluiu antes não tem original: parte da própria proposta e mantém o valor proposto
+ * enquanto quantidade e horas não mudam. Base `proposta` (revisão, `proposal_version>0`): cada linha como estava na proposta anterior (in_proposal,
+ * quantidade, horas e valor propostos); a do cliente que ficou de fora volta desmarcada, com o que o cliente pediu. A ordem é a do pedido. */
+export function proposalDraft(detail:BookingDetail,period:{startsAt:string;endsAt:string},base:'pedido'|'proposta'='pedido'):DraftLine[]{
  const ph=periodHoursOf(period.startsAt,period.endsAt);
+ const fromProposal=base==='proposta'&&(detail.proposal_version??0)>0;
  return detail.lines.map(l=>{
   const comercial=l.origin==='comercial';
-  const quantity=l.kind==='servico'?1:comercial?(l.proposed_quantity??l.quantity):l.quantity;
-  const asked=comercial?(l.proposed_hours??l.hours):l.hours;
+  const out=fromProposal&&l.in_proposal!==1;   // fora da proposta anterior: mostra o pedido do cliente, desmarcada
+  const useProposal=(comercial||fromProposal)&&!out;
+  const quantity=l.kind==='servico'?1:useProposal?(l.proposed_quantity??l.quantity):l.quantity;
+  const asked=useProposal?(l.proposed_hours??l.hours):l.hours;
   const hours=l.kind==='servico'?ph:Math.max(1,Math.min(asked,ph));
-  const cents=comercial&&l.proposed_cents!=null&&hours===asked&&quantity===(l.proposed_quantity??l.quantity)?l.proposed_cents:lineValue(quantity,hours,l.hourly_cents);
-  return {id:l.id,typeId:l.equipment_type_id,kind:l.kind,name:l.kind==='servico'?'Serviço':l.type_name||'Equipamento',origin:l.origin,included:true,quantity,hours,cents,hourlyCents:l.hourly_cents,todayCents:l.today_hourly_cents};
+  const cents=useProposal&&l.proposed_cents!=null&&hours===asked&&quantity===(l.proposed_quantity??l.quantity)?l.proposed_cents:lineValue(quantity,hours,l.hourly_cents);
+  return {id:l.id,typeId:l.equipment_type_id,kind:l.kind,name:l.kind==='servico'?'Serviço':l.type_name||'Equipamento',origin:l.origin,included:!out,quantity,hours,cents,hourlyCents:l.hourly_cents,todayCents:l.today_hourly_cents};
  });
 }
 
-/** Troca o valor das linhas pelo de hoje (quantidade × horas × valor/hora de hoje) onde há preço de hoje; as sem preço ficam como estão. */
+/** Com o que a tela da proposta abre: revisão (já teve proposta) parte do período proposto ainda pendente (senão o atual), da proposta anterior e do total
+ * proposto; a primeira proposta parte do pedido original, sem total. */
+export function revisionStart(detail:Pick<BookingDetail,'starts_at'|'ends_at'|'proposal_version'|'proposed_cents'>&{proposed_starts_at?:string|null;proposed_ends_at?:string|null}):
+ {period:{startsAt:string;endsAt:string};fromProposal:boolean;totalCents:number|null}{
+ const fromProposal=(detail.proposal_version??0)>0;
+ const moved=fromProposal&&detail.proposed_starts_at&&detail.proposed_ends_at;
+ return {period:moved?{startsAt:detail.proposed_starts_at!,endsAt:detail.proposed_ends_at!}:{startsAt:detail.starts_at,endsAt:detail.ends_at},fromProposal,
+  totalCents:fromProposal&&detail.proposed_cents!=null?detail.proposed_cents:null};
+}
+
+/** Troca o valor das linhas pelo de hoje (quantidade × horas × valor/hora de hoje) onde há preço de hoje; o valor/hora em uso passa a ser o de hoje.
+ * Sem preço de hoje a linha fica exatamente como está (inclusive o valor digitado). */
 export function todayPrices(lines:DraftLine[],detail:Pick<BookingDetail,'lines'>):DraftLine[]{
  const today=new Map(detail.lines.map(l=>[l.id,l.today_hourly_cents]));
  return lines.map(l=>{
   const t=l.id!=null&&today.has(l.id)?today.get(l.id)!:l.todayCents;
-  return t==null?l:{...l,cents:lineValue(l.quantity,l.hours,t)};
+  return t==null?l:{...l,cents:lineValue(l.quantity,l.hours,t),hourlyCents:t};
  });
 }
 
 /** Soma das linhas que ficam na proposta. */
 export const draftTotal=(lines:DraftLine[])=>lines.reduce((a,l)=>l.included?a+l.cents:a,0);
+/** "Calculado para esta proposta" (§6.5): Σ quantidade × horas × valor/hora em uso das linhas que ficam na proposta. */
+export const calculatedTotal=(lines:DraftLine[])=>lines.reduce((a,l)=>l.included?a+lineValue(l.quantity,l.hours,l.hourlyCents):a,0);
+/** O total proposto contra o calculado (desconto se abaixo, acréscimo se acima) e contra a soma dos valores das linhas (o ajuste que o cliente vê).
+ * `total` nulo: campo inválido, sem comparação. */
+export function proposalCompare(lines:DraftLine[],total:number|null):{calculated:number;sum:number;sumDiffers:boolean;total:number|null;vsCalculated:{kind:'desconto'|'acréscimo';cents:number}|null;adjust:number|null}{
+ const calculated=calculatedTotal(lines),sum=draftTotal(lines);
+ const d=total==null?0:total-calculated;
+ return {calculated,sum,sumDiffers:sum!==calculated,total,vsCalculated:d===0?null:{kind:d<0?'desconto':'acréscimo',cents:Math.abs(d)},adjust:total==null?null:total-sum};
+}
+
+/** Período curto: "15/12 13h–17h" (fim à meia-noite é 24h; fim em outro dia mostra a data). */
+export function shortPeriod(p:{startsAt:string;endsAt:string}):string{
+ const s=spCell(p.startsAt),e=spCell(p.endsAt),h=(n:number)=>String(n).padStart(2,'0')+'h';
+ const midnight=e.hour===0&&e.date===addDays(s.date,1);
+ return `${shortDate(s.date)} ${h(s.hour)}–${e.date===s.date?h(e.hour):midnight?'24h':`${shortDate(e.date)} ${h(e.hour)}`}`;
+}
+
+/** Aviso do horário pedido pelo cliente quando o atual é outro (depois do aceite de um horário proposto): "Horário pedido: de X para Y." Vazio se igual ou ausente. */
+export function requestedPeriodNote(asked:{startsAt:string|null;endsAt:string|null},now:{startsAt:string;endsAt:string}):string{
+ if(!asked.startsAt||!asked.endsAt||(asked.startsAt===now.startsAt&&asked.endsAt===now.endsAt))return '';
+ return `Horário pedido: de ${shortPeriod({startsAt:asked.startsAt,endsAt:asked.endsAt})} para ${shortPeriod(now)}.`;
+}
 
 /** Trecho do conflito em texto: "15/12 13h–15h · 3 pedidos para 1 berço livre (1 de 2 já ocupado)". Berços livres = capacidade − ocupados. */
 export function conflictSummary(worst:Stretch,state:'conflito'|'simultaneo'):string{
- const s=spCell(worst.startsMs),e=spCell(worst.endsMs),h=(n:number)=>String(n).padStart(2,'0')+'h';
- const midnight=e.hour===0&&e.date===addDays(s.date,1);
- const when=`${shortDate(s.date)} ${h(s.hour)}–${e.date===s.date?h(e.hour):midnight?'24h':`${shortDate(e.date)} ${h(e.hour)}`}`;
+ const when=shortPeriod({startsAt:new Date(worst.startsMs).toISOString(),endsAt:new Date(worst.endsMs).toISOString()});
  const free=Math.max(0,worst.capacity-worst.occupied),r=worst.requests;
  const berths=free===0?'nenhum berço livre':`${free} ${free===1?'berço livre':'berços livres'}`;
  const busy=worst.occupied>0?` (${worst.occupied} de ${worst.capacity} já ${worst.occupied===1?'ocupado':'ocupados'})`:'';
@@ -126,8 +161,6 @@ export function previousProposal(detail:Pick<BookingDetail,'lines'|'proposal_ver
  const base=detail.lines.length?detail.lines.filter(l=>l.in_proposal===1).reduce((a,l)=>a+(l.proposed_cents??0),0):detail.computed_cents??0;
  return {totalCents:detail.proposed_cents,adjustCents:detail.proposed_cents-base};
 }
-/** "Manter o ajuste anterior": a soma nova das linhas mais o ajuste da proposta anterior. */
-export const keepAdjustment=(sumCents:number,adjustCents:number)=>sumCents+adjustCents;
 
 /** O que o Comercial digitou numa linha antes de mudar o período: `hours` é o que ele quer (sem o corte do período). */
 export type LineEdit={quantity:number|null;hours:number|null;cents:number|null;hoursTouched:boolean;valueTouched:boolean};

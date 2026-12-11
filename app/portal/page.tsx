@@ -5,7 +5,7 @@
 import Link from 'next/link';
 import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {saoPauloDate} from '@/lib/sp-date';
-import {MAX_UNITS,lineCents,periodHoursOf,sendHint,suggestedHours} from '@/lib/booking-lines';
+import {MAX_UNITS,lineCents,periodHoursOf,sendHint,submitFailure,suggestedHours} from '@/lib/booking-lines';
 import {type DayFree,type Period,addDays,clampFrom,daysBetween,missingDates,osLabel,periodStatus} from '@/lib/agenda-time';
 import {Alert,Empty,ErrorState,Loading,PortalError,PortalShell,errorText,money,portalLoad,portalPost,usePortalLoad} from './portal-kit';
 import {AgendaGrid,useAgendaColumns} from './agenda-grid';
@@ -140,6 +140,9 @@ function NovoPedido(){
  const phoneBad=!!onboard.phone.trim()&&!phoneOk(onboard.phone);
  const chooseParts=[!serviceId&&'o serviço',!vesselReady&&'a embarcação',!selection&&'o período',eqIncomplete&&'o tipo de cada equipamento'].filter(Boolean) as string[];
  const missingHint=sendHint({choose:chooseParts,onboard:onboardMissing,ack:docs.length>0&&!ack});
+ // O aviso da documentação mora no bloco dela; se a lista nova do serviço veio vazia (ou o serviço saiu), ele não tem onde aparecer: vai junto do botão.
+ const docsOrphan=!!docsError&&!(service&&docs.length>0);
+ const shownError=error||(docsOrphan?docsError:'');
  const invalid=eqInvalid||phoneBad||!!highValue;
  const canSend=!missingHint&&!invalid&&status==='livre'&&!busy;
 
@@ -169,14 +172,15 @@ function NovoPedido(){
    setDone(r.osNumber);vessels.reload();
    window.scrollTo({top:0});
   }catch(e){
-   // A lista de documentos mudou no meio do preenchimento: recarrega os serviços e pede o "ciente" de novo.
-   if(e instanceof PortalError&&e.status===409){setAck(false);setDocsError(errorText(e));services.reload();}
+   // Só o 409 da documentação (a lista mudou no meio do preenchimento) recarrega os serviços e pede o "ciente" de novo; qualquer outra falha,
+   // inclusive o 409 de embarcação repetida, aparece junto do botão de enviar.
+   if(submitFailure(e instanceof PortalError?e.status:null,errorText(e))==='docs'){setAck(false);setDocsError(errorText(e));services.reload();}
    else setError(errorText(e));
   }finally{setBusy(false);}
  }
  useEffect(()=>{if(docsError)docsAlert.current?.focus();},[docsError]);
  // O botão fixo envia de qualquer ponto da página; o aviso de recusa fica no fim, então leva a tela até ele.
- useEffect(()=>{const el=sendAlert.current;if(error&&el){el.scrollIntoView({block:'center'});el.focus({preventScroll:true});}},[error]);
+ useEffect(()=>{const el=sendAlert.current;if(shownError&&el){el.scrollIntoView({block:'center'});el.focus({preventScroll:true});}},[shownError]);
 
  if(done!==null)return <section className="p-card np-done" aria-labelledby="np-ok">
   <h2 id="np-ok" tabIndex={-1} ref={el=>el?.focus()}>Pedido {osLabel(done)} enviado.</h2>
@@ -208,7 +212,7 @@ function NovoPedido(){
     <ul aria-labelledby="np-docs-t">
      {docs.map((d,i)=><li key={i}><b>{d.name}</b>{d.description&&<small>{d.description}</small>}</li>)}
     </ul>
-    {docsError&&<Alert kind="error" alertRef={docsAlert}>{docsError}</Alert>}
+    {docsError&&!docsOrphan&&<Alert kind="error" alertRef={docsAlert}>{docsError}</Alert>}
     <label className="c-terms"><input type="checkbox" checked={ack} onChange={e=>{setAck(e.target.checked);setDocsError('');}}/><span>Estou ciente da documentação necessária</span></label>
    </div>}
   </section>
@@ -326,7 +330,7 @@ function NovoPedido(){
   </section>
 
   <div className="np-send">
-   {error&&<Alert kind="error" alertRef={sendAlert}>{error}</Alert>}
+   {shownError&&<Alert kind="error" alertRef={sendAlert}>{shownError}</Alert>}
    <div className="p-actions">
     <button className="p-btn p-btn-main" disabled={!canSend}>{busy?'Enviando…':'Enviar pedido'}</button>
     {hintNode}

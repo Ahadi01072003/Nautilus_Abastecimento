@@ -15,7 +15,7 @@ import {servicePriceFor,equipmentPricesFor} from './commercial-prices';
 import {parseEquipment,parseOnboard,priceLines} from './booking-submit';
 import {CHANGED,parseProposalLines,parseProposalAdded,parseProposalPeriod,planProposal} from './booking-proposal';
 import {documentsVersion} from './portal-services';
-import {periodHoursOf,type ServiceDocument} from './booking-lines';
+import {periodHoursOf,DOCS_CHANGED,type ServiceDocument} from './booking-lines';
 import {emitAlert,brShort} from './alerts';
 import {conflicts,type ConflictInfo} from './booking-conflicts';
 
@@ -64,7 +64,7 @@ export async function submitBooking(ex:Executor,s:PortalSession,input:{serviceId
  const docs=service.documents;
  if(docs.length){
   if(input.documentsAck!==true)throw new AppError('Marque que está ciente da documentação necessária.');
-  if(input.documentsVersion!==documentsVersion(docs))throw new AppError('A documentação deste serviço mudou. Confira e marque de novo.',409);
+  if(input.documentsVersion!==documentsVersion(docs))throw new AppError(DOCS_CHANGED,409);
  }
  return atomic(ex,async tx=>{
   // Preço de hoje do cliente (especial ou da classe) e a classe do envio: ficam congelados no pedido, linha a linha.
