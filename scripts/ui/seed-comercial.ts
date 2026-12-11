@@ -16,7 +16,7 @@ import {registryMutate} from '../../lib/registry';
 import {commercialMutate} from '../../lib/portal-admin';
 import {submitSignup} from '../../lib/portal-signup';
 import {saveBerth} from '../../lib/berths';
-import {submitBooking,proposeBooking} from '../../lib/bookings';
+import {submitBooking,proposeBooking,answerProposal} from '../../lib/bookings';
 import {hashPassword} from '../../lib/auth';
 import type {Member} from '../../lib/permissions';
 
@@ -139,6 +139,29 @@ async function pedidoLivre(me:Member,orgId:string,services:Record<string,string>
   added:[{typeId:munck.id,quantity:1,hours:6,cents:6*32000}]});
 }
 
+/** Revisão (conferência da tela "Revisar proposta"): pedido da Oceânica já aceito, com proposta que mantém o serviço e a empilhadeira, tira o guindaste do cliente,
+ *  inclui um caminhão munck e dá R$ 300,00 de desconto no total. Dia +14, longe dos pedidos em conflito. */
+async function pedidoAceito(me:Member,orgId:string,services:Record<string,string>,types:Record<string,string>){
+ const NOTE='Pedido aceito da conferência de revisão';
+ if(await db().first('SELECT 1 FROM berth_bookings WHERE notes=?',NOTE))return;
+ const u=(await db().first<Row>('SELECT id,org_id,name,email FROM portal_users WHERE org_id=? ORDER BY created_at LIMIT 1',orgId))!;
+ const session={user:{id:u.id,org_id:u.org_id,name:u.name,email:u.email},sessionId:crypto.randomUUID()};
+ const munck=(await db().first<Row>("SELECT id FROM equipment_types WHERE name='Caminhão munck'"))!;
+ const d=new Date();d.setUTCHours(8+3,0,0,0);d.setUTCDate(d.getUTCDate()+14);
+ const starts=d.toISOString(),ends=new Date(d.getTime()+4*3600_000).toISOString();
+ const r=await submitBooking(db(),session,{serviceId:services['Fundeio'],vesselId:(await db().first<{id:string}>('SELECT id FROM vessels WHERE org_id=? ORDER BY created_at LIMIT 1',orgId))!.id,startsAt:starts,endsAt:ends,notes:NOTE,
+  equipment:[{typeId:types['Empilhadeira'],quantity:2,hours:4},{typeId:types['Guindaste'],quantity:1,hours:4}],onboard:{name:'Capitão Álvaro',phone:'(21) 97777-2222'}});
+ const b=(await db().first<Row>('SELECT id,version FROM berth_bookings WHERE os_number=?',r.osNumber))!;
+ const lines=await db().all<Row>('SELECT l.id,l.kind,l.hours,l.quantity,l.hourly_cents,t.name FROM berth_booking_lines l LEFT JOIN equipment_types t ON t.id=l.equipment_type_id WHERE l.booking_id=? ORDER BY l.position',b.id);
+ const svc=lines.find(l=>l.kind==='servico')!,emp=lines.find(l=>l.name==='Empilhadeira')!,gui=lines.find(l=>l.name==='Guindaste')!;
+ const c={svc:4*Number(svc.hourly_cents),emp:2*4*Number(emp.hourly_cents),munck:1*4*32000};
+ const p=await proposeBooking(db(),me,{id:b.id,version:b.version,proposedCents:c.svc+c.emp+c.munck-30000,proposalText:'Mantivemos a empilhadeira, trocamos o guindaste por um caminhão munck e fechamos com desconto.',internalNote:'Desconto de R$ 300,00 pelo volume do trimestre.',
+  period:{startsAt:starts,endsAt:ends},
+  lines:[{id:svc.id,included:true,quantity:1,hours:4,cents:c.svc},{id:emp.id,included:true,quantity:2,hours:4,cents:c.emp},{id:gui.id,included:false,quantity:1,hours:4,cents:0}],
+  added:[{typeId:munck.id,quantity:1,hours:4,cents:c.munck}]});
+ await answerProposal(db(),session,{id:b.id,accept:true,proposalVersion:p.proposalVersion});
+}
+
 (async()=>{
  const me=await db().first<Member>("SELECT * FROM members WHERE profile='manager' AND active=1 ORDER BY created_at LIMIT 1");
  if(!me)throw new Error('Crie um gestor com scripts/create-admin.mjs.');
@@ -168,6 +191,7 @@ async function pedidoLivre(me:Member,orgId:string,services:Record<string,string>
  if((await db().first<{client_class:string}>('SELECT client_class FROM portal_clients WHERE org_id=?',costa))!.client_class==='spot')await mut('commercial/clients/class',{orgId:costa,clientClass:'recorrente',reason:'Contrato de volume assinado depois do pedido'});
 
  await pedidoLivre(me,eqnr,services,types);
+ await pedidoAceito(me,ocea,services,types);
  // Simultâneo: o pedido do Porto Azul divide as horas do pedido da Costa Verde (dia seguinte aos três em Conflito) e os dois cabem nos dois berços.
  if(!await db().first("SELECT 1 FROM berth_bookings WHERE notes='Pedido simultâneo da conferência de telas'")){
   const u=(await db().first<Row>('SELECT id,org_id,name,email FROM portal_users WHERE org_id=? ORDER BY created_at LIMIT 1',paz))!;

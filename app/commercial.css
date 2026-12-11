@@ -353,13 +353,17 @@
 .cm-totalbox .n-field{margin:0}
 .cm-adjust{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;font-size:.84rem;color:var(--ink)}
 .cm-adjust b{font-family:var(--f-mono)}
+.cm-prevprop{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;font-size:.84rem;color:var(--ink)}
+.cm-prevprop b{font-family:var(--f-mono)}
+.cm-discard{position:sticky;top:64px;z-index:5;margin:0 0 12px;display:grid;gap:10px;outline:none;box-shadow:0 4px 14px color-mix(in srgb,var(--ink) 18%,transparent)}
+.cm-discard-btns{display:flex;flex-wrap:wrap;gap:8px}
 @media (max-width:767px){
  .cm-conflict,.cm-ack,.cm-onboard{margin:14px 16px 0}
  .cm-pl-fields{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
  .cm-padd{grid-template-columns:minmax(0,1fr)}
  .cm-totalbox{grid-template-columns:minmax(0,1fr)}
  .cm-gfoot [data-slot=button]{flex:1 1 100%}
- .cm-pl-head [data-slot=button],.cm-plhead [data-slot=button],.cm-padd [data-slot=button],.cm-adjust [data-slot=button],.cm-onboard [data-slot=button],.cm-conflict [data-slot=button]{min-height:44px}
+ .cm-pl-head [data-slot=button],.cm-plhead [data-slot=button],.cm-padd [data-slot=button],.cm-adjust [data-slot=button],.cm-prevprop [data-slot=button],.cm-discard [data-slot=button],.cm-onboard [data-slot=button],.cm-conflict [data-slot=button]{min-height:44px}
  .cm-plhead [data-slot=button],.cm-pl-head [data-slot=button]{flex:1 1 auto}
  .cm-pform input,.cm-pform textarea,.cm-pform [data-slot=select-trigger],.cm-onboard input{min-height:44px}
  .cm-pl-fields output{min-height:44px}

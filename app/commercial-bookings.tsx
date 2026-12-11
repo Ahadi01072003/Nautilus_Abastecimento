@@ -2,7 +2,7 @@
 // Comercial › Pedidos do portal: fila por situação e detalhe com o preço calculado e as ações de cada
 // situação (spec §6): enviar ou revisar a proposta, recusar, confirmar no berço escolhido e cancelar.
 // Toda ação manda a `version` lida; um 409 recarrega o detalhe e avisa que alguém mudou o pedido antes.
-import {useCallback,useEffect,useMemo,useState,type FormEvent} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {AlertTriangle,ArrowLeft,ArrowUpRight,Inbox,LoaderCircle,Send,Anchor,Ban,XCircle,CheckCircle2,Info,Save} from 'lucide-react';
 import {toast} from 'sonner';
 import {Skeleton} from '@/components/ui/skeleton';
@@ -40,6 +40,12 @@ export default function CommercialBookings({refreshKey,onChanged}:{refreshKey:nu
  const [detail,setDetail]=useState<R|null>(null),[detailError,setDetailError]=useState('');
  // Aviso de corrida preso ao pedido: continua visível depois do recarregamento.
  const [alert,setAlert]=useState<{id:string,text:string}|null>(null);
+ // Proposta com algo digitado (avisada pelo formulário) e o destino que esperou a confirmação (null = voltar à fila).
+ const dirtyRef=useRef(false),warnRef=useRef<HTMLDivElement>(null);
+ const [pending,setPending]=useState<{id:string|null}|null>(null);
+ // Muda a cada 409: o formulário da proposta recomeça do pedido recarregado (o pedido mudou).
+ const [epoch,setEpoch]=useState(0);
+ const onDirty=useCallback((d:boolean)=>{dirtyRef.current=d;},[]);
 
  const refreshList=useCallback(async()=>{
   try{setList(await load<R[]>('commercial/bookings'));setError('');}catch(e){setError(errorText(e));}
@@ -53,13 +59,20 @@ export default function CommercialBookings({refreshKey,onChanged}:{refreshKey:nu
  // eslint-disable-next-line react-hooks/set-state-in-effect -- Idem, para o pedido aberto.
  useEffect(()=>{if(selected)void refreshDetail(selected);},[refreshDetail,refreshKey,selected]);
 
- function open(id:string){
+ function open(id:string,force=false){
+  if(id!==selected&&dirtyRef.current&&!force){setPending({id});return;}
+  setPending(null);
   if(id!==selected){setDetail(null);setDetailError('');setAlert(null);}
   setSelected(id);
   // Celular e tablet: o detalhe toma o lugar da fila; volta ao topo para ele aparecer.
   if(window.matchMedia('(max-width:1179px)').matches)requestAnimationFrame(()=>window.scrollTo({top:0}));
  }
- function close(){setSelected(null);setDetail(null);setAlert(null);}
+ function close(force=false){
+  if(dirtyRef.current&&!force){setPending({id:null});return;}
+  setPending(null);setSelected(null);setDetail(null);setAlert(null);
+ }
+ // O aviso fica à vista (a ação que o pediu pode estar no fim da tela).
+ useEffect(()=>{if(pending){warnRef.current?.scrollIntoView({block:'nearest'});warnRef.current?.focus({preventScroll:true});}},[pending]);
  /** Depois de uma ação (ou de um 409): lista, detalhe e contador do menu. */
  async function changed(id:string){await Promise.all([refreshList(),refreshDetail(id)]);onChanged?.();}
 
@@ -85,11 +98,15 @@ export default function CommercialBookings({refreshKey,onChanged}:{refreshKey:nu
 
   <div className="cm-detail-col">
    {!selected&&<div className="cm-placeholder"><Inbox size={26}/><p>Escolha um pedido na fila para ver o preço calculado e as ações.</p></div>}
-   {selected&&!detail&&(detailError?<div className="error-panel"><AlertTriangle/><h2>Não foi possível abrir o pedido</h2><p>{detailError}</p><div className="cm-row"><Button onClick={()=>void refreshDetail(selected)}>Tentar novamente</Button><Button variant="outline" onClick={close}><ArrowLeft size={15}/> Voltar à fila</Button></div></div>:<Skeleton className="h-96 rounded-xl"/>)}
-   {selected&&detail&&<Detail key={detail.id} b={detail} onOpen={open} alert={alert&&alert.id===detail.id?alert.text:''} onBack={close}
+   {selected&&!detail&&(detailError?<div className="error-panel"><AlertTriangle/><h2>Não foi possível abrir o pedido</h2><p>{detailError}</p><div className="cm-row"><Button onClick={()=>void refreshDetail(selected)}>Tentar novamente</Button><Button variant="outline" onClick={()=>close(true)}><ArrowLeft size={15}/> Voltar à fila</Button></div></div>:<Skeleton className="h-96 rounded-xl"/>)}
+   {pending&&<div ref={warnRef} tabIndex={-1} className="notice warn cm-discard" role="alert"><AlertTriangle size={17}/>
+    <span>Há uma proposta em edição. {pending.id?'Abrir outro pedido':'Voltar à fila'} descarta o que foi digitado.</span>
+    <div className="cm-discard-btns"><Button type="button" variant="outline" onClick={()=>pending.id?open(pending.id,true):close(true)}>{pending.id?'Abrir mesmo assim':'Voltar mesmo assim'}</Button><Button type="button" onClick={()=>setPending(null)}>Continuar editando</Button></div>
+   </div>}
+   {selected&&detail&&<Detail key={detail.id} b={detail} epoch={epoch} onDirty={onDirty} onOpen={open} alert={alert&&alert.id===detail.id?alert.text:''} onBack={()=>close()}
     onDone={async(msg)=>{setAlert(null);toast.success(msg);await changed(detail.id);}}
     onConflict={async(sentVersion,serverMsg)=>{
-     const fresh=await refreshDetail(detail.id);await refreshList();onChanged?.();
+     const fresh=await refreshDetail(detail.id);await refreshList();onChanged?.();setEpoch(n=>n+1);
      setAlert({id:detail.id,text:SERVER_CHANGED.test(serverMsg)||(fresh&&fresh.version!==sentVersion)?STALE:serverMsg});
     }}/>}
   </div>
@@ -148,7 +165,7 @@ function Onboard({b,onDone,onConflict}:{b:R,onDone:(msg:string)=>Promise<void>,o
  </section>;
 }
 
-function Detail({b,alert,onBack,onOpen,onDone,onConflict}:{b:R,alert:string,onBack:()=>void,onOpen:(id:string)=>void,onDone:(msg:string)=>Promise<void>,onConflict:(sentVersion:number,serverMsg:string)=>Promise<void>}){
+function Detail({b,alert,epoch,onDirty,onBack,onOpen,onDone,onConflict}:{b:R,alert:string,epoch:number,onDirty:(d:boolean)=>void,onBack:()=>void,onOpen:(id:string)=>void,onDone:(msg:string)=>Promise<void>,onConflict:(sentVersion:number,serverMsg:string)=>Promise<void>}){
  const os=osLabel(b.os_number);
  const history=[
   {at:b.created_at,text:`Pedido enviado por ${b.user_name}`},
@@ -214,13 +231,13 @@ function Detail({b,alert,onBack,onOpen,onDone,onConflict}:{b:R,alert:string,onBa
 
   {(b.refuse_reason||b.client_reason||b.cancel_reason)&&<div className="notice warn cm-reason"><Info size={17}/><span>{b.refuse_reason?`Motivo da recusa: ${b.refuse_reason}`:b.cancel_reason?`Motivo do cancelamento: ${b.cancel_reason}`:`Motivo do cliente: ${b.client_reason}`}</span></div>}
 
-  <Actions key={`${b.id}:${b.version}`} b={b} onDone={onDone} onConflict={onConflict}/>
+  <Actions key={`${b.id}:${b.status}:${b.proposal_version}:${epoch}`} b={b} onDirty={onDirty} onDone={onDone} onConflict={onConflict}/>
 
   <ol className="cm-history" aria-label="Histórico">{history.map((h,i)=><li key={i}><time>{fmt(h.at)}</time><span>{h.text}</span></li>)}</ol>
  </Panel>;
 }
 
-function Actions({b,onDone,onConflict}:{b:R,onDone:(msg:string)=>Promise<void>,onConflict:(sentVersion:number,serverMsg:string)=>Promise<void>}){
+function Actions({b,onDirty,onDone,onConflict}:{b:R,onDirty:(d:boolean)=>void,onDone:(msg:string)=>Promise<void>,onConflict:(sentVersion:number,serverMsg:string)=>Promise<void>}){
  const [mode,setMode]=useState<Mode>(initialMode(b.status));
  const [reason,setReason]=useState('');
  const [berths,setBerths]=useState<R[]|null>(null),[berthId,setBerthId]=useState(''),[berthsError,setBerthsError]=useState('');
@@ -269,7 +286,7 @@ function Actions({b,onDone,onConflict}:{b:R,onDone:(msg:string)=>Promise<void>,o
   {b.status==='confirmada'&&<div className="notice"><CheckCircle2 size={17}/><span>{osStarted?`A ${osLabel(b.work_order_number||b.os_number)} já começou. Trate o cancelamento pela Operação.`:`Confirmado no ${b.berth_name}. A OS segue pela Operação; cancelar aqui cancela a OS e libera o berço.`}</span></div>}
   {buttons.length>0&&<div className="segmented cm-modes" role="group" aria-label="Ação">{buttons.map(x=><button key={x.m} type="button" aria-pressed={mode===x.m} onClick={()=>choose(mode===x.m&&b.status!=='em_validacao'?null:x.m)}>{x.icon}{x.label}</button>)}</div>}
 
-  {mode==='propose'&&<ProposalForm b={b} saving={saving} serverError={formError} onSend={body=>void run('commercial/bookings/propose',body,()=>`Proposta da ${os} enviada ao cliente.`)}/>}
+  {mode==='propose'&&<ProposalForm b={b} onDirty={onDirty} saving={saving} serverError={formError} onSend={body=>void run('commercial/bookings/propose',body,()=>`Proposta da ${os} enviada ao cliente.`)}/>}
   {mode&&mode!=='propose'&&<form className="cm-form" onSubmit={submit}>
    {(mode==='refuse'||mode==='cancel')&&<div className="form-grid">
     <Field label="Motivo *" wide hint={mode==='refuse'?'O cliente vê o motivo da recusa.':b.status==='confirmada'?'O cliente vê o motivo. A OS é cancelada e o berço fica livre.':'O cliente vê o motivo do cancelamento.'}><Textarea required maxLength={500} rows={3} value={reason} onChange={e=>setReason(e.target.value)}/></Field>

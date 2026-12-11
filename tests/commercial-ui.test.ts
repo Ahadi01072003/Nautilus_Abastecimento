@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions,proposalDraft,todayPrices,draftTotal,conflictSummary,type DraftLine,type BookingDetail} from '../lib/commercial-ui';
+import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions,proposalDraft,todayPrices,draftTotal,conflictSummary,previousProposal,keepAdjustment,keepEdits,type LineEdit,type DraftLine,type BookingDetail} from '../lib/commercial-ui';
 
 const nb=(s:string)=>s.replace(/\s/g,' ');
 
@@ -144,4 +144,39 @@ test('conflictSummary: trecho, pedidos e berços livres no singular e no plural'
  // Vira o dia: fim à meia-noite é 24h; fim em outro dia mostra a data.
  assert.equal(conflictSummary({...w(2,0,2),startsMs:at(22),endsMs:at(24)},'conflito'),'15/12 22h–24h · 2 pedidos para 2 berços livres');
  assert.equal(conflictSummary({...w(2,0,2),startsMs:at(22),endsMs:at(26)},'conflito'),'15/12 22h–16/12 02h · 2 pedidos para 2 berços livres');
+});
+
+test('previousProposal: total e ajuste (total proposto − soma das linhas na proposta); sem proposta, nulo',()=>{
+ const line=(id:string,inP:number,c:number|null)=>({id,kind:'equipamento' as const,origin:'cliente' as const,equipment_type_id:null,type_name:null,quantity:1,hours:4,hourly_cents:1000,computed_cents:4000,in_proposal:inP,today_hourly_cents:null,proposed_quantity:inP?1:null,proposed_hours:inP?4:null,proposed_cents:c});
+ const d={proposal_version:1,proposed_cents:1000000,computed_cents:2000000,lines:[line('a',1,600000),line('b',1,360000),line('c',0,null)]};
+ assert.deepEqual(previousProposal(d),{totalCents:1000000,adjustCents:40000});
+ assert.deepEqual(previousProposal({...d,proposed_cents:960000}),{totalCents:960000,adjustCents:0});
+ assert.deepEqual(previousProposal({...d,proposed_cents:900000})!.adjustCents,-60000);
+ // Sem linhas: o calculado do pedido faz de base.
+ assert.deepEqual(previousProposal({...d,lines:[],proposed_cents:1700000}),{totalCents:1700000,adjustCents:-300000});
+ assert.equal(previousProposal({...d,proposal_version:0}),null);
+ assert.equal(previousProposal({...d,proposed_cents:null}),null);
+ assert.equal(keepAdjustment(700000,-360000),340000);
+});
+
+test('keepEdits: período novo mantém quantidade e valor digitados; horas digitadas só são cortadas; o que não foi tocado segue a sugestão',()=>{
+ const fresh:DraftLine={id:'e',typeId:'t',kind:'equipamento',name:'Empilhadeira',origin:'cliente',included:true,quantity:2,hours:4,cents:2*4*1000,hourlyCents:1000,todayCents:1000};
+ const e=(o:Partial<LineEdit>):LineEdit=>({quantity:2,hours:4,cents:8000,hoursTouched:false,valueTouched:false,...o});
+ // Nada tocado: a sugestão.
+ assert.deepEqual(keepEdits(fresh,e({}),4),fresh);
+ // Quantidade digitada fica; o valor (não tocado) acompanha.
+ assert.deepEqual(keepEdits(fresh,e({quantity:3}),4),{...fresh,quantity:3,cents:12000});
+ // Horas digitadas (6) com período de 5 h: cortadas em 5; com 8 h: ficam 6.
+ assert.equal(keepEdits(fresh,e({hours:6,hoursTouched:true}),5).hours,5);
+ assert.equal(keepEdits(fresh,e({hours:6,hoursTouched:true}),8).hours,6);
+ // Valor digitado fica, mesmo com horas e quantidade novas.
+ const v=keepEdits(fresh,e({quantity:3,hours:3,hoursTouched:true,cents:777700,valueTouched:true}),4);
+ assert.deepEqual([v.quantity,v.hours,v.cents],[3,3,777700]);
+ // Campo vazio na digitação (null) cai na sugestão.
+ assert.deepEqual(keepEdits(fresh,e({quantity:null,hours:null,hoursTouched:true,cents:null,valueTouched:true}),4),fresh);
+ // Serviço: horas são as do período; só o valor digitado fica.
+ const svc:DraftLine={...fresh,kind:'servico',quantity:1,hours:6,cents:6000};
+ assert.deepEqual(keepEdits(svc,e({cents:5000,valueTouched:true}),6),{...svc,cents:5000});
+ assert.deepEqual(keepEdits(svc,e({}),6),svc);
+ assert.equal(keepEdits(svc,undefined,6),svc);
 });

@@ -73,7 +73,7 @@ export function serviceTypeOptions(types:ServiceType[],currentId:string):{value:
  * `hourlyCents` é o valor/hora gravado (o da linha); `todayCents` o valor/hora de hoje do cliente (nulo: sem preço de hoje). */
 export type DraftLine={id:string|null;typeId:string|null;kind:'servico'|'equipamento';name:string;origin:'cliente'|'comercial'|'novo';included:boolean;
  quantity:number;hours:number;cents:number;hourlyCents:number;todayCents:number|null};
-export type BookingDetail={starts_at:string;ends_at:string;lines:{id:string;kind:'servico'|'equipamento';origin:'cliente'|'comercial';equipment_type_id:string|null;type_name:string|null;
+export type BookingDetail={starts_at:string;ends_at:string;proposal_version?:number;proposed_cents?:number|null;computed_cents?:number;lines:{id:string;kind:'servico'|'equipamento';origin:'cliente'|'comercial';equipment_type_id:string|null;type_name:string|null;
  quantity:number;hours:number;hourly_cents:number;computed_cents:number;in_proposal:number;today_hourly_cents:number|null;proposed_quantity:number|null;proposed_hours:number|null;proposed_cents:number|null}[]};
 
 const lineValue=(quantity:number,hours:number,hourlyCents:number)=>quantity*hours*hourlyCents;
@@ -117,4 +117,27 @@ export function conflictSummary(worst:Stretch,state:'conflito'|'simultaneo'):str
  return state==='conflito'
   ?`${when} · ${r} ${r===1?'pedido':'pedidos'} para ${berths}${busy}`
   :`${when} · ${r} pedidos no mesmo horário, cabem em ${berths}${busy}`;
+}
+
+/** Proposta anterior de uma revisão: o total proposto e o ajuste sobre as linhas (total proposto − soma das linhas que estavam na proposta;
+ * sem linhas, o calculado do pedido). Nulo se o pedido ainda não teve proposta. */
+export function previousProposal(detail:Pick<BookingDetail,'lines'|'proposal_version'|'proposed_cents'|'computed_cents'>):{totalCents:number;adjustCents:number}|null{
+ if(!(detail.proposal_version&&detail.proposal_version>0)||detail.proposed_cents==null)return null;
+ const base=detail.lines.length?detail.lines.filter(l=>l.in_proposal===1).reduce((a,l)=>a+(l.proposed_cents??0),0):detail.computed_cents??0;
+ return {totalCents:detail.proposed_cents,adjustCents:detail.proposed_cents-base};
+}
+/** "Manter o ajuste anterior": a soma nova das linhas mais o ajuste da proposta anterior. */
+export const keepAdjustment=(sumCents:number,adjustCents:number)=>sumCents+adjustCents;
+
+/** O que o Comercial digitou numa linha antes de mudar o período: `hours` é o que ele quer (sem o corte do período). */
+export type LineEdit={quantity:number|null;hours:number|null;cents:number|null;hoursTouched:boolean;valueTouched:boolean};
+/** Linha depois de mudar o período. `fresh` é a sugestão da linha para o novo período (de `proposalDraft`, ou a linha nova com as horas do período).
+ * Quantidade e valor digitados ficam; as horas digitadas só são cortadas no máximo do novo período; o que o Comercial não tocou segue a sugestão
+ * (horas e valor, este recalculado quando quantidade ou horas mudam). Serviço não tem quantidade nem horas editáveis. */
+export function keepEdits(fresh:DraftLine,edit:LineEdit|undefined,periodHours:number):DraftLine{
+ if(!edit||fresh.kind==='servico')return edit?.valueTouched&&edit.cents!=null?{...fresh,cents:edit.cents}:fresh;
+ const quantity=edit.quantity!=null&&edit.quantity>=1?edit.quantity:fresh.quantity;
+ const hours=edit.hoursTouched&&edit.hours!=null&&edit.hours>=1?Math.min(edit.hours,periodHours):fresh.hours;
+ const cents=edit.valueTouched&&edit.cents!=null?edit.cents:quantity===fresh.quantity&&hours===fresh.hours?fresh.cents:lineValue(quantity,hours,fresh.hourlyCents);
+ return {...fresh,quantity,hours,cents};
 }

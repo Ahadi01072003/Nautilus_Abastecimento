@@ -2,14 +2,14 @@
 // Comercial › Pedidos: formulário da proposta (enviar ou revisar) por linha. Parte sempre do pedido original do cliente (lib/commercial-ui `proposalDraft`):
 // período com data e hora cheia, quantidade, horas e valor de cada linha, tirar linha, incluir equipamento, tabela de hoje, total editável.
 // O servidor recebe TODAS as linhas atuais do pedido (as do cliente e as que o Comercial incluiu antes) e as novas em `added`.
-import {useRef,useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {AlertTriangle,Info,LoaderCircle,Plus,RotateCcw,Send,Tag,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Choice,Field,fromLocalInput,localIssue,toLocalInput,type R} from './kit';
 import {money,reaisToCents,centsToReais} from './commercial-kit';
-import {draftTotal,proposalDraft,todayPrices,type DraftLine,type BookingDetail} from '@/lib/commercial-ui';
+import {draftTotal,proposalDraft,todayPrices,previousProposal,keepAdjustment,keepEdits,type DraftLine,type BookingDetail} from '@/lib/commercial-ui';
 import {periodHoursOf,MAX_UNITS} from '@/lib/booking-lines';
 
 const MAX_CENTS=100_000_000_000;
@@ -18,9 +18,12 @@ const MSG_QTY=`Quantidade inválida: de 1 a ${MAX_UNITS}.`,MSG_HOURS='Horas de u
 const MSG_DUP='Esse tipo já está no pedido: use a linha dele.',MSG_SERVICE='O serviço não sai da proposta.';
 const TAX='Impostos conforme a legislação, destacados na nota fiscal.';
 
-/** Linha do formulário: o rascunho mais o que está digitado (texto, para o campo aceitar o vazio no meio da digitação). */
-type Row={key:string;line:DraftLine;q:string;h:string;v:string};
-const rowOf=(line:DraftLine,key:string):Row=>({key,line,q:String(line.quantity),h:String(line.hours),v:centsToReais(line.cents)});
+/** Linha do formulário: o rascunho mais o que está digitado (texto, para o campo aceitar o vazio no meio da digitação).
+ * `ht`/`vt`: o Comercial mexeu nas horas / no valor (o que ele não tocou segue a sugestão ao mudar o período); `hw`: as horas que ele digitou, sem o corte do período. */
+type Row={key:string;line:DraftLine;q:string;h:string;v:string;ht:boolean;vt:boolean;hw:number|null};
+const rowOf=(line:DraftLine,key:string,keep?:Pick<Row,'ht'|'vt'|'hw'>):Row=>({key,line,q:String(line.quantity),h:String(line.hours),v:centsToReais(line.cents),ht:keep?.ht??false,vt:keep?.vt??false,hw:keep?.hw??null});
+/** O que está digitado numa linha, para o formulário reconhecer se há algo a perder. */
+const snapshot=(start:string,end:string,rows:Row[],totalText:string|null,text:string,note:string)=>JSON.stringify([start,end,rows.map(r=>[r.key,r.line.included,r.q,r.h,r.v]),totalText,text,note]);
 const whole=(s:string)=>/^\d{1,9}$/.test(s)?Number(s):null;
 const digits=(s:string)=>s.replace(/\D/g,'').slice(0,9);
 const signed=(c:number)=>`${c<0?'−':'+'}${money(Math.abs(c))}`;
@@ -36,12 +39,19 @@ function readPeriod(start:string,end:string):{period:{startsAt:string;endsAt:str
  return {period:{startsAt:s,endsAt:e},issue:''};
 }
 
-export default function ProposalForm({b,saving,serverError,onSend}:{b:R;saving:boolean;serverError:string;onSend:(body:R)=>void}){
- const [start,setStart]=useState(toLocalInput(b.starts_at)),[end,setEnd]=useState(toLocalInput(b.ends_at));
+export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;saving:boolean;serverError:string;onSend:(body:R)=>void;onDirty:(dirty:boolean)=>void}){
+ const [init]=useState(()=>({start:toLocalInput(b.starts_at),end:toLocalInput(b.ends_at),text:(b.proposal_text||'') as string,note:(b.internal_note||'') as string,
+  rows:proposalDraft(b as BookingDetail,{startsAt:b.starts_at,endsAt:b.ends_at}).map(l=>rowOf(l,l.id!))}));
+ const [start,setStart]=useState(init.start),[end,setEnd]=useState(init.end);
  const seq=useRef(0);
- const [rows,setRows]=useState<Row[]>(()=>proposalDraft(b as BookingDetail,{startsAt:b.starts_at,endsAt:b.ends_at}).map(l=>rowOf(l,l.id!)));
+ const [rows,setRows]=useState<Row[]>(init.rows);
  const [totalText,setTotalText]=useState<string|null>(null);
- const [text,setText]=useState<string>(b.proposal_text||''),[note,setNote]=useState<string>(b.internal_note||'');
+ const [text,setText]=useState<string>(init.text),[note,setNote]=useState<string>(init.note);
+ const [base]=useState(()=>snapshot(init.start,init.end,init.rows,null,init.text,init.note));
+ const dirty=snapshot(start,end,rows,totalText,text,note)!==base;
+ // O pai precisa saber se há algo digitado: abrir outro pedido pede confirmação.
+ useEffect(()=>{onDirty(dirty);return()=>onDirty(false);},[dirty,onDirty]);
+ const prev=previousProposal(b as BookingDetail);
  const [pick,setPick]=useState(''),[pickError,setPickError]=useState(''),[todayNote,setTodayNote]=useState(''),[error,setError]=useState('');
  const {period,issue}=readPeriod(start,end);
  const ph=period?periodHoursOf(period.startsAt,period.endsAt):b.hours as number;
@@ -57,8 +67,9 @@ export default function ProposalForm({b,saving,serverError,onSend}:{b:R;saving:b
   const p=readPeriod(s,e).period;
   if(!p)return;
   const hours=periodHoursOf(p.startsAt,p.endsAt);
-  setRows(prev=>[...proposalDraft(b as BookingDetail,p).map(d=>{const old=prev.find(r=>r.line.id===d.id);return rowOf({...d,included:old?old.line.included:true},d.id!);}),
-   ...prev.filter(r=>r.line.id==null).map(r=>{const h=Math.max(1,Math.min(whole(r.h)??hours,hours));return rowOf({...r.line,hours:h,quantity:whole(r.q)??r.line.quantity,cents:(whole(r.q)??r.line.quantity)*h*r.line.hourlyCents},r.key);})]);
+  const kept=(r:Row,fresh:DraftLine)=>rowOf({...keepEdits(fresh,{quantity:whole(r.q),hours:r.hw,cents:reaisToCents(r.v),hoursTouched:r.ht,valueTouched:r.vt},hours),included:r.line.included},r.key,r);
+  setRows(old=>[...proposalDraft(b as BookingDetail,p).map(d=>{const r=old.find(x=>x.line.id===d.id);return r?kept(r,d):rowOf(d,d.id!);}),
+   ...old.filter(r=>r.line.id==null).map(r=>kept(r,{...r.line,hours,cents:r.line.quantity*hours*r.line.hourlyCents}))]);
  }
  const patch=(key:string,f:(r:Row)=>Row)=>setRows(rs=>rs.map(r=>r.key===key?f(r):r));
  /** Quantidade ou horas mudaram: o valor sugerido da linha acompanha (quantidade × horas × valor/hora gravado); o Comercial ainda ajusta o valor. */
@@ -66,7 +77,8 @@ export default function ProposalForm({b,saving,serverError,onSend}:{b:R;saving:b
   patch(key,r=>{
    const n={...r,[field]:digits(value)};
    const q=whole(n.q),h=whole(n.h);
-   return q!=null&&h!=null?{...n,v:centsToReais(q*h*r.line.hourlyCents)}:n;
+   const m=field==='h'?{...n,ht:true,hw:h}:n;
+   return q!=null&&h!=null?{...m,v:centsToReais(q*h*r.line.hourlyCents),vt:false}:m;
   });
  }
  function include(){
@@ -79,7 +91,7 @@ export default function ProposalForm({b,saving,serverError,onSend}:{b:R;saving:b
  }
  function useToday(){
   const now=todayPrices(rows.map(r=>({...r.line,quantity:whole(r.q)??r.line.quantity,hours:whole(r.h)??r.line.hours})),b as BookingDetail);
-  setRows(rs=>rs.map((r,i)=>({...r,v:centsToReais(now[i].cents)})));
+  setRows(rs=>rs.map((r,i)=>({...r,v:centsToReais(now[i].cents),vt:true})));
   const without=rows.filter(r=>r.line.included&&(r.line.id?b.lines.find((l:R)=>l.id===r.line.id)?.today_hourly_cents:r.line.todayCents)==null).length;
   setTodayNote(without?`${without} ${without===1?'linha ficou':'linhas ficaram'} como estava: sem preço de hoje.`:'');
  }
@@ -137,7 +149,7 @@ export default function ProposalForm({b,saving,serverError,onSend}:{b:R;saving:b
     <div className="cm-pl-fields">
      <label><span>Quantidade</span>{svc?<output>1</output>:<Input inputMode="numeric" autoComplete="off" disabled={!l.included} value={r.q} aria-label={`Quantidade de ${l.name}`} aria-invalid={l.included&&(whole(r.q)==null||whole(r.q)!>MAX_UNITS||whole(r.q)===0)} onChange={e=>edit(r.key,'q',e.target.value)}/>}</label>
      <label><span>Horas</span>{svc?<output>{ph}</output>:<Input inputMode="numeric" autoComplete="off" disabled={!l.included} value={r.h} aria-label={`Horas de ${l.name}`} aria-invalid={l.included&&(whole(r.h)==null||whole(r.h)!>ph||whole(r.h)===0)} onChange={e=>edit(r.key,'h',e.target.value)}/>}</label>
-     <label><span>Valor (R$)</span><Input inputMode="decimal" autoComplete="off" disabled={!l.included} value={r.v} aria-label={`Valor de ${l.name}`} aria-invalid={l.included&&reaisToCents(r.v)==null} onChange={e=>patch(r.key,x=>({...x,v:e.target.value}))}/></label>
+     <label><span>Valor (R$)</span><Input inputMode="decimal" autoComplete="off" disabled={!l.included} value={r.v} aria-label={`Valor de ${l.name}`} aria-invalid={l.included&&reaisToCents(r.v)==null} onChange={e=>patch(r.key,x=>({...x,v:e.target.value,vt:true}))}/></label>
     </div>
     <small className="cm-pl-note">{[req,`gravado ${money(l.hourlyCents)}/h`,t==null?'Hoje: sem preço':t!==l.hourlyCents?`Hoje: ${money(t)}/h`:''].filter(Boolean).join(' · ')}</small>
    </li>;})}</ul>
@@ -151,6 +163,8 @@ export default function ProposalForm({b,saving,serverError,onSend}:{b:R;saving:b
   {pickError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{pickError}</div>}
 
   <div className="cm-totalbox">
+   {prev&&<div className="cm-prevprop"><span>Proposta anterior: <b>{money(prev.totalCents)}</b>{prev.adjustCents!==0&&<> (ajuste <b>{signed(prev.adjustCents)}</b>)</>}</span>
+    {prev.adjustCents!==0&&<Button type="button" variant="outline" size="sm" onClick={()=>setTotalText(centsToReais(keepAdjustment(sum,prev.adjustCents)))}>Manter o ajuste anterior</Button>}</div>}
    <div className="cm-calc"><span className="cm-eyebrow">Calculado para esta proposta</span><strong>{money(sum)}</strong><small>Soma das linhas que ficam na proposta.</small></div>
    <Field label="Valor total proposto (R$) *" hint={erroTotal?'Informe o valor em reais, por exemplo 6.000,00.':undefined}>
     <Input inputMode="decimal" autoComplete="off" required value={totalText??centsToReais(sum)} aria-invalid={erroTotal} onChange={e=>setTotalText(e.target.value)}/>
