@@ -45,7 +45,7 @@ Atualizado em 11/12/2026, depois da publicação do Comercial v2 Entrega 2 (pedi
   COMMIT;
   ```
   - Antes, conferir que o dono das tabelas e funções é `nautilus_teste_app`.
-  - Última migração aplicada no teste: `0045_comercial_pedido_livre.sql` (com as listas sugeridas de documentos). Próxima livre: 0046.
+  - Última migração aplicada no teste: `0045_comercial_pedido_livre.sql` (com as listas sugeridas de documentos). Depois dela, `0046_telas_por_pessoa.sql` (varredura do Abastecimento, também na produção). Próxima livre: 0047.
   - Uma correção de dados em linha protegida (corretiva concluída) usa `ALTER TABLE … DISABLE TRIGGER maintenance_guard` e `ENABLE` dentro da mesma transação, como a migração 0039 e a simulação fazem.
 - **Testes locais:**
   1. Suba o Postgres local na porta 55432:
@@ -164,9 +164,11 @@ Atualizado em 11/12/2026, depois da publicação do Comercial v2 Entrega 2 (pedi
   - Roteiro: `/mnt/project-files/comercial-v2/roteiro-entrega2.md`.
 - **Próximas entregas propostas:** 3 · recursos (choques com a Manutenção, TAG, demonstração); 4 · Boletim de Medição.
 
-### 5.6 Abastecimento · varredura de usabilidade — conserto urgente no teste, varredura na fila (resumo em `projetos/abastecimento-varredura.md`)
-- **PR #53 (11/12/2026, sem migração):** o gestor registra sem agendamento sem o campo "Agendamento vinculado"; aviso "Usar o agendamento" quando o equipamento já tem agendamento; a mensagem do horímetro impossível mostra a última leitura, a data e o máximo possível. O salto continua barrado (decisão do usuário: "mensagem clara, sem liberar").
-- **Varredura completa:** 6 itens (ritmo "Ambos", solicitação por tipo macro, tipo de abastecimento opcional, permissões por pessoa, tirar "Alertas e reposições", registro sem agendamento), liberada depois do Comercial v2 Entrega 2. Migração 0046 ou seguinte. A Entrega 2 não mudou o controle de acesso do Comercial.
+### 5.6 Abastecimento · varredura de usabilidade — itens 1, 3, 4 e 6 na produção e no teste (resumo em `projetos/abastecimento-varredura.md`)
+- O Abastecimento vai direto para a produção (decisão do usuário, 11/12/2026). Na produção: PRs #54, #55 (migração 0046 no schema `nautilus`) e #57; no teste, o mesmo porte com a 0046 no `nautilus_teste`.
+- Item 1: "Ambos" no Ritmo (diesel verde em L à esquerda, gás azul em cilindros à direita). Item 3: tipo de abastecimento opcional; equipamento sem combustível some do Abastecimento. Item 6: registro sem agendamento sem o campo de vínculo e mensagem clara do horímetro. Data e hora do registro só com hora e minuto.
+- Item 4: telas por pessoa. O gestor só retira telas do padrão do perfil (`members.hidden_screens`); o servidor bloqueia rota e página (`lib/screen-routes.ts`, toda rota nova precisa entrar no mapa ou o teste falha); sino, e-mail, Exportação e Painel central respeitam as telas.
+- Faltam os itens 2 (solicitação por tipo macro) e 5 (tirar "Alertas e reposições"), que esperam a Manutenção e o sino na produção.
 
 ### 5.7 Outras pendências antigas (sem resposta do usuário)
 - Planejamento, Parte P: ir para a produção e as decisões abertas 1 a 4.
