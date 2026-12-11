@@ -47,7 +47,7 @@ function bucketsFor(level:Level,range:Range):Omit<Bucket,'values'|'counts'|'coun
 }
 const autoLevel=(r:Range):Level=>span(r)<=62?'day':span(r)<=366*3?'month':'year';
 const niceMax=(v:number)=>{if(v<=0)return 1;const p=10**Math.floor(Math.log10(v)),n=v/p;return (n<=1?1:n<=2?2:n<=2.5?2.5:n<=5?5:10)*p;};
-// Cores por combustível: gás em azul e diesel em verde (4,1:1 e 6,6:1 sobre o fundo claro, e com
+// Cores por combustível: gás em azul (6,6:1) e diesel em verde (4,1:1) sobre o fundo do painel, com
 // luminosidades diferentes para ainda se distinguirem em tons de cinza);
 // outros combustíveis recebem uma cor da paleta pela posição.
 const GREEN='#2b8a3e',BLUE='#1d58a6',PALETTE=[GREEN,BLUE,'#a0610a','#7a4fb0'];
@@ -60,7 +60,10 @@ function fuelColor(f:R|undefined,index:number){
 }
 // Largura mínima de cada período no modo "Ambos": abaixo disso as duas barras ficam finas demais
 // para distinguir as cores, e o gráfico passa a rolar na horizontal.
-const PAIR_MIN=12;
+// Na tela larga, 8 px bastam e evitam rolar no computador; no celular, 12 px.
+const pairMin=(width:number)=>width>=600?8:12;
+// Texto (escalas e unidades) em verde mais escuro que a barra, para passar de 4,5:1 em letra pequena.
+const textTone=(c:string)=>c===GREEN?'#237a35':c;
 
 export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],now:number}){
  const today=todayKey(now);
@@ -69,13 +72,15 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
  // "Ambos": os dois primeiros combustíveis ativos, o primeiro na escala da esquerda e o segundo na da direita.
  const both=fuelId==='both'&&activeFuels.length>1;
  const fuel=activeFuels.find(f=>f.id===fuelId)||activeFuels[0];
+ // "Ambos" junta diesel e gás pelo nome, não pela ordem da lista (um terceiro combustível não muda o par).
+ const pair=useMemo(()=>{const byColor=(c:string)=>activeFuels.find((f,i)=>fuelColor(f,i)===c);const g=byColor(GREEN),b=byColor(BLUE);return g&&b?[g,b]:activeFuels.slice(0,2);},[activeFuels]);
  const series=useMemo(()=>{
-  const list=(both?activeFuels.slice(0,2):fuel?[fuel]:[]).map(f=>({fuel:f,color:fuelColor(f,activeFuels.indexOf(f))}));
+  const list=(both?pair:fuel?[fuel]:[]).map(f=>({fuel:f,color:fuelColor(f,activeFuels.indexOf(f))}));
   // Dois combustíveis que caíssem na mesma cor ficariam indistinguíveis lado a lado.
   if(list.length===2&&list[0].color===list[1].color)list[1].color=list[0].color===BLUE?GREEN:BLUE;
   return list;
- },[both,activeFuels,fuel]);
- const bothLabel=activeFuels.length===2?'Ambos':activeFuels.length>2?`${activeFuels[0].name} e ${activeFuels[1].name}`:'';
+ },[both,activeFuels,fuel,pair]);
+ const bothLabel=activeFuels.length===2?'Ambos':activeFuels.length>2?`${pair[0].name} e ${pair[1].name}`:'';
  const rows=useMemo(()=>{const ids=series.map(x=>x.fuel.id);return daily.filter(x=>ids.includes(x.fuel_id));},[daily,series]);
  const firstDay=useMemo(()=>daily.reduce((m:string,x:R)=>x.day<m?x.day:m,today),[daily,today]);
  const presetRange=useCallback((p:Preset):{range:Range,level:Level}=>{
@@ -91,7 +96,7 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
  },[today,firstDay]);
  const [view,setView]=useState<{preset:Preset,range:Range,level:Level}>(()=>({preset:'year',...presetRange('year')}));
  const [hover,setHover]=useState<number|null>(null),[table,setTable]=useState(false),[width,setWidth]=useState(640),[pulse,setPulse]=useState('');
- const [tipX,setTipX]=useState<number|null>(null);
+ const [tipX,setTipX]=useState<number|null>(null),[scrolled,setScrolled]=useState(0);
  const plotRef=useRef<HTMLDivElement>(null),chartRef=useRef<HTMLDivElement>(null);
 
  const buckets:Bucket[]=useMemo(()=>{
@@ -112,7 +117,7 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
  const stats=series.map((x,s)=>{
   const total=buckets.reduce((t,b)=>t+b.values[s],0);
   const peak=buckets.reduce<Bucket|null>((p,b)=>!p||b.values[s]>p.values[s]?b:p,null);
-  return {...x,total,peak:peak&&peak.values[s]>0?peak:null,top:niceMax(peak?.values[s]||0),unit:String(x.fuel.unit||'')};
+  return {...x,total,peak:peak&&peak.values[s]>0?peak:null,top:(()=>{const t=niceMax(peak?.values[s]||0);return x.fuel.integral&&t%2?t+1:t;})(),unit:String(x.fuel.unit||'')};
  });
  // Período de maior consumo (para o botão Aproximar): com dois combustíveis, o que mais pesa somando
  // a proporção de cada um em relação à própria escala.
@@ -149,7 +154,8 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
   const el=plotRef.current;if(!el)return;
   const onWheel=(e:WheelEvent)=>{
    const s=stateRef.current,inward=e.deltaY<0;
-   if(e.deltaY===0||(inward&&s.level==='day')||(!inward&&s.level==='year'))return;
+   // Gesto horizontal (trackpad, Shift+roda) rola o gráfico do modo Ambos; não aproxima nem afasta.
+   if(e.deltaY===0||Math.abs(e.deltaX)>Math.abs(e.deltaY)||(inward&&s.level==='day')||(!inward&&s.level==='year'))return;
    e.preventDefault();
    const t=Date.now();if(t-s.last<380)return;
    s.acc+=e.deltaY;if(Math.abs(s.acc)<40)return;
@@ -190,7 +196,7 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
   if(!chart||!bar){setTipX(null);return;}
   const c=chart.getBoundingClientRect(),r=bar.getBoundingClientRect(),half=both?95:75;
   setTipX(Math.min(c.width-half,Math.max(half,r.left+r.width/2-c.left)));
- },[hover,both,buckets,width]);
+ },[hover,both,buckets,width,scrolled]);
  // Com mais períodos do que cabem, o gráfico abre mostrando os mais recentes (à direita).
  const scrollRef=useRef<HTMLDivElement>(null);
  useLayoutEffect(()=>{const el=scrollRef.current;if(el)el.scrollLeft=el.scrollWidth;},[view,both]);
@@ -219,10 +225,13 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
   :<div className="zc-summary"><span><b>{number(stats[0]?.total||0)}</b> {unit} no período</span><span><b>{count}</b> {count===1?'abastecimento':'abastecimentos'}</span>{stats[0]?.peak&&<span>Maior consumo: <b>{stats[0].peak.long}</b> ({qty(stats[0].peak.values[0])})</span>}</div>}
   {both&&<div className="zc-legend" aria-label="Legenda do gráfico">{stats.map((x,s)=><span key={x.fuel.id}><i className="zc-swatch" style={{background:x.color}}/>{x.fuel.name} ({x.unit}) <small>· escala da {s===0?'esquerda':'direita'}</small></span>)}</div>}
   <div className={`zc-chart ${both?'zc-both':''}`} ref={chartRef}>
-   {both&&<div className="zc-units" aria-hidden="true">{stats.map(x=><span key={x.fuel.id} style={{color:x.color}}>{x.unit}</span>)}</div>}
-   {stats[0]&&<div className="zc-y" aria-hidden="true" style={both?{color:stats[0].color}:undefined}>{ticks(stats[0]).map((t,k)=><span key={k}>{t}</span>)}</div>}
-   <div className={`zc-scroll ${dense?'zc-dense':''}`} ref={scrollRef} onScroll={()=>setHover(null)}>
-    <div className={`zc-plot ${pulse?'zc-pulse-'+pulse:''}`} ref={plotRef} onMouseLeave={()=>setHover(null)} style={{gridTemplateColumns:`repeat(${buckets.length},minmax(0,1fr))`,minWidth:both&&count?buckets.length*PAIR_MIN:undefined}}>
+   {both&&<div className="zc-units" aria-hidden="true">{stats.map(x=><span key={x.fuel.id} style={{color:textTone(x.color)}}>{x.unit}</span>)}</div>}
+   {stats[0]&&<div className="zc-y" aria-hidden="true" style={both?{color:textTone(stats[0].color)}:undefined}>{ticks(stats[0]).map((t,k)=><span key={k}>{t}</span>)}</div>}
+   <div className={`zc-scroll ${dense?'zc-dense':''}`} ref={scrollRef} onScroll={()=>{
+    // Foco pelo teclado rola a barra para a vista: mantém a dica e só a reposiciona.
+    if(hover!==null&&plotRef.current?.children[hover]===document.activeElement)setScrolled(n=>n+1);else setHover(null);
+   }}>
+    <div className={`zc-plot ${pulse?'zc-pulse-'+pulse:''}`} ref={plotRef} onMouseLeave={()=>setHover(null)} style={{gridTemplateColumns:`repeat(${buckets.length},minmax(0,1fr))`,minWidth:both&&count?buckets.length*pairMin(width):undefined}}>
      {buckets.map((b,i)=><button type="button" key={b.key} className={`zc-bar ${hover===i?'hover':''}`} onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)} onClick={()=>zoomIn(i)} aria-label={`${b.long}: ${both?stats.map((x,s)=>`${x.fuel.name} ${qty(b.values[s],x.unit)}`).join(', ')+',':qty(b.values[0]??0)} em ${plural(b.count)}${view.level!=='day'?'. Clique para detalhar.':''}`} style={{cursor:view.level==='day'?'default':'zoom-in'}}>
       {both?<span className="zc-pair">{stats.map((x,s)=><span key={x.fuel.id} style={{height:`${b.values[s]/x.top*100}%`,background:x.color}} className={b.values[s]>0?'has':''}/>)}</span>
       :<span style={{height:`${(b.values[0]??0)/(stats[0]?.top||1)*100}%`,background:stats[0]?.color}} className={b.values[0]>0?'has':''}/>}
@@ -231,7 +240,7 @@ export default function ConsumptionChart({daily,fuels,now}:{daily:R[],fuels:R[],
      {!count&&<div className="chart-empty"><Fuel size={22}/><span>Sem abastecimentos {fuelNames?`de ${fuelNames} `:''}neste período</span></div>}
     </div>
    </div>
-   {both&&stats[1]&&<div className="zc-y zc-y-right" aria-hidden="true" style={{color:stats[1].color}}>{ticks(stats[1]).map((t,k)=><span key={k}>{t}</span>)}</div>}
+   {both&&stats[1]&&<div className="zc-y zc-y-right" aria-hidden="true" style={{color:textTone(stats[1].color)}}>{ticks(stats[1]).map((t,k)=><span key={k}>{t}</span>)}</div>}
    {hovered&&tipX!==null&&<div className="zc-tip" style={{left:tipX}} role="status">{both?<>{stats.map((x,s)=><b key={x.fuel.id} className="zc-tip-line"><i className="zc-swatch" style={{background:x.color}}/>{qty(hovered.values[s],x.unit)} <em>{x.fuel.name}</em></b>)}</>:<b>{qty(hovered.values[0]??0)}</b>}<span>{hovered.long}</span><small>{plural(hovered.count)}</small></div>}
   </div>
   <div className="zc-footer"><button type="button" className="text-action" onClick={()=>setTable(t=>!t)} aria-expanded={table}><Table2 size={14}/> {table?'Ocultar tabela':'Ver em tabela'}</button></div>

@@ -279,3 +279,4 @@ fieldset.n-field{border:0;padding:0;margin:0;min-width:0}fieldset.n-field>legend
 .g-ghead{height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid #c7d0ce;background:#eaf0ee;font-size:.76rem;color:#23404a;position:relative;z-index:2}
 .g-ghead span{color:#557587}
 .g-body>.g-ghead{background:color-mix(in srgb,#eaf0ee 70%,transparent)}
+/* Cor = combustível em toda a Visão geral (diesel verde, gás azul), igual ao Ritmo de abastecimento */.stock-card.diesel{border-top-color:#2b8a3e}.stock-card.gas{border-top-color:#1d58a6}.diesel .gauge-fill{stroke:#2b8a3e}.gas .gauge-fill{stroke:#1d58a6}.diesel .tank-bar>span{background:#2b8a3e}.gas .tank-bar>span{background:#1d58a6}.diesel-dot{background:#2b8a3e}.gas-dot{background:#1d58a6}.diesel .fuel-icon{color:#237a35;background:#eaf5ec}.gas .fuel-icon{color:#1d58a6;background:#e8eff8}.metric-icon.gas-metric{color:#1d58a6;background:#e8eff8}
