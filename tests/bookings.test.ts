@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait,seedBooking,servicePrices,ONBOARD} from './helpers';
+import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,holdTx,waitForLockWait,seedBooking,servicePrices,asIsLines,ONBOARD} from './helpers';
 import {submitBooking,listMyBookings,proposeBooking,refuseBooking,answerProposal,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,bookingMail,sendBookingMail,mailData} from '../lib/bookings';
 import {saveBerth,addBlock,availability,freeBerths} from '../lib/berths';
 import {cancelOrder} from '../lib/cancel';
@@ -33,7 +33,7 @@ const berth=async(active=true,location=loc)=>(await saveBerth(db,actor,{name:'Be
 const reset=()=>db.run('UPDATE berths SET active=0');
 const submit=(s:PortalSession,startsAt:string,endsAt:string,extra:Row={})=>submitBooking(db,s,{serviceId:service,onboard:ONBOARD,vessel:{name:'Barco '+(++seq)},startsAt,endsAt,...extra},NOW);
 const row=(id:string)=>db.first('SELECT * FROM berth_bookings WHERE id=?',id) as Promise<Row>;
-async function propose(id:string,cents=600000){const b=await row(id);return proposeBooking(db,com,{id,proposedCents:cents,proposalText:'Valor do período.',version:b.version});}
+async function propose(id:string,cents=600000){const b=await row(id);return proposeBooking(db,com,{id,proposedCents:cents,proposalText:'Valor do período.',version:b.version,lines:await asIsLines(db,id)},NOW);}
 async function accepted(s:PortalSession,startsAt:string,endsAt:string){
  const {id,osNumber}=await submit(s,startsAt,endsAt);
  await propose(id);
@@ -115,7 +115,7 @@ test('listMyBookings não expõe preço antes da proposta',async()=>{
  assert.equal(item.id,r.id);assert.equal(item.os_number,r.osNumber);assert.equal(item.status,'em_validacao');
  for(const k of ['computed_cents','hourly_cents','internal_note'])assert.ok(!(k in item),k);
  assert.equal(item.proposed_cents??null,null);assert.equal(item.proposal_text??'','');
- await proposeBooking(db,com,{id:r.id,proposedCents:250000,proposalText:'Inclui rebocador.',internalNote:'Desconto de cliente antigo',version:(await row(r.id)).version});
+ await proposeBooking(db,com,{id:r.id,proposedCents:250000,proposalText:'Inclui rebocador.',internalNote:'Desconto de cliente antigo',version:(await row(r.id)).version,lines:await asIsLines(db,r.id)},NOW);
  [item]=await listMyBookings(db,s);
  assert.equal(item.status,'proposta_enviada');assert.equal(Number(item.proposed_cents),250000);assert.equal(item.proposal_text,'Inclui rebocador.');
  for(const k of ['computed_cents','hourly_cents','internal_note'])assert.ok(!(k in item),k);
@@ -133,8 +133,14 @@ test('revisar proposta troca a versão e o aceite da versão antiga dá 409',asy
  await rejects(answerProposal(db,sA,{id,accept:true,proposalVersion:1}),409,CHANGED);
  await answerProposal(db,sA,{id,accept:true,proposalVersion:2});
  assert.equal((await row(id)).status,'aceita');
- // Depois do aceite o valor não muda.
- await rejects(propose(id,1),409,/./);
+ // Depois do aceite o Comercial ainda pode revisar (o pedido volta a esperar o cliente); o aceite da versão 2 deixa de valer.
+ await propose(id,270000);
+ assert.equal((await row(id)).status,'proposta_enviada');
+ await rejects(answerProposal(db,sA,{id,accept:true,proposalVersion:2}),409,CHANGED);
+ // Pedido encerrado não recebe proposta.
+ const closed=await submit(sA,'2030-01-21T14:00:00Z','2030-01-21T15:00:00Z');
+ await refuseBooking(db,com,{id:closed.id,reason:'Sem vaga',version:(await row(closed.id)).version});
+ await rejects(propose(closed.id,1),409,/./);
 });
 
 test('aceite duplo dá 409 na segunda vez',async()=>{

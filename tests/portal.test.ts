@@ -1,6 +1,6 @@
 import {test,before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,seedBooking,servicePrices,ONBOARD} from './helpers';
+import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,seedBooking,servicePrices,asIsLines,ONBOARD} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {createInvite} from '../lib/portal-auth';
 import {saveBerth} from '../lib/berths';
@@ -218,7 +218,7 @@ test('OS do pedido cancelada no Planejamento: Meus pedidos (rota) e o e-mail mos
  assert.equal(sub.status,200,await sub.clone().text());
  const {id}=await sub.json() as {id:string};
  const ver=async()=>(await db.first('SELECT version,proposal_version FROM berth_bookings WHERE id=?',id))!;
- await proposeBooking(db,actor,{id,proposedCents:300000,version:(await ver()).version});
+ await proposeBooking(db,actor,{id,proposedCents:300000,version:(await ver()).version,lines:await asIsLines(db,id)});
  await answerProposal(db,{user:{id:u.id,org_id:orgId,name:'Pessoa',email:u.email},sessionId:'x'},{id,accept:true,proposalVersion:(await ver()).proposal_version});
  const {workOrderId}=await confirmBooking(db,actor,{id,berthId:berth,version:(await ver()).version});
  sent=[];

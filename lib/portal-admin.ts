@@ -10,7 +10,7 @@ import {listVessels} from './vessels';
 import {saveBerth,listBerths,addBlock,removeBlock,freeBerths,occupancy} from './berths';
 import {saveService,listServices} from './portal-services';
 import {listEquipmentPrices,saveEquipmentPrices,setClientClass,saveClientPrice,removeClientPrice} from './commercial-prices';
-import {proposeBooking,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
+import {proposeBooking,setOnboard,refuseBooking,confirmBooking,cancelBooking,bookingDetail,listBookings,bookingCounts,sendBookingMail,mailData,type BookingMailKind,type BookingMailData} from './bookings';
 import {cancelOrder} from './cancel';
 import {afterResponse,linkBase,linkOf,newOrgFields,insertClientOrg} from './portal';
 import {pendingSignups,listSignups,signupDetail,approveSignup,refuseSignup,reopenSignup,sendApprovalMail,sendRefusalMail} from './portal-signup';
@@ -215,7 +215,8 @@ const actions:Record<string,Post>={
   return rest;
  },
  'commercial/signups/reopen':(b,m)=>reopenSignup(db(),m,{id:b.id,version:b.version}),
- 'commercial/bookings/propose':(b,m)=>withMail('proposta',proposeBooking(db(),m,{id:b.id,proposedCents:b.proposedCents,proposalText:b.proposalText,internalNote:b.internalNote,version:b.version})),
+ 'commercial/bookings/propose':(b,m)=>withMail('proposta',proposeBooking(db(),m,{id:b.id,proposedCents:b.proposedCents,proposalText:b.proposalText,internalNote:b.internalNote,version:b.version,period:b.period,lines:b.lines,added:b.added})),
+ 'commercial/bookings/onboard':(b,m)=>setOnboard(db(),m,{id:b.id,version:b.version,name:b.name,phone:b.phone}),
  'commercial/bookings/refuse':(b,m)=>withMail('recusado',refuseBooking(db(),m,{id:b.id,reason:b.reason,version:b.version})),
  'commercial/bookings/confirm':(b,m)=>withMail('confirmado',confirmBooking(db(),m,{id:b.id,berthId:b.berthId,version:b.version})),
  'commercial/bookings/cancel':(b,m)=>withMail('cancelado',cancelBooking(db(),m,{id:b.id,reason:b.reason,version:b.version})),

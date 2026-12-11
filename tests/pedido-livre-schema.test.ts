@@ -77,6 +77,9 @@ test('migração 0045: período proposto anda junto',async()=>{
   assert.equal(await code(db.run("UPDATE berth_bookings SET proposed_starts_at='2030-01-16T13:00:00Z' WHERE id=?",bk.id)),'23514');
   assert.equal(await code(db.run("UPDATE berth_bookings SET proposed_starts_at='2030-01-16T13:30:00Z',proposed_ends_at='2030-01-16T15:00:00Z' WHERE id=?",bk.id)),'23514');
   assert.equal(await code(db.run("UPDATE berth_bookings SET proposed_starts_at='2030-01-16T15:00:00Z',proposed_ends_at='2030-01-16T13:00:00Z' WHERE id=?",bk.id)),'23514');
+  // O pedido semeado já tem os dois requested_*; só um deles preenchido viola o CHECK (os dois nulos, não).
+  assert.equal(await code(db.run('UPDATE berth_bookings SET requested_starts_at=NULL WHERE id=?',bk.id)),'23514');
+  assert.equal(await code(db.run('UPDATE berth_bookings SET requested_starts_at=NULL,requested_ends_at=NULL WHERE id=?',bk.id)),null);
   assert.equal(await code(db.run("UPDATE berth_bookings SET requested_ends_at='2030-01-16T13:00:00Z' WHERE id=?",bk.id)),'23514');
   assert.equal(await code(db.run("UPDATE berth_bookings SET proposed_starts_at='2030-01-16T13:00:00Z',proposed_ends_at='2030-01-16T15:00:00Z' WHERE id=?",bk.id)),null);
  }finally{await t.drop();}

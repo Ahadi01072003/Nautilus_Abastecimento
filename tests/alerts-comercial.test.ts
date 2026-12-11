@@ -1,7 +1,7 @@
 // Avisos do Comercial no sino: cadastro em análise, pedido novo e resposta do cliente (Comercial v2, Entrega 1, Tarefa 5).
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,servicePrices,ONBOARD} from './helpers';
+import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,servicePrices,asIsLines,ONBOARD} from './helpers';
 import {emitAlert,listAlerts,pollAlerts} from '../lib/alerts';
 import {dueReminders} from '../lib/alert-jobs';
 import {submitSignup,approveSignup,refuseSignup} from '../lib/portal-signup';
@@ -130,7 +130,7 @@ test('pedido novo gera aviso; proposta enviada resolve',async()=>{
  const t0=new Date();
  assert.deepEqual((await dueReminders(com,new Date(t0.getTime()+61*60000))).map(i=>i.type),['portal_pedido'],'enquanto em validação, lembra');
  const b=await row(id);
- await proposeBooking(db,com,{id,proposedCents:600000,proposalText:'Valor do período.',version:b.version});
+ await proposeBooking(db,com,{id,proposedCents:600000,proposalText:'Valor do período.',version:b.version,lines:await asIsLines(db,id)});
  assert.deepEqual(await dueReminders(com,new Date(t0.getTime()+3*H)),[],'proposta enviada resolve');
  assert.ok((await alertsOf('portal_pedido'))[0].resolved_at);
 });
@@ -138,7 +138,7 @@ test('pedido novo gera aviso; proposta enviada resolve',async()=>{
 test('proposta aceita gera aviso que lembra até confirmar; recusada pelo cliente não lembra',async()=>{
  await clean();const bid=await berth();
  const {id,osNumber}=await submit('2030-01-17T01:00:00Z','2030-01-17T05:00:00Z');
- await proposeBooking(db,com,{id,proposedCents:600000,proposalText:'Valor.',version:(await row(id)).version});
+ await proposeBooking(db,com,{id,proposedCents:600000,proposalText:'Valor.',version:(await row(id)).version,lines:await asIsLines(db,id)});
  await db.run('DELETE FROM alerts');// só o aviso da resposta interessa aqui
  await answerProposal(db,session,{id,accept:true,proposalVersion:(await row(id)).proposal_version});
  const [a]=await alertsOf('portal_resposta');
@@ -158,7 +158,7 @@ test('proposta aceita gera aviso que lembra até confirmar; recusada pelo client
  // Recusada pelo cliente: avisa, mas não lembra.
  await clean();await berth();
  const r=await submit('2030-01-18T01:00:00Z','2030-01-18T05:00:00Z');
- await proposeBooking(db,com,{id:r.id,proposedCents:600000,proposalText:'Valor.',version:(await row(r.id)).version});
+ await proposeBooking(db,com,{id:r.id,proposedCents:600000,proposalText:'Valor.',version:(await row(r.id)).version,lines:await asIsLines(db,r.id)});
  await db.run('DELETE FROM alerts');
  await answerProposal(db,session,{id:r.id,accept:false,proposalVersion:(await row(r.id)).proposal_version,reason:'Caro.'});
  const [d]=await alertsOf('portal_resposta');
@@ -171,7 +171,7 @@ test('proposta aceita gera aviso que lembra até confirmar; recusada pelo client
 test('resposta com 409 (proposta que mudou) não gera aviso',async()=>{
  await clean();await berth();
  const {id}=await submit('2030-01-19T01:00:00Z','2030-01-19T05:00:00Z');
- await proposeBooking(db,com,{id,proposedCents:600000,proposalText:'Valor.',version:(await row(id)).version});
+ await proposeBooking(db,com,{id,proposedCents:600000,proposalText:'Valor.',version:(await row(id)).version,lines:await asIsLines(db,id)});
  await db.run('DELETE FROM alerts');
  await assert.rejects(answerProposal(db,session,{id,accept:true,proposalVersion:99}),(e:{status?:number})=>e.status===409);
  assert.equal((await alertsOf('portal_resposta')).length,0);
@@ -188,7 +188,7 @@ test('aviso nunca derruba o cadastro ou o pedido',async()=>{
   assert.ok(await db.first('SELECT 1 FROM portal_signups WHERE email=?',body.email),'cadastro gravado');
   const {id}=await submit('2030-01-20T01:00:00Z','2030-01-20T05:00:00Z');
   assert.ok(await row(id),'pedido gravado');
-  await proposeBooking(db,com,{id,proposedCents:600000,proposalText:'Valor.',version:(await row(id)).version});
+  await proposeBooking(db,com,{id,proposedCents:600000,proposalText:'Valor.',version:(await row(id)).version,lines:await asIsLines(db,id)});
   await answerProposal(db,session,{id,accept:true,proposalVersion:(await row(id)).proposal_version});
   assert.equal((await row(id)).status,'aceita','resposta gravada');
  }finally{

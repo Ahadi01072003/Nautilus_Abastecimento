@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,servicePrices,ONBOARD,priceType} from './helpers';
+import {freshDatabase,addMember,addPortalClient,addPortalUser,addLocation,servicePrices,asIsLines,ONBOARD,priceType} from './helpers';
 import {setPortalMailer} from '../lib/portal-mail';
 import {portalLogin} from '../lib/portal-auth';
 import {saveBerth} from '../lib/berths';
@@ -62,7 +62,7 @@ async function setup(){
  assert.equal(r.status,200,await r.clone().text());
  const {id}=await r.json();
  const k=await db.first('SELECT vessel_id,version FROM berth_bookings WHERE id=?',id);
- await proposeBooking(db,actor,{id,proposedCents:777700,proposalText:'Proposta secreta',version:k!.version});
+ await proposeBooking(db,actor,{id,proposedCents:777700,proposalText:'Proposta secreta',version:k!.version,lines:await asIsLines(db,id)});
  return {A,B,bookingId:id as string,vesselId:k!.vessel_id as string,secrets:['Armadora Alfa Zeta','Zephyr Maximus Carrier','9074729','Carga sigilosa','Proposta secreta','777700',id,k!.vessel_id,A.orgId,A.email]};
 }
 const w=()=>world??=setup();

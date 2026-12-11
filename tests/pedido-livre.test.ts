@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,seedBooking,servicePrices,priceType,ONBOARD} from './helpers';
+import {freshDatabase,addMember,addLocation,addPortalClient,addPortalUser,addActivityType,seedBooking,servicePrices,priceType,asIsLines,ONBOARD} from './helpers';
 import {submitBooking,listMyBookings,proposeBooking} from '../lib/bookings';
 import {saveBerth,addBlock} from '../lib/berths';
 import {saveService,documentsVersion} from '../lib/portal-services';
@@ -203,9 +203,11 @@ test('listMyBookings: linhas com price_cents e estimate_cents, sem proposta ante
  assert.equal(((await listMyBookings(db,s))[0].lines as Row[]).length,2);
  await db.run("UPDATE berth_booking_lines SET in_proposal=1,proposed_quantity=1,proposed_hours=4,proposed_cents=600000 WHERE booking_id=? AND kind='servico'",r.id);
  await db.run("UPDATE berth_booking_lines SET in_proposal=0 WHERE booking_id=? AND equipment_type_id=? AND origin='cliente'",r.id,tA);
+ const tAId=(await db.first<{id:string}>("SELECT id FROM berth_booking_lines WHERE booking_id=? AND equipment_type_id=?",r.id,tA))!.id;
  await db.run("UPDATE berth_bookings SET proposed_starts_at='2030-01-16T13:00:00Z',proposed_ends_at='2030-01-16T17:00:00Z' WHERE id=?",r.id);
  assert.equal((await listMyBookings(db,s))[0].proposed_starts_at??null,null); // período proposto sem proposta vigente não aparece
- await proposeBooking(db,com,{id:r.id,proposedCents:900000,proposalText:'Proposta.',version:(await row(r.id)).version});
+ const proposed=(await asIsLines(db,r.id)).map(l=>l.id===(tAId)?{...l,included:false}:l);
+ await proposeBooking(db,com,{id:r.id,proposedCents:900000,proposalText:'Proposta.',version:(await row(r.id)).version,lines:proposed,period:{startsAt:'2030-01-16T13:00:00Z',endsAt:'2030-01-16T17:00:00Z'}},NOW);
  const [after]=await listMyBookings(db,s);
  assert.equal(after.proposed_starts_at,'2030-01-16T13:00:00.000Z');assert.equal(after.proposed_ends_at,'2030-01-16T17:00:00.000Z');
  assert.equal(after.estimate_cents,1200000); // o pedido original não muda
