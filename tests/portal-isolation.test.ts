@@ -89,7 +89,7 @@ test('nenhuma leitura de B traz dado de A',async()=>{
 
 test('o cliente nunca recebe classe, origem do preço nem dado interno',async()=>{
  const {A}=await w();
- const FORBIDDEN=['client_class','clientClass','org_class','price_source','priceSource','especial','internal_note','current_hourly_cents','hourly_cents','hourlyCents','computed_cents','recorrente','fixo','documents_suggested','documentsSuggested'];
+ const FORBIDDEN=['client_class','clientClass','org_class','price_source','priceSource','especial','internal_note','current_hourly_cents','hourly_cents','hourlyCents','computed_cents','recorrente','fixo','documents_suggested','documentsSuggested','conflict'];
  for(const path of ['bookings','services','equipment-types','me','vessels']){
   const text=await (await get(path,A.token)).text();
   for(const f of FORBIDDEN)assert.ok(!text.includes(f),`${path} trouxe ${f}`);

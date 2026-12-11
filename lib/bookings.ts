@@ -17,6 +17,7 @@ import {CHANGED,parseProposalLines,parseProposalAdded,parseProposalPeriod,planPr
 import {documentsVersion} from './portal-services';
 import {periodHoursOf,type ServiceDocument} from './booking-lines';
 import {emitAlert,brShort} from './alerts';
+import {conflicts,type ConflictInfo} from './booking-conflicts';
 
 export type BookingStatus='em_validacao'|'proposta_enviada'|'aceita'|'confirmada'|'recusada'|'recusada_cliente'|'cancelada';
 export const BOOKING_STATUSES:BookingStatus[]=['em_validacao','proposta_enviada','aceita','confirmada','recusada','recusada_cliente','cancelada'];
@@ -303,7 +304,20 @@ export async function bookingDetail(ex:Executor,id:string):Promise<Row>{
  const lines=ls.map(l=>({...l,computed_cents:Number(l.computed_cents),proposed_cents:l.proposed_cents==null?null:Number(l.proposed_cents),
   type_name:l.type_name??null,type_active:l.type_active??null,
   today_hourly_cents:l.kind==='servico'?Number(r.current_hourly_cents):today.get(l.equipment_type_id)??null}));
- return {...internalRow(r),lines};
+ return {...internalRow(r),lines,conflict:await conflictBox(ex,id)};
+}
+
+/** Quadro do detalhe: situação, pior trecho e os outros pedidos do grupo (classe de hoje, depois quem pediu primeiro). Nulo: pedido encerrado ou sem conflito nem grupo. */
+async function conflictBox(ex:Executor,id:string){
+ const me=(await conflictInfo(ex)).get(id);
+ if(!me||(!me.state&&!me.groupIds.length))return null;
+ const rows=me.groupIds.length?await ex.all(`SELECT k.id,k.os_number,o.name org_name,coalesce(pc.client_class,'spot') org_class,k.status,
+   coalesce(k.proposed_starts_at,k.starts_at) starts_at,coalesce(k.proposed_ends_at,k.ends_at) ends_at
+  FROM berth_bookings k LEFT JOIN portal_clients pc ON pc.org_id=k.org_id JOIN requester_orgs o ON o.id=k.org_id
+  WHERE k.id=ANY(?::text[]) ORDER BY ${RANK_SQL},k.created_at,k.os_number`,me.groupIds):[];
+ const near=new Set(me.overlapIds);
+ return {state:me.state,worst:me.worst,group:rows.map(r=>({id:r.id,os_number:r.os_number,org_name:r.org_name,org_class:r.org_class,status:r.status,
+  starts_at:iso(r.starts_at),ends_at:iso(r.ends_at),overlaps:near.has(r.id)}))};
 }
 
 /** Os que esperam o Comercial vêm primeiro: classe atual do cliente (Fixo > Recorrente > Spot, de CLASS_RANK) e quem pediu primeiro;
@@ -312,10 +326,25 @@ const WAITING="k.status IN ('em_validacao','proposta_enviada','aceita')";
 const RANK_SQL=`CASE coalesce(pc.client_class,'spot') ${(Object.entries(CLASS_RANK) as [string,number][]).map(([c,n])=>`WHEN '${c}' THEN ${n}`).join(' ')} END`;
 const QUEUE_ORDER=`ORDER BY (${WAITING}) DESC,CASE WHEN ${WAITING} THEN ${RANK_SQL} END,CASE WHEN ${WAITING} THEN k.created_at END,CASE WHEN ${WAITING} THEN k.os_number END,k.created_at DESC,k.os_number DESC`;
 
+/** Conflitos de horário entre os pedidos ativos (§6.6), só para o Comercial. Uma consulta dos pedidos ativos (período efetivo: o proposto, se houver)
+ * e outra da ocupação dos berços ativos na janela deles; o resto, hora a hora, é em memória (no máximo 90 dias por pedido). */
+async function conflictInfo(ex:Executor):Promise<Map<string,ConflictInfo>>{
+ const act=await ex.all<{id:string;s:unknown;e:unknown}>(`SELECT k.id,coalesce(k.proposed_starts_at,k.starts_at) s,coalesce(k.proposed_ends_at,k.ends_at) e
+  FROM berth_bookings k WHERE ${WAITING}`);
+ if(!act.length)return new Map();
+ const list=act.map(r=>({id:r.id,startsMs:Date.parse(iso(r.s)!),endsMs:Date.parse(iso(r.e)!)}));
+ const lo=new Date(Math.min(...list.map(b=>b.startsMs))).toISOString(),hi=new Date(Math.max(...list.map(b=>b.endsMs))).toISOString();
+ const occ=await ex.all<{berth_id:string;s:unknown;e:unknown}>(`SELECT o.berth_id,o.starts_at s,o.ends_at e FROM berth_occupancy o JOIN berths b ON b.id=o.berth_id
+  WHERE b.active=1 AND o.starts_at<? AND o.ends_at>?`,hi,lo);
+ const cap=await ex.first<{n:number}>('SELECT count(*)::int n FROM berths WHERE active=1');
+ return conflicts(list,occ.map(r=>({berthId:r.berth_id,startsMs:Date.parse(iso(r.s)!),endsMs:Date.parse(iso(r.e)!)})),cap?.n??0);
+}
+
 export async function listBookings(ex:Executor,opts:{status?:string}={}):Promise<Row[]>{
  if(opts.status&&!BOOKING_STATUSES.includes(opts.status as BookingStatus))throw new AppError('Situação inválida.');
  const rows=await ex.all(`${DETAIL_SELECT} ${opts.status?'WHERE k.status=?':''} ${QUEUE_ORDER}`,...(opts.status?[opts.status]:[]));
- return rows.map(internalRow);
+ const info=await conflictInfo(ex);
+ return rows.map(r=>({...internalRow(r),conflict_state:info.get(r.id)?.state??null}));
 }
 
 /** Pedidos esperando ação do Comercial: em validação (proposta) e aceitos (confirmação). */
