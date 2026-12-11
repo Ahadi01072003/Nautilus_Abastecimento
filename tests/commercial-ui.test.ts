@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions,proposalDraft,revisionStart,todayPrices,draftTotal,calculatedTotal,proposalCompare,conflictSummary,previousProposal,keepEdits,requestedPeriodNote,shortPeriod,type LineEdit,type DraftLine,type BookingDetail} from '../lib/commercial-ui';
+import {hourlyReadLine,money,reaisToCents,centsToReais,priceLine,blockPeriod,weekWindow,placeBar,serviceTypeOptions,proposalDraft,revisionStart,todayPrices,draftTotal,calculatedTotal,proposalCompare,conflictSummary,previousProposal,keepEdits,revisionTotal,openedTouched,requestedPeriodNote,shortPeriod,type LineEdit,type DraftLine,type BookingDetail} from '../lib/commercial-ui';
 
 const nb=(s:string)=>s.replace(/\s/g,' ');
 
@@ -264,4 +264,34 @@ test('keepEdits: período novo mantém quantidade e valor digitados; horas digit
  assert.deepEqual(keepEdits(svc,e({cents:5000,valueTouched:true}),6),{...svc,cents:5000});
  assert.deepEqual(keepEdits(svc,e({}),6),svc);
  assert.equal(keepEdits(svc,undefined,6),svc);
+});
+
+test('revisionTotal: na revisão o total acompanha as linhas e mantém o ajuste anterior; "usar a soma" zera o ajuste',()=>{
+ const rv=revised(),prev=previousProposal(rv)!,l=proposalDraft(rv,revisionStart(rv).period,'proposta');
+ // Ao abrir é o total anterior.
+ assert.equal(revisionTotal(l,prev.adjustCents),prev.totalCents);
+ // Tirar a Empilhadeira (R$ 900) baixa o total pelo valor dela e mantém o ajuste.
+ const without=l.map(x=>x.id==='e'?{...x,included:false}:x);
+ assert.equal(revisionTotal(without,prev.adjustCents),prev.totalCents-90000);
+ assert.equal(revisionTotal(without,prev.adjustCents)-draftTotal(without),prev.adjustCents);
+ // Usar a soma das linhas: total = soma.
+ assert.equal(revisionTotal(without,0),draftTotal(without));
+ // Primeira proposta: ajuste 0, total = soma.
+ assert.equal(revisionTotal(proposalDraft(detail(),span(8)),0),draftTotal(proposalDraft(detail(),span(8))));
+});
+
+test('openedTouched: linha do cliente que a proposta anterior mexeu abre como mexida; sem diferença, segue a sugestão',()=>{
+ const rv=revised(),l=proposalDraft(rv,revisionStart(rv).period,'proposta');
+ // Guindaste: pedido 2 × 6 h, proposto 2 × 3 h por R$ 2.500: horas e valor mexidos; as horas digitadas são as propostas.
+ assert.deepEqual(openedTouched(by(l,'g'),rv),{ht:true,vt:true,hw:3});
+ // Serviço igual ao pedido, Plataforma fora da proposta e linha do Comercial (sem pedido original): nada.
+ assert.equal(openedTouched(by(l,'s'),rv),null);
+ assert.equal(openedTouched(by(l,'p'),rv),null);
+ assert.equal(openedTouched(by(l,'e'),rv),null);
+ // Só o valor diferente do pedido: valor mexido, horas não.
+ assert.deepEqual(openedTouched({...by(l,'g'),hours:6,cents:700000},rv),{ht:false,vt:true,hw:null});
+ // Mudar o período mantém a quantidade e o valor e só corta as horas, como nas linhas do Comercial.
+ const g=by(l,'g'),fresh=by(proposalDraft(rv,span(2)),'g');
+ const k=keepEdits({...fresh,hourlyCents:g.hourlyCents},{quantity:g.quantity,hours:g.hours,cents:g.cents,hoursTouched:true,valueTouched:true},2);
+ assert.deepEqual([k.quantity,k.hours,k.cents],[2,2,250000]);
 });

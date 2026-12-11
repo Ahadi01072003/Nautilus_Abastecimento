@@ -162,6 +162,21 @@ export function previousProposal(detail:Pick<BookingDetail,'lines'|'proposal_ver
  return {totalCents:detail.proposed_cents,adjustCents:detail.proposed_cents-base};
 }
 
+/** Total da revisão enquanto o Comercial não digitou um: a soma das linhas que ficam na proposta mais o ajuste da proposta anterior mantido
+ * (`previousProposal().adjustCents`). Ao abrir é o total anterior; tirar uma linha baixa o preço pelo valor dela e mantém o desconto.
+ * "Usar a soma das linhas" zera o ajuste mantido (total = soma). Primeira proposta: ajuste 0, total = soma. */
+export const revisionTotal=(lines:DraftLine[],carriedAdjust:number)=>draftTotal(lines)+carriedAdjust;
+
+/** Linha do cliente que a proposta anterior já mexeu (quantidade, horas ou valor diferentes do pedido) abre como mexida: mudar o período mantém a quantidade
+ * e o valor e só corta as horas, como nas linhas que o Comercial incluiu. Nulo: a linha segue a sugestão (sem diferença, fora da proposta ou não é do cliente). */
+export function openedTouched(line:DraftLine,detail:Pick<BookingDetail,'lines'>):{ht:boolean;vt:boolean;hw:number|null}|null{
+ const o=detail.lines.find(x=>x.id===line.id);
+ if(!o||o.origin!=='cliente'||!line.included)return null;
+ const ht=line.kind==='equipamento'&&line.hours!==o.hours;
+ const vt=line.cents!==lineValue(o.quantity,o.hours,o.hourly_cents);
+ return ht||vt?{ht,vt,hw:ht?line.hours:null}:null;
+}
+
 /** O que o Comercial digitou numa linha antes de mudar o período: `hours` é o que ele quer (sem o corte do período). */
 export type LineEdit={quantity:number|null;hours:number|null;cents:number|null;hoursTouched:boolean;valueTouched:boolean};
 /** Linha depois de mudar o período. `fresh` é a sugestão da linha para o novo período (de `proposalDraft`, ou a linha nova com as horas do período).

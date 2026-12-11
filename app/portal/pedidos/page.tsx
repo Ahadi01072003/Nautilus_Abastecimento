@@ -75,8 +75,10 @@ function Pedidos(){
  </div>;
 }
 
+/** Cada período curto numa linha só: espaço fixo entre a data e a hora e junção depois do traço (o texto ainda quebra entre um período e outro). */
+const keepPeriods=(t:string)=>t.replace(/(\d{2}\/\d{2}) (\d{2}h)–/g,'$1\u00a0$2–\u2060').replace(/–\u2060(\d{2}\/\d{2}) (\d{2}h)/g,'–\u2060$1\u00a0$2');
 /** O cliente aceitou outro horário: o que ele tinha pedido, ao lado do atual (sem aviso se igual). */
-const asked=(r:Booking)=>requestedPeriodNote({startsAt:r.requested_starts_at,endsAt:r.requested_ends_at},{startsAt:r.starts_at,endsAt:r.ends_at});
+const asked=(r:Booking)=>keepPeriods(requestedPeriodNote({startsAt:r.requested_starts_at,endsAt:r.requested_ends_at},{startsAt:r.starts_at,endsAt:r.ends_at}));
 
 /** Uma linha sobre o que acontece agora, conforme a situação. */
 function Detail({r}:{r:Booking}){

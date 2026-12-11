@@ -10,7 +10,7 @@ import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Choice,Field,fromLocalInput,localIssue,toLocalInput,type R} from './kit';
 import {money,reaisToCents,centsToReais} from './commercial-kit';
-import {proposalCompare,proposalDraft,revisionStart,todayPrices,previousProposal,keepEdits,type DraftLine,type BookingDetail} from '@/lib/commercial-ui';
+import {proposalCompare,proposalDraft,revisionStart,revisionTotal,openedTouched,todayPrices,previousProposal,keepEdits,type DraftLine,type BookingDetail} from '@/lib/commercial-ui';
 import {periodHoursOf,MAX_UNITS} from '@/lib/booking-lines';
 
 const MAX_CENTS=100_000_000_000;
@@ -24,7 +24,7 @@ const TAX='Impostos conforme a legislação, destacados na nota fiscal.';
 type Row={key:string;line:DraftLine;q:string;h:string;v:string;ht:boolean;vt:boolean;hw:number|null};
 const rowOf=(line:DraftLine,key:string,keep?:Pick<Row,'ht'|'vt'|'hw'>):Row=>({key,line,q:String(line.quantity),h:String(line.hours),v:centsToReais(line.cents),ht:keep?.ht??false,vt:keep?.vt??false,hw:keep?.hw??null});
 /** O que está digitado numa linha, para o formulário reconhecer se há algo a perder. */
-const snapshot=(start:string,end:string,rows:Row[],totalText:string|null,text:string,note:string)=>JSON.stringify([start,end,rows.map(r=>[r.key,r.line.included,r.q,r.h,r.v]),totalText,text,note]);
+const snapshot=(start:string,end:string,rows:Row[],totalText:string|null,carry:number,text:string,note:string)=>JSON.stringify([start,end,rows.map(r=>[r.key,r.line.included,r.q,r.h,r.v]),totalText,carry,text,note]);
 const whole=(s:string)=>/^\d{1,9}$/.test(s)?Number(s):null;
 const digits=(s:string)=>s.replace(/\D/g,'').slice(0,9);
 const signed=(c:number)=>`${c<0?'−':'+'}${money(Math.abs(c))}`;
@@ -45,19 +45,20 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
  const [init]=useState(()=>{
   const r=revisionStart(b as BookingDetail&{proposed_starts_at:string|null;proposed_ends_at:string|null});
   return {start:toLocalInput(r.period.startsAt),end:toLocalInput(r.period.endsAt),text:(b.proposal_text||'') as string,note:(b.internal_note||'') as string,fromProposal:r.fromProposal,
-   totalText:r.totalCents==null?null:centsToReais(r.totalCents),
-   rows:proposalDraft(b as BookingDetail,r.period,r.fromProposal?'proposta':'pedido').map(l=>rowOf(l,l.id!))};
+   rows:proposalDraft(b as BookingDetail,r.period,r.fromProposal?'proposta':'pedido').map(l=>rowOf(l,l.id!,(r.fromProposal&&openedTouched(l,b as BookingDetail))||undefined))};
  });
+ // Revisão: sem total digitado, o total é a soma das linhas mais o ajuste da proposta anterior (ao abrir, o total anterior); "Usar a soma das linhas" zera esse ajuste.
+ const prev=previousProposal(b as BookingDetail);
+ const [carry,setCarry]=useState(prev?.adjustCents??0);
  const [start,setStart]=useState(init.start),[end,setEnd]=useState(init.end);
  const seq=useRef(0);
  const [rows,setRows]=useState<Row[]>(init.rows);
- const [totalText,setTotalText]=useState<string|null>(init.totalText);
+ const [totalText,setTotalText]=useState<string|null>(null);
  const [text,setText]=useState<string>(init.text),[note,setNote]=useState<string>(init.note);
- const [base]=useState(()=>snapshot(init.start,init.end,init.rows,init.totalText,init.text,init.note));
- const dirty=snapshot(start,end,rows,totalText,text,note)!==base;
+ const [base]=useState(()=>snapshot(init.start,init.end,init.rows,null,carry,init.text,init.note));
+ const dirty=snapshot(start,end,rows,totalText,carry,text,note)!==base;
  // O pai precisa saber se há algo digitado: abrir outro pedido pede confirmação.
  useEffect(()=>{onDirty(dirty);return()=>onDirty(false);},[dirty,onDirty]);
- const prev=previousProposal(b as BookingDetail);
  const [pick,setPick]=useState(''),[pickError,setPickError]=useState(''),[todayNote,setTodayNote]=useState(''),[error,setError]=useState('');
  const {period,issue}=readPeriod(start,end);
  const ph=period?periodHoursOf(period.startsAt,period.endsAt):b.hours as number;
@@ -66,7 +67,7 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
  // Linhas como estão digitadas: a soma dos valores e o calculado (quantidade × horas × valor/hora em uso).
  const typed=rows.map(r=>({...r.line,quantity:r.line.kind==='servico'?1:whole(r.q)??0,hours:r.line.kind==='servico'?ph:whole(r.h)??0,cents:reaisToCents(r.v)??0}));
  const sum=proposalCompare(typed,null).sum;
- const total=totalText==null?sum:reaisToCents(totalText);
+ const total=totalText==null?revisionTotal(typed,carry):reaisToCents(totalText);
  const cmp=proposalCompare(typed,total);
 
  /** Outro período: refaz a sugestão de cada linha do pedido (partindo do pedido do cliente) e ajusta as horas das linhas novas. */
@@ -132,6 +133,7 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
  /** Valor/hora gravado no pedido (o de uma linha nova é o de hoje). `l.hourlyCents` é o em uso: muda com "Usar a tabela de hoje". */
  const recordedOf=(l:DraftLine):number=>l.id?b.lines.find((x:R)=>x.id===l.id)?.hourly_cents??l.hourlyCents:l.hourlyCents;
  const label=b.status==='em_validacao'?'Enviar proposta':'Enviar proposta revisada';
+ const kept=totalText==null&&carry!==0;
  const erroTotal=totalText!=null&&total==null;
 
  return <form className="cm-form cm-pform" onSubmit={submit} noValidate>
@@ -176,17 +178,18 @@ export default function ProposalForm({b,saving,serverError,onSend,onDirty}:{b:R;
   {pickError&&<div className="form-error" role="alert"><AlertTriangle size={17}/>{pickError}</div>}
 
   <div className="cm-totalbox">
-   {prev&&<div className="cm-prevprop"><span>Proposta anterior: <b>{money(prev.totalCents)}</b>{prev.adjustCents!==0&&<> (ajuste <b>{signed(prev.adjustCents)}</b>)</>} · o total abaixo começa nela.</span></div>}
+   {prev&&<div className="cm-prevprop"><span>Proposta anterior: <b>{money(prev.totalCents)}</b>{prev.adjustCents!==0&&<> (ajuste <b>{signed(prev.adjustCents)}</b>)</>} · o total abaixo parte dela e acompanha as linhas.</span></div>}
    <div className="cm-calc"><span className="cm-eyebrow">Calculado para esta proposta</span><strong>{money(cmp.calculated)}</strong>
     <small>Quantidade × horas × valor/hora das linhas que ficam na proposta.</small>
     {cmp.sumDiffers&&<small>Soma das linhas: <b>{money(cmp.sum)}</b></small>}</div>
    <Field label="Valor total proposto (R$) *" hint={erroTotal?'Informe o valor em reais, por exemplo 6.000,00.':undefined}>
-    <Input inputMode="decimal" autoComplete="off" required value={totalText??centsToReais(sum)} aria-invalid={erroTotal} onChange={e=>setTotalText(e.target.value)}/>
+    <Input inputMode="decimal" autoComplete="off" required value={totalText??centsToReais(total)} aria-invalid={erroTotal} onChange={e=>setTotalText(e.target.value)}/>
    </Field>
    {(cmp.vsCalculated||(cmp.adjust!=null&&cmp.adjust!==0))&&<div className="cm-adjust" role="status"><span>
-    {cmp.vsCalculated&&<>{cmp.vsCalculated.kind==='desconto'?'Desconto':'Acréscimo'} de <b>{money(cmp.vsCalculated.cents)}</b> sobre o calculado{cmp.sumDiffers?'. ':'; '}</>}
-    {cmp.adjust!=null&&cmp.adjust!==0&&(cmp.sumDiffers||!cmp.vsCalculated?<>Ajuste sobre as linhas: <b>{signed(cmp.adjust)}</b>; o cliente vê a linha de ajuste.</>:<>o cliente vê a linha de ajuste.</>)}</span>
-    {cmp.adjust!=null&&cmp.adjust!==0&&<Button type="button" variant="outline" size="sm" onClick={()=>setTotalText(null)}>Usar a soma das linhas</Button>}</div>}
+    {cmp.vsCalculated&&<>{cmp.vsCalculated.kind==='desconto'?'Desconto':'Acréscimo'} de <b>{money(cmp.vsCalculated.cents)}</b> sobre o calculado. </>}
+    {cmp.adjust!=null&&cmp.adjust!==0&&<>Ajuste sobre as linhas: <b>{signed(cmp.adjust)}</b>; o cliente vê a linha de ajuste.</>}
+    {kept&&<> Ajuste da proposta anterior mantido: <b>{signed(carry)}</b>.</>}</span>
+    {cmp.adjust!=null&&cmp.adjust!==0&&<Button type="button" variant="outline" size="sm" onClick={()=>{setTotalText(null);setCarry(0);}}>Usar a soma das linhas</Button>}</div>}
   </div>
   <div className="cm-taxnote"><Info size={15}/><span>O cliente vê o valor com o aviso: “{TAX}”</span></div>
   <div className="form-grid">
